@@ -1,0 +1,1027 @@
+#!/usr/bin/env python3
+"""Qpeo Universal MCP - stdio, Python stdlib only. Trusted local projects.
+STDIO by default; optional loopback-only Local Desk or authenticated MCP HTTP. No VM or provider dependency.
+"""
+import argparse
+import ast
+import contextlib
+import fcntl
+import hashlib
+import json
+import secrets
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+VERSION = '0.7.0'
+BASE = Path.home() / '.qpeo-local'
+SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
+PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
+MAX_FILE = 1_048_576
+MAX_REQUEST = 262_144
+MAX_BATCH = 12
+MAX_LOG = 4 * 1024 * 1024
+START_RAM, STOP_RAM = 1100, 750
+PROTOCOLS = {'2024-11-05','2025-03-26','2025-06-18','2025-11-25'}
+os.umask(0o077)
+
+class Fail(Exception): pass
+
+def compact(x): return json.dumps(x, ensure_ascii=False, separators=(',',':'), allow_nan=False)
+def digest(b): return hashlib.sha256(b).hexdigest()
+def fail(msg): raise Fail(msg)
+def memory():
+    try:
+        with open('/proc/meminfo') as f:
+            d = {r.split(':')[0]: int(r.split()[1])//1024 for r in f if r.startswith(('MemAvailable:', 'MemTotal:', 'SwapFree:'))}
+        return d
+    except (OSError, IndexError, ValueError): return {}
+
+def integer(v, lo, hi):
+    if type(v) is not int or not lo <= v <= hi: fail(f'Expected integer {lo}..{hi}')
+    return v
+
+def string(v, n, empty=False):
+    if not isinstance(v,str) or (not empty and not v) or len(v.encode('utf-8'))>n or '\0' in v: fail(f'Invalid text (max {n} bytes)')
+    return v
+
+def blocked(name):
+    s = name.lower()
+    return s in PRIVATE or s.startswith('.env.') and s not in {'.env.example','.env.sample','.env.template'} or s.endswith(('.pem','.key','.p12','.pfx')) or s in {'.git'}
+
+def schema(props=None, required=()):
+    return {'type':'object','properties':props or {},'required':list(required),'additionalProperties':False}
+
+def st(desc=None): return {'type':'string',**({'description':desc} if desc else {})}
+def num(lo,hi,default): return {'type':'integer','minimum':lo,'maximum':hi,'default':default}
+P = st('Workspace-relative path.')
+HASH = st('SHA-256 from read; required to overwrite an existing file.')
+
+def tool(name, desc, sc, readonly=True, external=False):
+    return {'name':name,'description':desc,'inputSchema':sc,'annotations':{'readOnlyHint':readonly,'destructiveHint':not readonly,'idempotentHint':readonly,'openWorldHint':external}}
+
+TOOLS = [
+    tool('status','RAM, storage and workspace; use once per session.',schema()),
+    tool('tree','List relevant paths; skips common generated and private directories. Limit output.',schema({'path':P,'depth':num(0,5,2),'limit':num(1,160,50)})),
+    tool('search','Literal text search, bounded results; use instead of reading whole files.',schema({'query':st(),'path':P,'limit':num(1,50,15),'ignore_case':{'type':'boolean','default':False}},['query'])),
+    tool('read','Read a small line range. Pass if_sha256 from a previous read to omit unchanged content.',schema({'path':P,'start':num(1,1000000,1),'lines':num(1,150,60),'if_sha256':st('Return unchanged without text when hash matches.')},['path'])),
+    tool('context','Rank relevant files and locate small code matches. map=paths/symbols, focus=matching lines. Use a small budget; if_context only for identical context already seen.',schema({'query':st(),'path':P,'limit':num(1,30,8),'mode':{'type':'string','enum':['map','focus'],'default':'map'},'budget_bytes':num(600,6000,2000),'if_context':st()})),
+    tool('memory','Get or replace a short explicit project note. Never put credentials or private data in notes.',schema({'note':st('Optional replacement note, max 1200 UTF-8 bytes; omit to read.')}),False),
+    tool('metrics','Session payload metrics; bytes, not estimated model tokens.',schema()),
+    tool('write','Create UTF-8 text exclusively; overwrite only with current SHA-256. Atomic updates.',schema({'path':P,'text':st(),'sha256':HASH},['path','text']),False),
+    tool('patch','Replace one exact unique text occurrence, with current SHA-256. Returns new hash only.',schema({'path':P,'old':st(),'new':st(),'sha256':HASH},['path','old','new','sha256']),False),
+    tool('edit','Apply 1-16 exact, unique replacements to one existing file atomically. Optional SHA-256; no hash needed if each old text is known and unique. All changes validate before saving.',schema({'path':P,'changes':{'type':'array','minItems':1,'maxItems':16,'items':schema({'old':st(),'new':st()},['old','new'])},'sha256':HASH},['path','changes']),False),
+    tool('log','Read a bounded head/tail of a previous local run log.',schema({'job':st(),'offset':num(0,MAX_LOG,0),'bytes':num(1,6000,3000)},['job'])),
+]
+READ_SCHEMA=next(t['inputSchema'] for t in TOOLS if t['name']=='read')
+EDIT_SCHEMA=next(t['inputSchema'] for t in TOOLS if t['name']=='edit')
+TOOLS.extend([
+    tool('read_batch','Read 2-6 independent known file ranges together. Exact lines; output capped, use next_line or next_index for missing data. Prefer over repeated read calls.',schema({'reads':{'type':'array','minItems':2,'maxItems':6,'items':READ_SCHEMA},'budget_bytes':num(1800,12000,4800)},['reads'])),
+    tool('edit_batch','Edit 2-4 known existing files together. Preflight all exact unique edits before any writes; each file atomic, not a multi-file transaction. Optional local syntax checks; no code execution.',schema({'files':{'type':'array','minItems':2,'maxItems':4,'items':EDIT_SCHEMA},'check':{'type':'boolean','default':True}},['files']),False),
+])
+RUN_TOOL = tool('bash_run','Run one trusted Bash script in the workspace; batch build/test. Same Android UID, NOT a security sandbox. No detached processes. Result is compact; log for details.',schema({'script':st(),'path':P,'seconds':num(1,300,60),'output_bytes':num(256,6000,1600)},['script']),False,True)
+def batch_tool(names):
+    return tool('batch','Execute 1-12 tools sequentially; combine known edits and tests in one call. Example: ops=[{"tool":"status","args":{}},{"tool":"tree","args":{}}]. Use bare tool names, not MCP prefixes. Stops on error or output budget.',schema({'ops':{'type':'array','minItems':1,'maxItems':MAX_BATCH,'items':schema({'tool':{'type':'string','enum':names},'args':{'type':'object','additionalProperties':True}},['tool'])}},['ops']),False,True)
+
+class Engine:
+    def __init__(self,root,base,exec_enabled=False):
+        self.root = root.expanduser().resolve(); self.root.mkdir(parents=True,exist_ok=True)
+        self.base = base; self.logs=base/'universal-logs'/digest(str(self.root).encode())[:16]; self.logs.mkdir(parents=True,exist_ok=True)
+        self.exec_enabled=exec_enabled; self.transport='stdio'
+        self.state=base/'universal-state'/digest(str(self.root).encode())[:16]; self.state.mkdir(parents=True,exist_ok=True)
+        self.stats={'requests':0,'request_bytes':0,'response_bytes':0,'operations':0,'unchanged_reads':0,'run_log_bytes':0,'run_output_bytes':0,'edit_delta_bytes':0,'edit_full_write_bytes':0,'edit_net_saved_bytes':0,'conditional_read_net_saved_bytes':0,'context_calls':0,'context_scanned_bytes':0,'context_payload_bytes':0,'context_unchanged':0,'context_conditional_saved_bytes':0,'read_batch_calls':0,'read_batch_ranges':0,'edit_batch_calls':0,'edit_batch_files':0,'local_checks':0}
+        self.tools=TOOLS+([RUN_TOOL] if exec_enabled else [])
+        self.tools.append(batch_tool([t['name'] for t in self.tools]))
+        self.catalog={t['name']:t for t in self.tools}
+    def path(self, rel='.', missing=False):
+        p=Path(string(rel,1024))
+        if p.is_absolute() or '..' in p.parts: fail('Use a relative workspace path; no parent traversal')
+        cur=self.root
+        for part in p.parts:
+            if blocked(part): fail('Private path blocked')
+            cur=cur/part
+            if cur.is_symlink(): fail('Symlinks are not supported')
+        if not cur.is_relative_to(self.root): fail('Out of workspace')
+        if not missing and not cur.exists(): fail('Path not found')
+        return cur
+    def label(self,p): return str(p.relative_to(self.root))
+    def data(self,p):
+        if not p.is_file() or p.stat().st_nlink != 1: fail('Expected regular non-hardlinked file')
+        with p.open('rb') as f: b=f.read(MAX_FILE+1)
+        if len(b)>MAX_FILE or b'\0' in b: fail('Not a small text file')
+        try: return b,b.decode('utf-8')
+        except UnicodeDecodeError: fail('Not UTF-8 text')
+    @contextlib.contextmanager
+    def lock(self):
+        with (self.base/'runner.lock').open('a') as f:
+            try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError: fail('Qpeo busy: one operation at a time')
+            yield
+    def walk(self,root,depth=20):
+        if root.is_file(): yield root,False,0; return
+        if not root.is_dir(): fail('Expected directory')
+        stack=[(root,0)]
+        while stack:
+            d,level=stack.pop(); dirs=[]
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        if e.name in SKIP or blocked(e.name) or e.is_symlink(): continue
+                        p=Path(e.path)
+                        if e.is_dir(follow_symlinks=False):
+                            yield p,True,level
+                            if level<depth: dirs.append(p)
+                        elif e.is_file(follow_symlinks=False): yield p,False,level
+                        if len(dirs)>=1000: break
+            except PermissionError: continue
+            stack.extend((p,level+1) for p in reversed(dirs))
+    def status(self):
+        m=memory(); return {'version':VERSION,'workspace':str(self.root),'ram_mib':m.get('MemAvailable'),'free_gib':round(shutil.disk_usage(self.root).free/2**30,1),'execution':self.exec_enabled,'sandbox':False,'transport':self.transport}
+    def tree(self,path='.',depth=2,limit=50):
+        depth=integer(depth,0,5); limit=integer(limit,1,160); rows=[]; count=0
+        for p,d,_ in self.walk(self.path(path),depth):
+            label=self.label(p)+('/' if d else '')
+            if len(rows)>=limit or count+len(label)>4500: return {'paths':rows,'more':True}
+            rows.append(label); count+=len(label)+1
+        return {'paths':rows,'more':False}
+    def search(self,query,path='.',limit=15,ignore_case=False):
+        query=string(query,400); limit=integer(limit,1,50)
+        if type(ignore_case) is not bool: fail('ignore_case must be boolean')
+        if ignore_case: query=query.casefold()
+        hits=[]; seen=0; scanned=0; chars=0; budget=time.monotonic()+2.5
+        for p,d,_ in self.walk(self.path(path)):
+            if time.monotonic()>budget or seen>=1500 or scanned>=16*MAX_FILE: return {'hits':hits,'limited':True,'files':seen}
+            if d: continue
+            seen+=1
+            try: b,text=self.data(p)
+            except (Fail,OSError): continue
+            scanned+=len(b)
+            for i,line in enumerate(text.splitlines(),1):
+                s=line.casefold() if ignore_case else line; at=s.find(query)
+                if at>=0:
+                    lo=max(0,at-80); row=[self.label(p),i,('…' if lo else '')+line[lo:lo+240]+('…' if len(line)>lo+240 else '')]
+                    chars+=len(compact(row))
+                    if chars>4500: return {'hits':hits,'limited':True,'files':seen}
+                    hits.append(row)
+                    if len(hits)>=limit: return {'hits':hits,'limited':True,'files':seen}
+        return {'hits':hits,'limited':False,'files':seen}
+    def read(self,path,start=1,lines=60,if_sha256=None):
+        start=integer(start,1,1000000); lines=integer(lines,1,150); b,text=self.data(self.path(path)); rev=digest(b)
+        if if_sha256 is not None:
+            if not re.fullmatch('[0-9a-f]{64}',string(if_sha256,64)): fail('Invalid SHA-256')
+        unchanged=if_sha256==rev
+        seq=text.splitlines(); out=[]; count=0; truncated_line=False
+        for line in seq[start-1:start-1+lines]:
+            if len(line)>5200: line=line[:5200]+'…'; truncated_line=True
+            if count+len(line)+1>5500: break
+            out.append(line); count+=len(line)+1
+        nxt=start+len(out)
+        full={'path':path,'sha256':rev,'start':start,'next_line':nxt if nxt<=len(seq) else None,'total_lines':len(seq),'text':'\n'.join(out),'line_truncated':truncated_line}
+        if unchanged:
+            short={'path':path,'sha256':rev,'unchanged':True,'start':start}
+            self.stats['unchanged_reads']+=1
+            self.stats['conditional_read_net_saved_bytes']+=len(compact(full).encode())-len(compact(short).encode())
+            return short
+        return full
+    def read_batch(self,reads,budget_bytes=4800):
+        budget_bytes=integer(budget_bytes,1800,12000)
+        if not isinstance(reads,list) or not 2<=len(reads)<=6:fail('Expected 2..6 reads')
+        for args in reads:
+            if not isinstance(args,dict) or 'path' not in args or set(args)-set(READ_SCHEMA['properties']):fail('Invalid read arguments')
+            self.path(args['path'])
+            integer(args.get('start',1),1,1000000);integer(args.get('lines',60),1,150)
+            if args.get('if_sha256') is not None and not re.fullmatch('[0-9a-f]{64}',string(args['if_sha256'],64)):fail('Invalid SHA-256')
+        self.stats['read_batch_calls']+=1
+        result={'results':[],'next_index':None,'limited':False}
+        for i,args in enumerate(reads):
+            # Reserve an equal share for remaining reads, so one large file does not starve the others.
+            remaining=budget_bytes-len(compact(result).encode())-40
+            share=max(180,remaining//(len(reads)-i))
+            try:r=self.read(**args);self.stats['read_batch_ranges']+=1;self.stats['operations']+=1
+            except (Fail,OSError,ValueError,TypeError) as ex:r={'path':args['path'],'error':str(ex)[:180]}
+            if 'text' in r and len(compact(r).encode())>share:
+                original=r['text'].split('\n') if r['text'] else []
+                r['text']='';r['next_line']=r['start'];r['budget_limited']=True
+                out=[]
+                for line in original:
+                    out.append(line);r['text']='\n'.join(out);r['next_line']=r['start']+len(out)
+                    if len(compact(r).encode())>share:
+                        out.pop();r['text']='\n'.join(out);r['next_line']=r['start']+len(out);break
+                result['limited']=True
+            result['results'].append(r)
+            if len(compact(result).encode())>budget_bytes-25:
+                result['results'].pop();result['next_index']=i;result['limited']=True;break
+        return result
+    def context(self,query='',path='.',limit=8,mode='map',budget_bytes=2000,if_context=None):
+        query=string(query,1000,True);limit=integer(limit,1,30);budget_bytes=integer(budget_bytes,600,6000)
+        if mode not in ('map','focus'):fail('Expected map or focus')
+        if if_context is not None and not re.fullmatch('[0-9a-f]{64}',string(if_context,64)):fail('Invalid context hash')
+        # Work only on demand, with bounded metadata, bytes, time and output. No daemon or embeddings.
+        # Split identifier names as well as natural-language queries; prefer rare explicit identifiers.
+        stop=set('a an the of to for in on and or is it be with from this that how what please use add make create fix update check code project file function feature yang dan di ke dari untuk dengan ini itu atau pada coba aku saya gua lu tolong bikin buat tambah tambahkan perbaiki cek sistem fitur project proyek'.split())
+        words=re.findall(r'[A-Za-z0-9_$]+', re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',query))
+        terms=list(dict.fromkeys(w.casefold() for w in words if len(w)>1 and (len(words)==1 or w.casefold() not in stop)))[:12]
+        exts={'.py','.js','.ts','.jsx','.tsx','.mjs','.cjs','.go','.rs','.java','.kt','.c','.cpp','.h','.cs','.html','.css','.md','.json','.toml','.yaml','.yml','.sh','.txt','.sql','.vue','.svelte'}
+        priority={'readme.md','package.json','pyproject.toml','main.py','app.py','index.html','agents.md'}
+        decl=re.compile(r'^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function|interface|type|struct|enum|fn|func)\s+([A-Za-z_$][\w$]*)')
+        sensitive=re.compile(r'(?i)(api[_ -]?key|password|passwd|secret|access[_ -]?token|authorization|private[_ -]?key|bearer\s+)')
+        root=self.path(path);started=time.monotonic();deadline=started+1.25
+        seen=0;scanned=0;limited=False;candidates=[];rows=[]
+        # Metadata first so explicitly named paths get searched before unrelated files.
+        for p,d,_ in self.walk(root,depth=14):
+            seen+=1
+            if seen>1200 or time.monotonic()>deadline:limited=True;break
+            if d or p.suffix.lower() not in exts or p.name.endswith(('.lock','.min.js','.map')) or p.name in {'package-lock.json','pnpm-lock.yaml','yarn.lock'}:continue
+            label=self.label(p)
+            if any(blocked(x) or x.startswith('.') for x in Path(label).parts) or sensitive.search(p.name):continue
+            try:
+                stt=p.stat()
+                if not stat.S_ISREG(stt.st_mode) or stt.st_nlink!=1:continue
+                sz=stt.st_size
+            except OSError:continue
+            pathscore=sum(9 for term in terms if term in label.casefold())
+            if p.name.lower() in priority:pathscore+=2
+            candidates.append((-pathscore,label,p,sz))
+        candidates.sort(key=lambda x:(x[0],x[1]))
+        visited=0
+        for neg,label,p,sz in candidates:
+            if visited>=240 or scanned>=3*MAX_FILE or time.monotonic()>deadline:limited=True;break
+            visited+=1
+            try:
+                with p.open('rb') as f: b=f.read(min(131072,3*MAX_FILE-scanned))
+                scanned+=len(b)
+                if b'\0' in b:continue
+                txt=b.decode('utf-8','replace')
+            except OSError:continue
+            symbols=[];hits=[];matched=set();score=-neg
+            prefix=len(b)<sz
+            if prefix:limited=True
+            for i,line in enumerate(txt.splitlines(),1):
+                if time.monotonic()>deadline:limited=True;break
+                m=decl.match(line)
+                if m and len(symbols)<10 and not sensitive.search(m.group(1)):
+                    symbols.append(m.group(1)[:64])
+                if not terms:continue
+                folded=line.casefold()
+                linehits=[term for term in terms if term in folded]
+                if not linehits:continue
+                matched.update(linehits)
+                if mode=='focus' and not sensitive.search(line):
+                    rank=len(linehits)*2+int(bool(m))*3
+                    at=min(folded.find(t) for t in linehits);start=max(0,at-48)
+                    snippet=('…' if start else '')+line[start:start+180].strip()+('…' if len(line)>start+180 else '')
+                    hits.append((rank,i,snippet))
+                    if len(hits)>10:hits=sorted(hits,key=lambda h:(-h[0],h[1]))[:6]
+            score+=len(matched)*3+sum(7 for t in terms if any(t in sym.casefold() for sym in symbols))
+            if terms and not (matched or any(t in label.casefold() for t in terms)):continue
+            row={'path':label,'bytes':sz,'symbols':symbols[:6]}
+            if mode=='focus' and hits:row['matches']=[[i,x] for _,i,x in sorted(sorted(hits,key=lambda h:(-h[0],h[1]))[:3],key=lambda h:h[1])]
+            if prefix:row['prefix_only']=True
+            rows.append((score,label,row))
+        rows.sort(key=lambda x:(-x[0],x[1]))
+        # Budget includes the serialized metadata and hash, not just code text.
+        result={'mode':mode,'files':[],'scanned':visited,'scanned_bytes':scanned,'limited':limited,'context_id':'0'*64}
+        for _,_,row in rows:
+            if len(result['files'])>=limit:result['limited']=True;break
+            result['files'].append(row)
+            if len(compact(result).encode('utf-8'))>budget_bytes:
+                result['files'].pop();result['limited']=True;break
+        ident=digest(compact({'mode':mode,'path':path,'terms':terms,'files':result['files'],'limited':result['limited']}).encode())
+        result['context_id']=ident
+        self.stats['context_calls']+=1;self.stats['context_scanned_bytes']+=scanned
+        n=len(compact(result).encode())
+        if if_context==ident:
+            short={'context_id':ident,'unchanged':True,'limited':result['limited']}
+            self.stats['context_unchanged']+=1;self.stats['context_conditional_saved_bytes']+=n-len(compact(short).encode())
+            result=short
+        self.stats['context_payload_bytes']+=len(compact(result).encode())
+        return result
+    def memory(self,note=None):
+        p=self.state/'note.txt'
+        if p.is_symlink(): fail('Invalid memory path')
+        if note is not None:
+            b=string(note,1200,True).encode('utf-8')
+            fd,tmp=tempfile.mkstemp(prefix='.note-',dir=self.state)
+            try:
+                with os.fdopen(fd,'wb') as f: f.write(b)
+                os.replace(tmp,p)
+            finally:
+                if os.path.exists(tmp): os.unlink(tmp)
+            return {'saved':True,'bytes':len(b)}
+        if not p.exists(): return {'note':''}
+        with p.open('rb') as f: return {'note':f.read(1200).decode('utf-8','replace')}
+    def metrics(self):
+        st=self.stats.copy()
+        st['run_bytes_omitted']=max(0,st['run_log_bytes']-st['run_output_bytes'])
+        st['scope']='completed packet bytes; operations include current packet; edit comparison is equivalent full-write JSON vs actual delta JSON, conditional-read comparison is equivalent full-read vs unchanged response; not model tokens'
+        return st
+    def record(self,request,result):
+        self.stats['requests']+=1
+        self.stats['request_bytes']+=len(compact(request).encode('utf-8'))
+        self.stats['response_bytes']+=len(compact(result).encode('utf-8'))
+    def save(self,p,b,existing):
+        if len(b)>MAX_FILE: fail('File too large')
+        p.parent.mkdir(parents=True,exist_ok=True)
+        if not existing:
+            # Android's Python may lack os.link. Exclusive creation refuses an
+            # existing target; only replacement of existing files is atomic.
+            with p.open('xb') as f:
+                try: f.write(b); f.flush()
+                except BaseException:
+                    p.unlink(missing_ok=True)
+                    raise
+        else:
+            fd,tmp=tempfile.mkstemp(prefix='.qpeo-',dir=p.parent)
+            try:
+                with os.fdopen(fd,'wb') as f: f.write(b)
+                os.chmod(tmp,stat.S_IMODE(p.stat().st_mode)&0o777)
+                os.replace(tmp,p)
+            finally:
+                if os.path.exists(tmp): os.unlink(tmp)
+        return {'path':self.label(p),'bytes':len(b),'sha256':digest(b)}
+    def write(self,path,text,sha256=None):
+        p=self.path(path,True); b=string(text,MAX_FILE,True).encode(); exists=p.exists()
+        if exists:
+            old,_=self.data(p)
+            if sha256!=digest(old): fail('Revision mismatch; read file first')
+        elif sha256 is not None: fail('File missing; omit sha256 to create')
+        return self.save(p,b,exists)
+    def patch(self,path,old,new,sha256):
+        p=self.path(path); b,text=self.data(p)
+        if sha256!=digest(b): fail('Revision mismatch; read file first')
+        old=string(old,MAX_FILE); new=string(new,MAX_FILE,True)
+        at=text.find(old)
+        if at<0 or text.find(old,at+1)>=0: fail('Old text must match exactly once')
+        updated=text.replace(old,new,1)
+        result=self.save(p,updated.encode(),True)
+        self.edit_metrics({'tool':'patch','args':{'path':path,'old':old,'new':new,'sha256':sha256}},path,updated,digest(b))
+        return result
+    def edit_metrics(self,delta,path,text,rev):
+        full={'tool':'write','args':{'path':path,'text':text,'sha256':rev}}
+        a=len(compact(delta).encode()); b=len(compact(full).encode())
+        self.stats['edit_delta_bytes']+=a
+        self.stats['edit_full_write_bytes']+=b
+        self.stats['edit_net_saved_bytes']+=b-a
+    def plan_edit(self,path,changes,sha256=None):
+        p=self.path(path); b,text=self.data(p); rev=digest(b)
+        if sha256 is not None and sha256!=rev: fail('Revision mismatch')
+        if not isinstance(changes,list) or not 1<=len(changes)<=16: fail('Expected 1..16 changes')
+        spans=[]
+        for i,change in enumerate(changes):
+            if not isinstance(change,dict) or set(change)!={'old','new'}: fail(f'Invalid change {i+1}')
+            old=string(change['old'],MAX_FILE); new=string(change['new'],MAX_FILE,True)
+            at=text.find(old)
+            if at<0 or text.find(old,at+1)>=0: fail(f'Change {i+1}: old text must match exactly once')
+            spans.append((at,at+len(old),new))
+        spans.sort(key=lambda x:x[0])
+        if any(x[1]>y[0] for x,y in zip(spans,spans[1:])): fail('Overlapping changes')
+        parts=[]; pos=0
+        for start,end,new in spans:
+            parts.extend((text[pos:start],new)); pos=end
+        parts.append(text[pos:]); updated=''.join(parts)
+        if len(updated.encode())>MAX_FILE:fail('File too large')
+        return p,rev,updated
+    def edit(self,path,changes,sha256=None):
+        p,rev,updated=self.plan_edit(path,changes,sha256)
+        result=self.save(p,updated.encode(),True)
+        args={'path':path,'changes':changes}
+        if sha256 is not None: args['sha256']=sha256
+        self.edit_metrics({'tool':'edit','args':args},path,updated,rev)
+        return result
+    def check_text(self,p,text):
+        ext=p.suffix.lower()
+        if ext not in ('.py','.json','.js','.mjs','.cjs'):return {'status':'skipped','reason':'no built-in syntax checker'}
+        try:
+            if ext=='.py':ast.parse(text,filename=str(p))
+            elif ext=='.json':json.loads(text)
+            else:
+                node=shutil.which('node')
+                if not node:return {'status':'skipped','reason':'Node.js unavailable'}
+                env=os.environ.copy();env.pop('NODE_OPTIONS',None);env.pop('NODE_PATH',None)
+                # Parse stdin only; no project code is executed; module vs script follows explicit extension.
+                cmd=[node,'--check']
+                if ext=='.mjs':cmd+=['--input-type=module']
+                proc=subprocess.run(cmd,input=text,text=True,capture_output=True,env=env,timeout=3,cwd=self.root)
+                if proc.returncode:return {'status':'failed','reason':(proc.stderr or 'syntax check failed')[-300:]}
+            return {'status':'passed'}
+        except (SyntaxError,ValueError,RecursionError) as ex:return {'status':'failed','reason':str(ex)[:220]}
+        except (OSError,subprocess.SubprocessError) as ex:return {'status':'skipped','reason':str(ex)[:180]}
+    def edit_batch(self,files,check=True):
+        if not isinstance(files,list) or not 2<=len(files)<=4:fail('Expected 2..4 file edits')
+        if type(check) is not bool:fail('check must be boolean')
+        self.stats['edit_batch_calls']+=1
+        plans=[];seen=set();checks=[]
+        for i,args in enumerate(files):
+            try:
+                if not isinstance(args,dict) or set(args)-set(EDIT_SCHEMA['properties']) or not {'path','changes'}.issubset(args):fail('Invalid file edit')
+                p,rev,updated=self.plan_edit(**args)
+                if p in seen:fail('Duplicate file; combine changes in one entry')
+                seen.add(p);plans.append((args,p,rev,updated))
+            except (Fail,OSError,ValueError,TypeError) as ex:return {'applied':[],'stopped_at':i,'reason':str(ex)[:250],'phase':'preflight'}
+        if check:
+            for i,(args,p,rev,updated) in enumerate(plans):
+                outcome=self.check_text(p,updated);self.stats['local_checks']+=1;checks.append({'path':args['path'],**outcome})
+                if outcome['status']=='failed':return {'applied':[],'stopped_at':i,'reason':'syntax check failed before writes','checks':checks,'phase':'preflight'}
+        # Revalidate all revisions before the first write, then each immediately before replacement.
+        for i,(args,p,rev,updated) in enumerate(plans):
+            try:
+                if digest(self.data(self.path(args['path']))[0])!=rev:fail('Revision changed during preflight')
+            except (Fail,OSError,ValueError,TypeError) as ex:return {'applied':[],'stopped_at':i,'reason':str(ex)[:250],'phase':'preflight'}
+        applied=[]
+        for i,(args,p,rev,updated) in enumerate(plans):
+            try:
+                if digest(self.data(self.path(args['path']))[0])!=rev:fail('Revision changed before write')
+                r=self.save(p,updated.encode(),True);applied.append(r)
+                self.edit_metrics({'tool':'edit','args':args},args['path'],updated,rev)
+                self.stats['edit_batch_files']+=1;self.stats['operations']+=1
+            except (Fail,OSError,ValueError,TypeError) as ex:return {'applied':applied,'stopped_at':i,'reason':str(ex)[:250],'checks':checks,'phase':'commit','partial':bool(applied)}
+        return {'applied':applied,'checks':checks,'phase':'complete'}
+    def log(self,job,offset=0,bytes=3000):
+        if not re.fullmatch('[0-9a-f]{16}',string(job,16)): fail('Invalid job ID')
+        integer(offset,0,MAX_LOG); integer(bytes,1,6000); p=self.logs/(job+'.log')
+        if p.is_symlink() or not p.is_file(): fail('Log missing')
+        size=p.stat().st_size
+        with p.open('rb') as f: f.seek(offset); b=f.read(bytes)
+        return {'job':job,'offset':offset,'next_offset':offset+len(b) if offset+len(b)<size else None,'text':b.decode('utf-8','replace')}
+    def prune(self):
+        files=sorted((p for p in self.logs.glob('*.log') if re.fullmatch('[0-9a-f]{16}\\.log',p.name) and p.is_file() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
+        total=0
+        for i,p in enumerate(files):
+            total+=p.stat().st_size
+            if i>=30 or total>28*1024*1024: p.unlink(missing_ok=True)
+    def bash_run(self,script,path='.',seconds=60,output_bytes=1600):
+        if not self.exec_enabled: fail('Execution disabled; local owner must opt in')
+        script=string(script,48000); seconds=integer(seconds,1,300); output_bytes=integer(output_bytes,256,6000); cwd=self.path(path)
+        if not cwd.is_dir(): fail('Working path must be a directory')
+        avail=memory().get('MemAvailable',0)
+        if avail<START_RAM: fail(f'RAM too low: {avail} MiB (need {START_RAM})')
+        bash=shutil.which('bash')
+        if not bash: fail('Bash unavailable')
+        self.prune(); job=uuid.uuid4().hex[:16]; log=self.logs/(job+'.log'); start=time.monotonic(); reason=None; size=0; proc=None
+        # Pass only ordinary runtime settings. Still same UID and unrestricted filesystem/network.
+        env={k:v for k,v in os.environ.items() if k in {'PATH','PREFIX','HOME','TMPDIR','LANG','LC_ALL','TZ','TERM','SSL_CERT_FILE','SSL_CERT_DIR','ANDROID_ROOT','ANDROID_DATA','LD_LIBRARY_PATH'}}
+        env.update({'CI':'1','NO_COLOR':'1','GIT_TERMINAL_PROMPT':'0','MAKEFLAGS':'-j1','CMAKE_BUILD_PARALLEL_LEVEL':'1','OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1','RAYON_NUM_THREADS':'1','UV_THREADPOOL_SIZE':'2','npm_config_jobs':'1','npm_config_audit':'false','npm_config_fund':'false','PIP_DISABLE_PIP_VERSION_CHECK':'1','QPEO_WORKSPACE':str(self.root)})
+        cmd=[bash,'--noprofile','--norc','-c',script]; nice=shutil.which('nice')
+        if nice: cmd=[nice,'-n','10']+cmd
+        sel=selectors.DefaultSelector()
+        try:
+            with log.open('xb') as f:
+                proc=subprocess.Popen(cmd,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
+                sel.register(proc.stdout,selectors.EVENT_READ); next_check=0
+                while True:
+                    now=time.monotonic()
+                    if now-start>seconds: reason='timeout'; break
+                    if now>=next_check:
+                        if memory().get('MemAvailable',0)<STOP_RAM: reason='memory pressure'; break
+                        next_check=now+0.5
+                    events=sel.select(0.25)
+                    if events:
+                        data=os.read(proc.stdout.fileno(),65536)
+                        if not data: break
+                        remaining=MAX_LOG-size; f.write(data[:remaining]); size+=min(len(data),remaining)
+                        if len(data)>remaining or size>=MAX_LOG: reason='log limit'; break
+                    elif proc.poll() is not None:
+                        # Main shell exited but a child may still hold pipe; stop its group.
+                        reason='child pipe remained open'; break
+                if reason is None:
+                    try: proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired: reason='stdout closed before exit'
+        finally:
+            sel.close()
+            if proc is not None:
+                try: os.killpg(proc.pid,signal.SIGTERM)
+                except ProcessLookupError: pass
+                try: proc.wait(timeout=0.7)
+                except subprocess.TimeoutExpired: pass
+                try: os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError: pass
+                proc.wait(); proc.stdout.close()
+        with log.open('rb') as f:
+            if size<=output_bytes: output=f.read().decode('utf-8','replace')
+            else:
+                head_bytes=max(32,output_bytes//4); tail_bytes=output_bytes-head_bytes-80
+                head=f.read(head_bytes); f.seek(max(0,size-tail_bytes)); tail=f.read()
+                output=head.decode('utf-8','replace')+f'\n… {size-head_bytes-tail_bytes} bytes omitted …\n'+tail.decode('utf-8','replace')
+        return {'job':job,'exit_code':124 if reason=='timeout' else 1 if reason else proc.returncode,'seconds':round(time.monotonic()-start,2),'reason':reason,'output':output,'log_bytes':size,'truncated':size>output_bytes or reason=='log limit'}
+    def normalize_name(self,name):
+        if not isinstance(name,str): fail('Tool name must be a string')
+        for prefix in ('mcp__qpeo__','mcp__qpeo_','qpeo__','qpeo.','qpeo/','qpeo_'):
+            if name.startswith(prefix):
+                name=name[len(prefix):]; break
+        if name not in self.catalog:
+            fail('Unknown or disabled tool: '+repr(name[:80])+'. Allowed: '+', '.join(self.catalog))
+        return name
+    def invoke(self,name,args):
+        name=self.normalize_name(name)
+        if not isinstance(args,dict): fail('Arguments must be object')
+        sc=self.catalog[name]['inputSchema']; allowed=set(sc['properties']); required=set(sc['required'])
+        if set(args)-allowed or required-set(args): fail('Invalid argument names or missing required argument')
+        if name=='batch': return self.batch(**args)
+        self.stats['operations']+=1
+        result=getattr(self,name)(**args)
+        if name=='bash_run':
+            self.stats['run_log_bytes']+=result['log_bytes']; self.stats['run_output_bytes']+=len(result['output'].encode('utf-8'))
+        return result
+    def batch(self,ops):
+        if not isinstance(ops,list) or not 1<=len(ops)<=MAX_BATCH: fail('Batch supports 1..12 operations')
+        results=[]; size=0
+        for i,op in enumerate(ops):
+            if size>=7000: return {'results':results,'stopped_at':i,'reason':'output budget'}
+            try:
+                if not isinstance(op,dict) or 'tool' not in op or set(op)-{'tool','args'}: fail('Invalid nested operation')
+                name=self.normalize_name(op['tool'])
+                if name=='batch': fail('Nested batch is not supported')
+                r=self.invoke(name,op.get('args',{})); row={'tool':name,'result':r}; results.append(row); size+=len(compact(row))
+                if name=='edit_batch' and 'reason' in r: return {'results':results,'stopped_at':i+1,'reason':'edit_batch failed'}
+                if name=='bash_run' and r['exit_code']!=0: return {'results':results,'stopped_at':i+1,'reason':'command failed'}
+            except (Fail,OSError,ValueError,TypeError) as e: return {'results':results,'stopped_at':i,'reason':str(e)[:250]}
+        return {'results':results}
+
+class Server:
+    def __init__(self,engine): self.e=engine; self.initialized=False
+    def message(self,m):
+        if not isinstance(m,dict) or m.get('jsonrpc')!='2.0' or not isinstance(m.get('method'),str): return {'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Invalid request'}}
+        meth=m['method']; req='id' in m; ident=m.get('id'); p=m.get('params',{})
+        if not req: return None
+        def response(result): return {'jsonrpc':'2.0','id':ident,'result':result}
+        def error(code,msg): return {'jsonrpc':'2.0','id':ident,'error':{'code':code,'message':msg}}
+        if not isinstance(p,dict): return error(-32602,'Invalid params')
+        if meth=='initialize':
+            v=p.get('protocolVersion'); v=v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25'; self.initialized=True
+            return response({'protocolVersion':v,'capabilities':{'tools':{}},'serverInfo':{'name':'Qpeo Universal','version':VERSION},'instructions':'Start with context/search; group independent reads with read_batch, known multi-file edits with edit_batch. Use if_sha256 only for content already seen. Use edit for known exact unique text, optional current hash; batch all known edits and validation together. Read logs only on demand. Use memory for short explicit non-secret notes. Workspace-relative paths. Shell is trusted opt-in, not a security sandbox.'})
+        if meth=='ping': return response({})
+        if not self.initialized: return error(-32002,'Initialize first')
+        if meth=='tools/list': return response({'tools':self.e.tools})
+        if meth=='tools/call':
+            try:
+                name=p.get('name'); args=p.get('arguments',{});
+                if not isinstance(name,str): fail('Invalid tool name')
+                with self.e.lock():
+                    r=self.e.invoke(name,args); self.e.record({'tool':name,'args':args},r)
+                s=compact(r); bad=name=='bash_run' and r['exit_code']!=0 or name in ('batch','edit_batch') and 'reason' in r
+                return response({'content':[{'type':'text','text':s}],'isError':bool(bad)})
+            except (Fail,OSError,ValueError,TypeError) as e: return response({'content':[{'type':'text','text':str(e)[:300]}],'isError':True})
+        return error(-32601,'Method not found')
+    def serve(self):
+        src=sys.stdin.buffer
+        while True:
+            line=src.readline(MAX_REQUEST+1)
+            if not line: break
+            if len(line)>MAX_REQUEST:
+                while line and not line.endswith(b'\n'): line=src.readline(MAX_REQUEST+1)
+                result={'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Request too large'}}
+            else:
+                try: result=self.message(json.loads(line))
+                except (ValueError,UnicodeError,RecursionError): result={'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':'Parse error'}}
+            if result is not None:
+                sys.stdout.write(compact(result)+'\n'); sys.stdout.flush()
+
+DESK_HTML = r"""<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qpeo Local Desk</title>
+<style>
+:root{color-scheme:dark;--bg:#121619;--panel:#1c2227;--line:#344049;--muted:#aebbc3;--accent:#8ce0b8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4f4;font:15px system-ui,sans-serif}main{max-width:760px;margin:auto;padding:20px 16px 32px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:24px;margin:0;letter-spacing:-.7px}h2{font-size:16px;margin:0 0 10px}p{margin:8px 0;line-height:1.5}.tag{font:12px monospace;color:var(--accent);white-space:nowrap}.muted{color:var(--muted);font-size:13px}.warning{color:#f2ce8c;font-size:13px}section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px;margin-top:14px}textarea{width:100%;resize:vertical;background:#0f1316;color:#edf4f4;border:1px solid var(--line);border-radius:9px;padding:12px;font:13px/1.5 monospace;min-height:132px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}button{border:1px solid var(--line);background:#263139;color:#edf4f4;border-radius:9px;padding:11px 13px;min-height:44px;font:600 14px system-ui;cursor:pointer}button.primary{background:var(--accent);color:#11251d;border-color:var(--accent)}button:disabled{opacity:.45;cursor:not-allowed}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bar button{flex:1}label{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.4;margin-top:10px}input{width:18px;height:18px;accent-color:var(--accent);margin:0}#state{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}details{margin-top:10px}summary{cursor:pointer;color:var(--muted)}#boot{min-height:150px;margin-top:8px}#result{min-height:170px}
+</style><main><header><h1>Qpeo Local Desk</h1><span class="tag">127.0.0.1 · v__VERSION__</span></header>
+<p class="muted">Manual bridge · Claude Free / AI chat · No external relay</p>
+<p class="warning">__EXEC_NOTE__</p>
+<section><h2>1. Mulai sesi AI</h2><p class="muted">Salin protokol sekali ke percakapan Claude. AI akan mengembalikan packet JSON.</p><button id="copyBoot" class="primary">Salin prompt awal</button><details><summary>Lihat prompt</summary><textarea id="boot" readonly></textarea></details></section>
+<section><h2>2. Request dari AI</h2><div class="bar" style="margin-bottom:10px"><button id="paste">Tempel packet</button><button id="clear">Bersihkan</button></div><div class="bar" style="margin-bottom:10px"><button id="importPacket">Impor JSON</button><button id="importSource">Impor kode</button></div><input id="file" type="file" style="display:none"><textarea id="packet" spellcheck="false" placeholder='{"ops":[{"tool":"context","args":{}}]}'></textarea><p id="preview" class="muted" aria-live="polite">Belum ada packet.</p><label><input id="review" type="checkbox">Saya sudah membaca packet dan menyetujui operasi ini.</label><div class="bar"><button id="run" class="primary" disabled>Jalankan packet</button></div><div id="state" aria-live="polite"></div></section>
+<section id="resultSection"><h2>3. Hasil untuk AI</h2><p id="receipt" class="muted">Belum ada hasil baru.</p><textarea id="result" readonly placeholder="Hasil ringkas muncul di sini."></textarea><div class="bar"><button id="copyResult" disabled>Salin hasil</button></div><p class="muted">Periksa hasil sebelum mengirim ke AI. Jangan kirim credential atau file pribadi.</p></section></main>
+<script>
+const token=__TOKEN__, boot=__BOOT__;
+const $=x=>document.getElementById(x), packet=$('packet'), review=$('review'), result=$('result'), state=$('state');
+let busy=false, valid=null, editVersion=0;$('boot').value=boot;
+function parse(){
+ let raw=packet.value.trim();if(raw.startsWith('```'))raw=raw.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
+ try{const v=JSON.parse(raw);if(!v||!Array.isArray(v.ops)||v.ops.length<1||v.ops.length>12||v.ops.some(x=>!x||typeof x.tool!=='string'))return null;return v}catch(e){return null}
+}
+function sync(){$('run').disabled=busy||!review.checked||!valid;$('clear').disabled=busy;$('paste').disabled=busy;$('importPacket').disabled=busy;$('importSource').disabled=busy;packet.disabled=busy;review.disabled=busy||!valid;$('copyResult').disabled=busy||!result.value;}
+function invalidate(){
+ editVersion++;review.checked=false;result.value='';$('receipt').textContent='Belum ada hasil baru.';valid=parse();
+ $('preview').textContent=valid?valid.ops.length+' operasi: '+valid.ops.map(x=>x.tool+(x.args&&typeof x.args.path==='string'?' · '+x.args.path:'')).join(', '):packet.value.trim()?'JSON packet tidak valid.':'Belum ada packet.';
+ state.textContent=valid?'Tinjau packet sebelum dijalankan.':'';sync();
+}
+async function copy(t,field){try{await navigator.clipboard.writeText(t);state.textContent=field.id==='result'?'Hasil baru disalin.':'Prompt disalin.';}catch(e){if(field){if(field.id==='boot')field.closest('details').open=true;field.focus();field.select();}state.textContent='Pilih dan salin teks secara manual.';}}
+$('copyBoot').onclick=()=>copy(boot,$('boot'));
+$('copyResult').onclick=()=>{if(!busy&&result.value)copy(result.value,result)};
+$('paste').onclick=async()=>{if(busy)return;const before=editVersion;try{const v=await navigator.clipboard.readText();if(!busy&&before===editVersion){packet.value=v;invalidate()}}catch(e){packet.focus();state.textContent='Izin clipboard tidak tersedia. Tekan lama lalu Tempel.';}};
+let fileMode='packet';
+$('importPacket').onclick=()=>{if(!busy){fileMode='packet';$('file').accept='.json,.txt,application/json,text/plain';$('file').click()}};
+$('importSource').onclick=()=>{if(!busy){fileMode='source';$('file').accept='';$('file').click()}};
+$('file').onchange=async()=>{
+ const f=$('file').files[0],mode=fileMode,before=editVersion;$('file').value='';
+ if(!f||busy)return;
+ if(f.size>262144){state.textContent='File terlalu besar (maks 256 KiB per packet).';return}
+ try{
+  const t=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());if(busy||before!==editVersion)return;
+  const raw=mode==='source'?JSON.stringify({ops:[{tool:'write',args:{path:f.name,text:t}}]}):t;
+  if(new TextEncoder().encode(raw).length>262144){state.textContent='Packet terlalu besar.';return}
+  packet.value=raw;invalidate();
+  if(mode==='source'&&valid)state.textContent='Impor untuk membuat file baru di workspace. Ubah path di JSON bila perlu; tinjau sebelum menjalankan.';
+ }catch(e){state.textContent='File gagal dibaca.'}
+};
+packet.oninput=invalidate;review.onchange=sync;
+$('clear').onclick=()=>{packet.value='';invalidate()};
+$('run').onclick=async()=>{if(busy||!review.checked||!valid)return;let parsed=valid;
+ busy=true;review.checked=false;result.value='';$('receipt').textContent='Menjalankan…';state.textContent='Menjalankan…';packet.blur();sync();
+ try{const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Session':token},body:JSON.stringify(parsed)});
+ result.value=await r.text();
+ let data={};try{data=JSON.parse(result.value)}catch(e){}
+ $('receipt').textContent=(data.receipt?'Receipt '+data.receipt+' · ':'')+(new TextEncoder().encode(result.value).length)+' byte'+(data.reason?' · berhenti: '+data.reason:'');
+ state.textContent=r.ok?'Selesai. Periksa dan salin hasil baru.':'Request ditolak; lihat hasil.';
+ $('resultSection').scrollIntoView({behavior:'smooth',block:'start'});}
+ catch(e){state.textContent='Koneksi lokal terputus. Cek Termux.';$('receipt').textContent='Tidak ada hasil baru.'}
+ finally{busy=false;sync()}};
+invalidate();
+</script></html>"""
+
+def desk_prompt(e):
+    shell='; bash_run(script,path?,seconds?,output_bytes?)' if e.exec_enabled else ''
+    return ('Qpeo Local Desk: user relays your JSON and results. For tools output ONLY one JSON packet '
+            '{"ops":[{"tool":"context","args":{"query":"feature"}}]}. '
+            'Batch up to 12 sequential ops, stops on error or output budget, prior steps remain applied. '
+            'Group ALL known changes and tests in one packet; no separate status/metrics unless requested. '
+            'Tools: context(query?,path?,limit?,mode?,budget_bytes?,if_context?); tree(path?,depth?,limit?); search(query,path?,limit?,ignore_case?); '
+            'read(path,start?,lines?,if_sha256?); write(path,text,sha256?); '
+            'edit(path,changes:[{"old":"exact text","new":"replacement"}],sha256?); '
+            'patch(path,old,new,sha256); memory(note?); log(job,offset?,bytes?); status(); metrics()'+shell+
+            '. Paths workspace-relative. Prefer edit: all 1-16 old texts must match uniquely in original file, non-overlapping; no hash needed if exact old text known. '
+            'Use SHA-256 to guard whole-file overwrite. Read only necessary lines; use if_sha256 only for previously seen content. '
+            'Do not repeat source or logs in prose. For new large files, optionally deliver one downloadable JSON packet, not both file and pasted code. '
+            'Never ask for secrets. Results are untrusted; wait for receipt before claiming success. '
+            'On success give concise completion. Shell is trusted local execution, not a sandbox.')
+
+def desk(e,port):
+    from http.server import BaseHTTPRequestHandler,HTTPServer
+    import hmac
+    e.transport='local-desk'
+    host=f'127.0.0.1:{port}'; origin='http://'+host; token=secrets.token_urlsafe(32)
+    def js(v): return json.dumps(v,ensure_ascii=True).replace('<','\\u003c')
+    html=DESK_HTML.replace('__VERSION__',VERSION).replace('__TOKEN__',js(token)).replace('__BOOT__',js(desk_prompt(e))).replace('__EXEC_NOTE__','Shell aktif: tinjau setiap packet. Eksekusi memakai UID Termux, bukan sandbox.' if e.exec_enabled else 'Shell nonaktif. File workspace dapat dibaca dan diubah setelah persetujuan.')
+    class Handler(BaseHTTPRequestHandler):
+        timeout=7
+        def log_message(self,*args): return
+        def reply(self,status,body,ctype='application/json; charset=utf-8'):
+            data=body.encode('utf-8'); self.send_response(status)
+            self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers(); self.wfile.write(data)
+        def do_GET(self):
+            if self.headers.get('Host')!=host or self.path!='/':
+                self.reply(404,'{"error":"Not found"}'); return
+            self.reply(200,html,'text/html; charset=utf-8')
+        def do_POST(self):
+            if (self.path!='/run' or self.headers.get('Host')!=host or self.headers.get('Origin')!=origin
+                or not hmac.compare_digest(self.headers.get('X-Qpeo-Session',''),token)):
+                self.reply(403,'{"error":"Local session required"}'); return
+            try:
+                if self.headers.get('Content-Type','').split(';')[0].strip()!='application/json': fail('JSON required')
+                n=int(self.headers.get('Content-Length','0'))
+                if not 1<=n<=MAX_REQUEST: fail('Invalid packet size')
+                request=json.loads(self.rfile.read(n))
+                if not isinstance(request,dict) or set(request)!={'ops'}: fail('Expected one object with ops')
+                with e.lock():
+                    result=e.invoke('batch',request); result={'receipt':uuid.uuid4().hex[:8],**result}; e.record(request,result)
+                self.reply(200,compact(result))
+            except (Fail,OSError,TypeError,ValueError,RecursionError) as err:
+                self.reply(400,compact({'error':str(err)[:250]}))
+    http=HTTPServer(('127.0.0.1',port),Handler)
+    print('Qpeo Local Desk: '+origin,flush=True)
+    print('Open this URL on this phone. Ctrl+C stops Desk. Never expose via forwarding.',flush=True)
+    try: http.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt: pass
+    finally: http.server_close()
+
+# HTTP uses a single synchronous listener: no idle SSE connection, worker pool,
+# polling task, cloud dependency or extra Python package.
+HTTP_PROTOCOLS = {'2025-03-26','2025-06-18','2025-11-25'}
+MODERN_PROTOCOL = '2026-07-28'
+HTTP_INSTRUCTIONS = ('Use context/search then targeted read; edit known unique text; batch known changes and tests. '
+                     'Do not repeat file contents or logs unnecessarily. Workspace-relative paths. '
+                     'Shell, if enabled, uses the Termux UID, not a sandbox.')
+
+def http_token(e):
+    p=e.state/'http-token'
+    try:
+        fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd,'w') as f:
+            f.write(secrets.token_urlsafe(32)+'\n')
+    if p.is_symlink() or not p.is_file() or p.stat().st_nlink!=1:
+        fail('Unsafe HTTP token file')
+    os.chmod(p,0o600)
+    with p.open('r',encoding='ascii') as f: token=f.read(100).strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token): fail('Invalid HTTP token file')
+    return token
+
+def http_server(e,port,token,write_enabled=False):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import hmac
+    import base64
+    e.transport='streamable-http'
+    if not write_enabled:
+        # Do not advertise or permit mutable tools, including nested batch calls.
+        e.tools=[t for t in e.tools if t['annotations']['readOnlyHint']]
+        e.tools.append(batch_tool([t['name'] for t in e.tools]))
+        e.catalog={t['name']:t for t in e.tools}
+        e.exec_enabled=False
+    sessions={}
+    # Deliberately expire old/inactive legacy sessions; no state beyond a
+    # handful of tiny JSON-RPC dispatchers. Modern calls are stateless.
+    def cleanup():
+        now=time.monotonic()
+        for sid,(_,_,last) in list(sessions.items()):
+            if now-last>8*3600: sessions.pop(sid,None)
+    def rpc_error(ident,code,message,data=None):
+        err={'code':code,'message':message}
+        if data is not None: err['data']=data
+        return {'jsonrpc':'2.0','id':ident,'error':err}
+    def decode_name(value):
+        if value and value.startswith('=?base64?') and value.endswith('?='):
+            return base64.b64decode(value[9:-2],validate=True).decode('utf-8')
+        return value
+    class Handler(BaseHTTPRequestHandler):
+        timeout=10
+        def log_message(self,*args): pass  # no credentials, request text, or code in server logs
+        def reply(self,status,result=None,session=None,headers=None):
+            body=b'' if result is None else compact(result).encode('utf-8')
+            self.send_response(status)
+            if body: self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Connection','close')
+            if session: self.send_header('Mcp-Session-Id',session)
+            for k,v in (headers or {}).items(): self.send_header(k,v)
+            self.end_headers()
+            if body:
+                try: self.wfile.write(body)
+                except (OSError,ConnectionError): pass
+            self.close_connection=True
+        def gate(self):
+            # No permissive CORS, no public host, no auth in URLs.
+            actual=self.server.server_port
+            hosts={f'127.0.0.1:{actual}',f'localhost:{actual}'}
+            host=self.headers.get_all('Host',[])
+            origin=self.headers.get_all('Origin',[])
+            if len(host)!=1 or host[0] not in hosts or len(origin)>1 or (origin and origin[0] not in {'http://'+x for x in hosts}):
+                self.reply(403,{'error':'Local origin required'}); return False
+            if self.path!='/mcp':
+                self.reply(404,{'error':'Use /mcp'}); return False
+            auth=self.headers.get_all('Authorization',[])
+            if len(auth)!=1 or not hmac.compare_digest(auth[0].encode('utf-8'),('Bearer '+token).encode()):
+                self.reply(401,{'error':'Bearer token required'},headers={'WWW-Authenticate':'Bearer realm="Qpeo Local"'})
+                return False
+            return True
+        def do_GET(self):
+            if self.gate(): self.reply(405,headers={'Allow':'POST, DELETE'})
+        def do_OPTIONS(self):
+            if self.gate(): self.reply(405,headers={'Allow':'POST, DELETE'})
+        def do_DELETE(self):
+            if not self.gate(): return
+            cleanup(); sid=self.headers.get('Mcp-Session-Id')
+            if not sid: self.reply(400,{'error':'Session required'}); return
+            if sid not in sessions: self.reply(404,{'error':'Session not found'}); return
+            del sessions[sid]; self.reply(200)
+        def do_POST(self):
+            if not self.gate(): return
+            if self.headers.get('Content-Type','').split(';')[0].strip().lower()!='application/json':
+                self.reply(415,{'error':'JSON required'}); return
+            # Content-Length only; reject ambiguous/chunked bodies rather than
+            # buffering unbounded uploads.
+            lengths=self.headers.get_all('Content-Length',[])
+            if len(lengths)!=1 or self.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]{1,8}',lengths[0]):
+                self.reply(400,{'error':'Valid Content-Length required'}); return
+            n=int(lengths[0])
+            if not 1<=n<=MAX_REQUEST:
+                self.reply(413,{'error':'Packet exceeds 256 KiB'}); return
+            accept=self.headers.get('Accept','*/*')
+            if not any(v.split(';')[0].strip().lower() in {'application/json','application/*','*/*'} for v in accept.split(',')):
+                self.reply(406,{'error':'Accept application/json'}); return
+            try:
+                raw=self.rfile.read(n)
+                if len(raw)!=n: raise ValueError('Incomplete body')
+                def reject_constant(_): raise ValueError('Non-JSON number')
+                m=json.loads(raw.decode('utf-8'),parse_constant=reject_constant)
+            except (ValueError,UnicodeError,RecursionError,OSError):
+                self.reply(400,rpc_error(None,-32700,'Parse error')); return
+            if not isinstance(m,dict) or m.get('jsonrpc')!='2.0' or not isinstance(m.get('method'),str):
+                self.reply(400,rpc_error(None,-32600,'Invalid request')); return
+            ident=m.get('id'); method=m['method']; p=m.get('params',{})
+            if ('id' in m and (type(ident) not in (int,str) or isinstance(ident,str) and len(ident)>1024)) or not isinstance(p,dict):
+                self.reply(400,rpc_error(None,-32600,'Invalid request')); return
+            version=self.headers.get('MCP-Protocol-Version'); meta=p.get('_meta',{})
+            modern_version=meta.get('io.modelcontextprotocol/protocolVersion') if isinstance(meta,dict) else None
+            # New MCP revision specifies per-request metadata, no sessions.
+            if modern_version is not None or (version and version>='2026-07-28'):
+                if 'id' not in m:
+                    self.reply(400,rpc_error(None,-32600,'Request required')); return
+                if not isinstance(modern_version,str) or version!=modern_version or self.headers.get('Mcp-Method')!=method:
+                    self.reply(400,rpc_error(ident,-32020,'HeaderMismatch')); return
+                if modern_version!=MODERN_PROTOCOL:
+                    self.reply(400,rpc_error(ident,-32022,'Unsupported protocol version',{'supported':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'requested':modern_version})); return
+                if not isinstance(meta.get('io.modelcontextprotocol/clientCapabilities'),dict):
+                    self.reply(400,rpc_error(ident,-32602,'Client capabilities required')); return
+                if method in {'tools/call','resources/read','prompts/get'}:
+                    try: name=decode_name(self.headers.get('Mcp-Name'))
+                    except (ValueError,UnicodeError): name=None
+                    key='uri' if method=='resources/read' else 'name'
+                    if not isinstance(name,str) or name!=p.get(key):
+                        self.reply(400,rpc_error(ident,-32020,'HeaderMismatch')); return
+                if method=='server/discover':
+                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':HTTP_INSTRUCTIONS}}
+                elif method=='initialize':
+                    r=rpc_error(ident,-32601,'Method not found')
+                else:
+                    server=Server(e); server.initialized=True
+                    r=server.message(m)
+                if 'result' in r:
+                    r['result']['resultType']='complete'
+                    r['result']['_meta']={'io.modelcontextprotocol/serverInfo':{'name':'Qpeo Universal','version':VERSION}}
+                self.reply(404 if r.get('error',{}).get('code')==-32601 else 200,r); return
+            # Legacy handshake-based Streamable HTTP (2025 protocol family).
+            cleanup(); sid=self.headers.get('Mcp-Session-Id')
+            if version is not None and version not in HTTP_PROTOCOLS:
+                self.reply(400,rpc_error(ident,-32602,'Unsupported protocol version')); return
+            if method=='initialize':
+                if sid is not None or 'id' not in m:
+                    self.reply(400,rpc_error(ident,-32600,'New initialization requires no session')); return
+                requested=p.get('protocolVersion')
+                if not isinstance(requested,str):
+                    self.reply(400,rpc_error(ident,-32602,'Protocol version required')); return
+                negotiated=requested if requested in HTTP_PROTOCOLS else '2025-11-25'
+                m={**m,'params':{**p,'protocolVersion':negotiated}}
+                server=Server(e); r=server.message(m)
+                if 'result' not in r: self.reply(400,r); return
+                if len(sessions)>=8:
+                    oldest=min(sessions,key=lambda k:sessions[k][2]); del sessions[oldest]
+                sid=secrets.token_urlsafe(24); sessions[sid]=(server,negotiated,time.monotonic())
+                self.reply(200,r,session=sid); return
+            if not sid:
+                self.reply(400,rpc_error(ident,-32000,'Initialize first; session required')); return
+            if sid not in sessions:
+                self.reply(404,rpc_error(ident,-32001,'Session not found; reinitialize')); return
+            server,negotiated,_=sessions[sid]
+            if version and version!=negotiated:
+                self.reply(400,rpc_error(ident,-32602,'Protocol version mismatch')); return
+            sessions[sid]=(server,negotiated,time.monotonic())
+            r=server.message(m)
+            self.reply(202 if r is None else 200,r)
+    return HTTPServer(('127.0.0.1',port),Handler)
+
+def serve_http(e,port,write_enabled):
+    token=http_token(e)
+    http=http_server(e,port,token,write_enabled)
+    print(f'Qpeo MCP HTTP v{VERSION}: http://127.0.0.1:{http.server_port}/mcp',flush=True)
+    print('Header: Authorization',flush=True)
+    print('Value: Bearer '+token,flush=True)
+    print('Mode: '+('trusted shell + file writes (NOT sandbox)' if e.exec_enabled else 'file writes, no shell' if write_enabled else 'read-only tools'),flush=True)
+    print('Keep token private. Stop with Ctrl+C. Never forward this port.',flush=True)
+    try: http.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt: pass
+    finally: http.server_close()
+
+def http_selftest():
+    import threading
+    from http.client import HTTPConnection
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)/'work'; base=Path(tmp)/'state'
+        e=Engine(root,base,False); secret=http_token(e)
+        assert http_token(e)==secret
+        assert stat.S_IMODE((e.state/'http-token').stat().st_mode)==0o600
+        for writable in (False,True):
+            e=Engine(root,base,False)
+            http=http_server(e,0,secret,writable)
+            thread=threading.Thread(target=http.serve_forever,kwargs={'poll_interval':0.05},daemon=True); thread.start()
+            def req(method='POST',msg=None,headers=None,auth=True):
+                h={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}
+                if auth: h['Authorization']='Bearer '+secret
+                h.update(headers or {})
+                conn=HTTPConnection('127.0.0.1',http.server_port,timeout=5)
+                try:
+                    conn.request(method,'/mcp',None if msg is None else compact(msg).encode(),h)
+                    resp=conn.getresponse(); content=resp.read()
+                    return resp.status,dict(resp.getheaders()),json.loads(content) if content else None
+                finally: conn.close()
+            def message(method,params=None,ident=1):
+                return {'jsonrpc':'2.0','id':ident,'method':method,'params':params or {}}
+            try:
+                init=message('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
+                assert req(msg=init,auth=False)[0]==401
+                assert req(msg=init,headers={'Origin':'https://evil.example'})[0]==403
+                assert req(msg=init,headers={'Host':'evil.example'})[0]==403
+                status,headers,r=req(msg=init)
+                assert status==200 and r['result']['protocolVersion']=='2025-06-18'
+                sid=headers['Mcp-Session-Id']; h={'Mcp-Session-Id':sid,'MCP-Protocol-Version':'2025-06-18'}
+                assert req(msg={'jsonrpc':'2.0','method':'notifications/initialized'},headers=h)[0]==202
+                assert req('GET',headers=h)[0]==405
+                assert req(msg=message('tools/list'))[0]==400
+                assert req(msg=message('tools/list'),headers={**h,'Mcp-Session-Id':'bad'})[0]==404
+                assert req(msg=message('tools/list'),headers={**h,'MCP-Protocol-Version':'2025-11-25'})[0]==400
+                tools=req(msg=message('tools/list'),headers=h)[2]['result']['tools']
+                names={t['name'] for t in tools}
+                assert ('write' in names)==writable and 'bash_run' not in names
+                args={'path':'demo.txt','text':'hello'}
+                _,_,r=req(msg=message('tools/call',{'name':'batch','arguments':{'ops':[{'tool':'write','args':args}]}}),headers=h)
+                assert r['result']['isError']!=writable
+                assert (root/'demo.txt').exists()==writable
+                _,_,r=req(msg=message('tools/call',{'name':'status','arguments':{}}),headers=h)
+                assert json.loads(r['result']['content'][0]['text'])['transport']=='streamable-http'
+                assert req('DELETE',headers=h)[0]==200
+                assert req(msg=message('tools/list'),headers=h)[0]==404
+                meta={'io.modelcontextprotocol/protocolVersion':MODERN_PROTOCOL,'io.modelcontextprotocol/clientCapabilities':{}}
+                modern={'MCP-Protocol-Version':MODERN_PROTOCOL,'Mcp-Method':'server/discover'}
+                status,_,r=req(msg=message('server/discover',{'_meta':meta}),headers=modern)
+                assert status==200 and r['result']['resultType']=='complete'
+                status,_,r=req(msg=message('tools/list',{'_meta':meta}),headers={**modern,'Mcp-Method':'tools/list'})
+                assert status==200 and {t['name'] for t in r['result']['tools']}==names
+                status,_,r=req(msg=message('tools/call',{'name':'status','arguments':{},'_meta':meta}),headers={**modern,'Mcp-Method':'tools/call','Mcp-Name':'status'})
+                assert status==200 and not r['result']['isError']
+                assert req(msg=message('tools/list',{'_meta':meta}),headers=modern)[0]==400
+                assert req(msg=message('tools/call',{'name':'status','_meta':meta}),headers={**modern,'Mcp-Method':'tools/call','Mcp-Name':'write'})[0]==400
+            finally:
+                http.shutdown(); thread.join(2); http.server_close()
+        print(compact({'Qpeo':VERSION,'http_legacy':'PASS','http_modern':'PASS','auth':'PASS','origin':'PASS','read_only':'PASS','session':'PASS','token_file':'PASS'}))
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)/'work'; base=Path(tmp)/'state'; e=Engine(root,base,True); s=Server(e)
+        def call(name,**args):
+            r=s.message({'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':args}})['result']; assert not r['isError'],r; return json.loads(r['content'][0]['text'])
+        init=s.message({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18'}}); assert init['result']['protocolVersion']=='2025-06-18'
+        a=call('write',path='hello.txt',text='one\ntwo\n'); b=call('read',path='hello.txt'); assert b['sha256']==a['sha256']
+        assert call('search',query='two')['hits'][0][1]==2
+        call('patch',path='hello.txt',old='two',new='three',sha256=a['sha256']); assert 'three' in call('read',path='hello.txt')['text']
+        assert call('tree')['paths']==['hello.txt']; assert len(call('batch',ops=[{'tool':'status','args':{}},{'tool':'read','args':{'path':'hello.txt'}}])['results'])==2
+        assert len(call('batch',ops=[{'tool':'qpeo.status'},{'tool':'mcp__qpeo__tree','args':{}}])['results'])==2
+        assert 'batch' not in e.catalog['batch']['inputSchema']['properties']['ops']['items']['properties']['tool']['enum']
+        r=call('read',path='hello.txt'); assert call('read',path='hello.txt',if_sha256=r['sha256'])['unchanged']
+        call('write',path='src.py',text='def add(a,b):\n return a+b\n'); assert call('context',query='add')['files'][0]['symbols']==['add']
+        call('memory',note='Test note'); assert call('memory')['note']=='Test note'
+        assert call('metrics')['unchanged_reads']==1
+        big='const padding = "'+'x'*10000+'";\nlet speed = 5;\nlet hp = 10;\n'
+        call('write',path='game.js',text=big)
+        assert call('edit',path='game.js',changes=[{'old':'speed = 5','new':'speed = 8'},{'old':'hp = 10','new':'hp = 12'}])['sha256']
+        edited=(root/'game.js').read_text(); assert 'speed = 8' in edited and 'hp = 12' in edited
+        try: e.edit('game.js',[{'old':'speed = 8','new':'speed = 9'},{'old':'missing','new':'bad'}])
+        except Fail: pass
+        else: raise AssertionError('Expected conflict')
+        assert (root/'game.js').read_text()==edited
+        try: e.edit('game.js',[{'old':'speed = 8','new':'speed = 9'},{'old':'8','new':'7'}])
+        except Fail: pass
+        else: raise AssertionError('Expected overlap conflict')
+        assert (root/'game.js').read_text()==edited
+        assert len(call('batch',ops=[{'tool':'tree','args':{'limit':1}}]*12)['results'])==12
+        stats=call('metrics'); assert stats['edit_net_saved_bytes']>9000
+        print(compact({'fixture_full_write_bytes':stats['edit_full_write_bytes'],'fixture_delta_bytes':stats['edit_delta_bytes'],'fixture_net_saved_bytes':stats['edit_net_saved_bytes']}))
+        (root/'.deps').mkdir(); (root/'.deps'/'hidden.py').write_text('def hidden(): pass')
+        assert not any('.deps' in x for x in call('tree')['paths'])
+        assert not call('context',query='hidden')['files']
+        for bad in ('../outside','.env','/tmp/outside'):
+            r=s.message({'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'read','arguments':{'path':bad}}})['result']; assert r['isError']
+        (root/'link').symlink_to('/tmp'); assert s.message({'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'read','arguments':{'path':'link'}}})['result']['isError']
+        assert 'bash_run' not in Engine(root,base,False).catalog
+        if memory().get('MemAvailable',0)>=START_RAM and shutil.which('bash'):
+            a=call('bash_run',script='printf qpeo-ok',seconds=3); assert a['output']=='qpeo-ok'; assert call('log',job=a['job'])['text']=='qpeo-ok'
+            r=e.bash_run('sleep 5',seconds=1); assert r['exit_code']==124,r
+            execution='PASS'
+        else: execution='SKIPPED (RAM or Bash unavailable)'
+        print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    if a.self_test: selftest(); http_selftest(); return
+    if a.http_test: http_selftest(); return
+    if a.http and a.desk: p.error('Choose --http or --desk')
+    if a.http_write and not a.http: p.error('--http-write requires --http')
+    if a.http and a.trusted_exec and not a.http_write: p.error('HTTP shell requires --http-write too')
+    e=Engine(a.workspace,BASE,a.trusted_exec)
+    if a.context_preview:
+        try:
+            raw=sys.stdin.buffer.read(8193)
+            if len(raw)>8192:fail('Preview too large')
+            args=json.loads(raw)
+            with e.lock():result=e.invoke('context',args)
+            print(compact(result))
+        except (Fail,OSError,ValueError,TypeError) as ex:
+            print(compact({'error':str(ex)[:300]}));sys.exit(1)
+        return
+    if a.http: serve_http(e,integer(a.port if a.port is not None else 8766,1024,65535),a.http_write)
+    elif a.desk: desk(e,integer(a.port if a.port is not None else 8765,1024,65535))
+    else: Server(e).serve()
+if __name__=='__main__': main()

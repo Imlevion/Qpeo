@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.key
+*.pem
+*.log
+.qpeo-local/
+.qpeo-releases/
+workspace/
+credentials.json
+auth.json

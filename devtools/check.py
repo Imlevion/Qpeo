@@ -1,0 +1,23 @@
+"""Deterministic, local smoke tests. No inference or provider login."""
+import ast
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import os
+
+ROOT = Path(__file__).resolve().parent.parent
+for path in (ROOT/"qpeo-universal.py", ROOT/"qpeo-web.py", *sorted((ROOT/"devtools").glob("*.py"))):
+    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+checks = [
+    ["qpeo-universal.py", "--self-test"],
+    ["devtools/test_batch.py"],
+    ["devtools/test_web.py"],
+    ["devtools/test_approval.py"],
+    ["devtools/test_context.py"],
+]
+with tempfile.TemporaryDirectory(prefix="qpeo-check-") as home:
+    env = dict(os.environ, HOME=home, PYTHONDONTWRITEBYTECODE="1")
+    for check in checks:
+        subprocess.run([sys.executable, *check], cwd=ROOT, env=env, check=True, timeout=120)
+print("Qpeo offline checks: PASS")
