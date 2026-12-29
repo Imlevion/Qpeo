@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.8.1'
+VERSION = '0.8.2'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -753,14 +753,14 @@ def link_prompt(origin):
             'Do not repeat JSON outside the link. If link is too long, use one JSON packet instead. Wait for user-approved result before claiming success. '
             'The user must review and return the result; native chat integration is not automatic.')
 
-def desk(e,port,links=False):
+def desk(e,port,links=False,trial=None):
     from http.server import BaseHTTPRequestHandler,HTTPServer
     import hmac
     if links and e.exec_enabled:fail('Link Desk never exposes shell')
     e.transport='local-link-desk' if links else 'local-desk'
     host=f'127.0.0.1:{port}'; origin='http://'+host; token=secrets.token_urlsafe(32)
     def js(v): return json.dumps(v,ensure_ascii=True).replace('<','\\u003c')
-    html=DESK_HTML.replace('__VERSION__',VERSION).replace('__TOKEN__',js(token)).replace('__BOOT__',js(link_prompt(origin) if links else desk_prompt(e))).replace('__LINK_MODE__','true' if links else 'false').replace('__EXEC_NOTE__','Shell aktif: tinjau setiap packet. Eksekusi memakai UID Termux, bukan sandbox.' if e.exec_enabled else 'Shell nonaktif. File workspace dapat dibaca dan diubah setelah persetujuan.')
+    html=DESK_HTML.replace('__VERSION__',VERSION).replace('__TOKEN__',js(token)).replace('__BOOT__',js(link_prompt(origin) if links else desk_prompt(e))).replace('__LINK_MODE__','true' if links else 'false').replace('__EXEC_NOTE__','Uji terisolasi: hanya perbaikan file game_rules.py dan tes lokal. Project pribadi tidak diakses.' if trial else 'Shell aktif: tinjau setiap packet. Eksekusi memakai UID Termux, bukan sandbox.' if e.exec_enabled else 'Shell nonaktif. File workspace dapat dibaca dan diubah setelah persetujuan.')
     class Handler(BaseHTTPRequestHandler):
         timeout=7
         def log_message(self,*args): return
@@ -787,18 +787,67 @@ def desk(e,port,links=False):
                 if not isinstance(request,dict) or (not links and set(request)!={'ops'}): fail('Expected one object with ops')
                 if links and n>6000:fail('Link packet too large')
                 with e.lock():
-                    if links:result=compact_dispatch(e,request)
+                    if trial:result=trial(e,request)
+                    elif links:result=compact_dispatch(e,request)
                     else:result=e.invoke('batch',request)
                     result={'receipt':uuid.uuid4().hex[:8],**result}; e.record(request,result)
                 self.reply(200,compact(result))
             except (Fail,OSError,TypeError,ValueError,RecursionError) as err:
                 self.reply(400,compact({'error':str(err)[:250]}))
     http=HTTPServer(('127.0.0.1',port),Handler)
-    print('Qpeo Local Desk: '+origin,flush=True)
+    print(('Qpeo Phone Trial READY: ' if trial else 'Qpeo Local Desk: ')+origin,flush=True)
     print('Open this URL on this phone. Ctrl+C stops Desk. Never expose via forwarding.',flush=True)
     try: http.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt: pass
     finally: http.server_close()
+
+# Disposable phone-side fixture. This is a real file edit and known-source unit
+# test, not an AI inference test. No personal project, provider config or shell.
+TRIAL_BUGGY = "def score(base, multiplier):\n    return base + multiplier\n"
+TRIAL_FIXED = "def score(base, multiplier):\n    return base * multiplier\n"
+TRIAL_TESTS = """import unittest
+from game_rules import score
+
+class ScoreTests(unittest.TestCase):
+    def test_base(self): self.assertEqual(score(100, 1), 100)
+    def test_combo(self): self.assertEqual(score(100, 3), 300)
+    def test_signal(self): self.assertEqual(score(500, 5), 2500)
+"""
+
+def phone_trial(port):
+    with tempfile.TemporaryDirectory(prefix='qpeo-phone-trial-') as tmp:
+        base=Path(tmp); root=base/'fixture'; root.mkdir()
+        source=root/'game_rules.py'; tests=root/'test_game_rules.py'
+        source.write_text(TRIAL_BUGGY,encoding='utf-8'); tests.write_text(TRIAL_TESTS,encoding='utf-8')
+        e=Engine(root,base/'state',False); challenge=secrets.token_hex(6)
+        completed=False
+        def run_trial(engine,request):
+            nonlocal completed
+            if completed:fail('Trial already passed; stop with Ctrl+C')
+            # Read is optional. Require exactly the expected unique edit as the
+            # last operation. Deny all other operations BEFORE any mutation.
+            if not isinstance(request,dict) or set(request)-{'ops','budget_bytes'}:fail('Invalid trial packet')
+            ops=request.get('ops')
+            if not isinstance(ops,list) or not 1<=len(ops)<=2:fail('Trial expects one edit, optional read')
+            edit={'tool':'edit','args':{'path':'game_rules.py','changes':[{'old':'base + multiplier','new':'base * multiplier'}]}}
+            read={'tool':'read','args':{'path':'game_rules.py'}}
+            if ops not in ([edit],[read,edit]):fail('Trial allows only the approved fixture repair')
+            if source.is_symlink() or tests.is_symlink() or source.read_bytes()!=TRIAL_BUGGY.encode() or tests.read_bytes()!=TRIAL_TESTS.encode():fail('Fixture changed; restart trial')
+            result=compact_dispatch(engine,request)
+            exact=source.read_bytes()==TRIAL_FIXED.encode() and tests.read_bytes()==TRIAL_TESTS.encode()
+            passed=False
+            if exact and not result.get('reason'):
+                # Only execute the exact known fixture, never arbitrary AI code.
+                try:
+                    proc=subprocess.run([sys.executable,'-I','-B','-m','unittest','discover','-s',str(root),'-q'],cwd=root,capture_output=True,timeout=10)
+                    passed=proc.returncode==0
+                except (OSError,subprocess.TimeoutExpired):pass
+            completed=passed
+            proof={'phone_trial':'PASS' if passed else 'FAIL','challenge':challenge,'actual_file_edit':exact,'unit_tests':'3/3' if passed else 'not passed','ops':len(ops),'request_bytes':len(compact(request).encode()),'tool_result_bytes':len(compact(result).encode()),'model_tokens':None,'relay':False}
+            print(compact(proof),flush=True)
+            return proof
+        print('Temporary game-score fixture only. No Codex, no provider key, no project files.',flush=True)
+        desk(e,port,True,run_trial)
 
 # HTTP uses a single synchronous listener: no idle SSE connection, worker pool,
 # polling task, cloud dependency or extra Python package.
@@ -1103,7 +1152,10 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    if a.phone_trial:
+        if any((a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--phone-trial is standalone')
+        phone_trial(integer(a.port if a.port is not None else 8769,1024,65535));return
     if a.self_test: selftest(); http_selftest(); return
     if a.http_test: http_selftest(); return
     if a.http and a.desk: p.error('Choose --http or --desk')

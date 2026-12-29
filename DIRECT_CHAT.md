@@ -47,3 +47,17 @@ The fragment is removed from browser history/address after decoding and never se
 Tested: actual local HTTP requests and fixture edits; authentication, origin/host checks, prohibited operations and path traversal. When Node is available, a simulated DOM checks link decoding, explicit confirmation, and no automatic execution or sharing. **Not tested in a real browser or on Android:** the test host lacks a working browser executable. AI apps may suppress loopback links or not accept shared text in the current conversation. This workflow still requires returning results to the model and cannot be advertised as autonomous, provider-universal, or a token savings result. It is not deployed automatically.
 
 A two-way fully automatic browser bridge requires a supported, cooperating browser-side integration. A webpage cannot generally access another origin's chat DOM, and browser CSP, Local Network Access, and Cross-Origin-Opener-Policy further constrain direct requests and popup messaging. Do not disable these protections. See [Chrome Local Network Access](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) and [MDN COOP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy). The native cloud connectors still have the network restrictions documented above. This experiment does not remove those restrictions.
+
+## First real phone trial (0.8.2)
+
+`python3 qpeo-universal.py --phone-trial` runs only a temporary isolated game-score fixture on `127.0.0.1:8769`. No installation, Codex, provider credential, model invocation, or private workspace is involved. The phone owner can download a pinned source revision, verify its SHA-256, and start it with one command. The service stops with Ctrl+C and removes its temporary fixture. It cannot run arbitrary commands or accept arbitrary edits. The local page still requires explicit review; after an approved request, it verifies the exact expected file and runs three actual Python unit tests. A successful trial cannot be replayed.
+
+From the AI chat, open one Markdown link to `http://127.0.0.1:8769/#q=` with this percent-encoded compact JSON payload:
+
+```json
+{"ops":[{"tool":"read","args":{"path":"game_rules.py"}},{"tool":"edit","args":{"path":"game_rules.py","changes":[{"old":"base + multiplier","new":"base * multiplier"}]}}]}
+```
+
+The review form should be filled immediately, with execution still disabled until the user checks the approval box. The resulting short receipt contains `phone_trial`, a random challenge, `actual_file_edit`, `unit_tests`, operation count, and measured request/tool-result byte lengths. It is safe to return this fixture-only receipt or screenshot to the chat. It does not expose project data and does not claim model token savings. If the app refuses the localhost link or strips the fragment, record that as a real compatibility failure (do not pretend that typing or pasting the packet establishes direct integration).
+
+`devtools/test_phone_trial.py` exercises actual HTTP requests, verifies the three tests after a code edit, blocks unauthorized operations and replay, asserts that a sentinel in the production workspace is unchanged, and verifies temporary cleanup on Ctrl+C. All of this is an offline fixture validation, not a mobile or AI-provider compatibility result. This is the first point where a user-device test is required.
