@@ -4,7 +4,7 @@ from pathlib import Path
 from http.client import HTTPConnection
 
 with tempfile.TemporaryDirectory() as tmp:
-    base=Path(tmp);home=base/'home';root=home/'.qpeo-local/workspace/echo-drift'
+    base=Path(tmp);home=base/'home';root=base/'plain-folder'
     root.mkdir(parents=True)
     (root/'js').mkdir(); main=root/'js/render.js';main.write_text("const label = 'COMBO';\n")
     (root/'index.html').write_text('<p>Game</p>')
@@ -16,11 +16,11 @@ with tempfile.TemporaryDirectory() as tmp:
     fake.write_text('#!'+sys.executable+'\nimport sys,time\nif "--version" in sys.argv: print("cloudflared version 2026.10.2"); sys.exit(0)\nprint("https://qpeo-chat-test.trycloudflare.com",flush=True)\nwhile True: time.sleep(.2)\n')
     fake.chmod(0o700)
     env=dict(os.environ,HOME=str(home),TMPDIR=tmp,PATH=str(base)+os.pathsep+os.environ['PATH'])
-    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.9.5'
+    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.9.6'
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    cancelled=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root/'js',env=env,input='NO\n',text=True,capture_output=True,timeout=8)
+    cancelled=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root,env=env,input='NO\n',text=True,capture_output=True,timeout=8)
     assert cancelled.returncode==0 and 'Cancelled; no tunnel opened' in cancelled.stdout and 'config.js' not in cancelled.stdout
-    p=subprocess.Popen([sys.executable,str(launcher),'--port',str(port)],cwd=root/'js',env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    p=subprocess.Popen([sys.executable,str(launcher),'--port',str(port)],cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     try:
         p.stdin.write('SHARE\n');p.stdin.flush()
         output=''
@@ -54,4 +54,19 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Tunnel and remote access stopped' in out and '"applied":true' in out and 'STREAK' in main.read_text() and 'not shared' in (other/'other.js').read_text(),out
     finally:
         if p.poll() is None:p.kill();p.wait()
-    print(json.dumps({'chat_launcher':'PASS','persistent_command':True,'current_project':True,'scope_review':True,'cancel_no_tunnel':True,'staged_apply':True,'model_turns':0}))
+    # The actual current subfolder is the scope, not its parent.
+    narrow=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root/'js',env=env,input='NO\n',text=True,capture_output=True,timeout=8)
+    assert narrow.returncode==0 and 'render.js' in narrow.stdout and 'index.html' not in narrow.stdout
+    explicit=subprocess.run([sys.executable,str(launcher),'--workspace',str(root),'--port',str(port)],cwd=home,env=env,input='NO\n',text=True,capture_output=True,timeout=8)
+    assert explicit.returncode==0 and 'index.html, js/render.js' in explicit.stdout
+    broad=subprocess.run([sys.executable,str(launcher)],cwd=home,env=env,input='NO\n',text=True,capture_output=True,timeout=8)
+    assert broad.returncode!=0 and 'HOME' in broad.stderr
+    trial=home/'.qpeo-local/workspace/echo-drift';trial.mkdir(parents=True);(trial/'index.html').write_text('fixture')
+    extras=trial/'unknown.txt';extras.write_text('keep')
+    cleanup=lambda answer:subprocess.run([sys.executable,str(launcher),'--cleanup-trial'],env=env,input=answer,text=True,capture_output=True,timeout=8)
+    assert cleanup('DELETE\n').returncode!=0 and extras.exists()
+    extras.unlink()
+    assert cleanup('NO\n').returncode==0 and trial.exists()
+    assert cleanup('DELETE\n').returncode==0 and not trial.exists() and main.exists()
+    assert not (root/'.git').exists()
+    print(json.dumps({'ordinary_folder':True,'exact_scope':True,'cleanup_trial':True,'no_git':True,'chat_launcher':'PASS','persistent_command':True,'current_project':True,'scope_review':True,'cancel_no_tunnel':True,'staged_apply':True,'model_turns':0}))

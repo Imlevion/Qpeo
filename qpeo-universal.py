@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.9.5'
+VERSION = '0.9.6'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -1498,8 +1498,20 @@ def remote_trial(port,local_only=False):
 
 REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md','.txt','.json'}
 def remote_project_root(root):
-    root=root.expanduser().resolve();allowed=(BASE/'workspace').resolve()
-    if not root.is_dir() or root==allowed or not root.is_relative_to(allowed) or any(x.startswith('.') or x in SKIP or blocked(x) for x in root.relative_to(allowed).parts):fail('Choose one existing non-hidden Qpeo project directory')
+    """Scope a user-selected ordinary directory without making a repository."""
+    root=root.expanduser().resolve();home=Path.home().resolve();base=BASE.resolve();legacy=(BASE/'workspace').resolve()
+    if not root.is_dir() or root==home or root in home.parents:fail('Choose an existing project folder, not HOME or a broad parent')
+    # Runtime state, credentials and broad/system roots are never workspaces.
+    if root.is_relative_to(base) and not (root.is_relative_to(legacy) and root!=legacy):
+        fail('Choose a project folder outside Qpeo runtime state')
+    restricted=[Path(x) for x in ('/proc','/sys','/dev','/etc','/usr','/bin','/sbin','/lib','/lib64','/system','/vendor','/apex')]
+    if os.environ.get('PREFIX'):restricted.append(Path(os.environ['PREFIX']).resolve())
+    if any(root.is_relative_to(path) for path in restricted):fail('System/runtime directory blocked')
+    if root in (Path('/storage'),Path('/storage/emulated'),Path('/storage/emulated/0'),Path('/sdcard'),Path('/mnt'),Path('/mnt/sdcard')) or root.parent==Path('/storage'):
+        fail('Choose a specific project folder, not a storage root')
+    # Legacy workspace is allowed for compatibility; its descendants still need ordinary names.
+    parts=root.relative_to(legacy).parts if root.is_relative_to(legacy) else root.parts[1:]
+    if any(x.startswith('.') or x in SKIP or blocked(x) or not x.isprintable() for x in parts):fail('Hidden, private or generated directory blocked')
     return root
 def remote_project_path(engine,rel):
     rel=string(rel,240);p=Path(rel)
@@ -1615,27 +1627,30 @@ class RemoteProject:
         except (EOFError,KeyboardInterrupt):answer=''
         if answer!='APPLY':print('Staged changes discarded. Original project unchanged.',flush=True);return
         print(compact(self.apply(changed)),flush=True)
-def chat_project(workspace,cwd=None):
-    """Resolve the current project, or choose an existing project interactively."""
-    base=(BASE/'workspace').resolve()
-    if workspace.expanduser().resolve()!=base:return remote_project_root(workspace)
-    here=(cwd or Path.cwd()).resolve()
-    if here.is_relative_to(base) and here!=base:
-        return remote_project_root(base/here.relative_to(base).parts[0])
-    if not base.is_dir():fail('No Qpeo workspace found')
-    projects=[]
-    for child in base.iterdir():
-        if len(projects)>=40:fail('Use --workspace to choose a project')
-        if child.is_symlink() or not child.is_dir():continue
-        try:projects.append(remote_project_root(child))
-        except Fail:continue
-    projects.sort(key=lambda path:path.name)
-    if not projects:fail('No existing Qpeo project')
-    if len(projects)==1:return projects[0]
-    for index,project in enumerate(projects,1):print(str(index)+'. '+project.name,flush=True)
-    answer=input('Choose project number (Enter cancels): ').strip()
-    if not answer.isdigit() or not 1<=int(answer)<=len(projects):fail('No project selected')
-    return projects[int(answer)-1]
+def chat_project(workspace=None,cwd=None):
+    """Use exactly the selected directory; no workspace picker and no git."""
+    return remote_project_root(workspace if workspace is not None else (cwd or Path.cwd()))
+
+def cleanup_trial():
+    """One explicit local cleanup of the known disposable echo-drift project."""
+    workspace=BASE/'workspace';root=workspace/'echo-drift'
+    if BASE.is_symlink() or workspace.is_symlink() or root.is_symlink():fail('Cleanup refused: linked directory')
+    if not root.exists():print('No echo-drift trial folder found. Nothing removed.',flush=True);return
+    if not root.is_dir():fail('Cleanup refused: expected directory')
+    expected={'index.html','style.css','js','js/main.js','js/render.js','js/world.js'}
+    count=0
+    def walk_error(ex):raise ex
+    for folder,dirs,files in os.walk(root,followlinks=False,onerror=walk_error):
+        for name in dirs+files:
+            p=Path(folder)/name;rel=str(p.relative_to(root));count+=1
+            if count>len(expected) or rel not in expected or p.is_symlink() or (rel=='js' and not p.is_dir()) or (rel!='js' and (not p.is_file() or p.stat().st_nlink!=1)):
+                fail('Cleanup refused: folder contains additional or unexpected data; nothing removed')
+    if not shutil.rmtree.avoids_symlink_attacks:fail('Safe directory removal not supported')
+    print('Known trial folder: '+str(root),flush=True)
+    if input('Type DELETE to permanently remove only this trial folder: ').strip()!='DELETE':
+        print('Cleanup cancelled; nothing removed.',flush=True);return
+    shutil.rmtree(root)
+    print('Removed echo-drift trial folder. Other projects and Qpeo runtime untouched.',flush=True)
 
 def chat_share(root):
     """Discover only a small bounded source set; never send without SHARE."""
@@ -1660,7 +1675,7 @@ def remote_project(root,share,write_enabled,port):
     binary=tunnel_binary(False)
     with tempfile.TemporaryDirectory(prefix='qpeo-remote-project-') as tmp:
         base=Path(tmp);project=RemoteProject(original,share,base,write_enabled)
-        print('Files shared with Claude and HTTPS relay: '+', '.join(project.baseline),flush=True)
+        print('Files selected for sharing with AI and HTTPS relay: '+', '.join(project.baseline),flush=True)
         print('No shell. Only selected snapshots. Check that source contains no secrets. '+('Edits staged for local approval.' if write_enabled else 'Read-only.'),flush=True)
         try:answer=input('Type SHARE to open the temporary tunnel: ').strip()
         except (EOFError,KeyboardInterrupt):answer=''
@@ -1807,20 +1822,28 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--chat',action='store_true',help='Choose a local project and review a small source set for Claude Web'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
-    if Path(sys.argv[0]).name=='qpeo-chat' and not any(x in args for x in ('--chat','--remote-project','--remote-rollback','--version','--help','-h')):args=['--chat',*args]
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=None); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--chat',action='store_true',help='Use the current ordinary folder or --workspace PATH; no git required'); p.add_argument('--cleanup-trial',action='store_true',help='Locally remove only known echo-drift trial folder after confirmation'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
+    if Path(sys.argv[0]).name=='qpeo-chat' and not any(x in args for x in ('--chat','--cleanup-trial','--remote-project','--remote-rollback','--version','--help','-h')):args=['--chat',*args]
     a=p.parse_args(args)
+    if a.cleanup_trial:
+        if len(args)!=1:p.error('--cleanup-trial is a standalone local operation')
+        try:cleanup_trial()
+        except (Fail,OSError,ValueError,EOFError) as ex:
+            print('Qpeo: '+str(ex)[:240],file=sys.stderr);sys.exit(1)
+        except KeyboardInterrupt:print('Cancelled.',flush=True)
+        return
     if a.chat:
         if any((a.remote_project,a.remote_rollback,a.remote_trial,a.remote_trial_local,a.webmcp_workspace,a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview,a.stage_edits)):p.error('--chat is standalone; edit staging is default, use --read-only to disable')
         try:
             workspace=chat_project(a.workspace);share=a.share or chat_share(workspace)
-            print('Qpeo Chat v'+VERSION+' | Project: '+workspace.name,flush=True)
+            print('Qpeo Chat v'+VERSION+' | Folder: '+str(workspace),flush=True)
             remote_project(workspace,share,not a.read_only,integer(a.port if a.port is not None else 8780,1024,65535))
         except (Fail,OSError,ValueError,EOFError) as ex:
             print('Qpeo Chat: '+str(ex)[:240],file=sys.stderr);sys.exit(1)
         except KeyboardInterrupt:print('Cancelled.',flush=True)
         return
     if a.read_only:p.error('--read-only requires --chat')
+    if a.workspace is None:a.workspace=Path.cwd() if a.remote_project or a.remote_rollback else BASE/'workspace'
     if a.remote_project or a.remote_rollback:
         if (a.remote_project and a.remote_rollback) or any((a.remote_trial,a.remote_trial_local,a.webmcp_workspace,a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('Remote project mode is standalone')
         if a.remote_rollback:remote_rollback(a.workspace,a.remote_rollback)
