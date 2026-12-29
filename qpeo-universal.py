@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.8.3'
+VERSION = '0.8.4'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -865,12 +865,14 @@ state.textContent='WebMCP terdeteksi. Izin diperlukan.';arm.disabled=false;
 arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;
  try{
   await post('/arm',{});
-  await api.registerTool({name:'qpeo',description:'Read and fix a temporary game scoring bug. Read first, then edit exact old/new expression. Return actual local test receipt.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['read','edit']},old:{type:'string'},new:{type:'string'},challenge:{type:'string'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(input)=>{
-   if(!active)throw Error('Trial not armed');
-   const data=await post('/tool',input);receipt.textContent=JSON.stringify(data,null,2);
-   if(data.webmcp_trial){state.textContent='Uji selesai: '+data.webmcp_trial;active=false;}
-   else state.textContent='File dibaca. Menunggu perbaikan dari AI.';
-   return JSON.stringify(data);
+  await api.registerTool({name:'qpeo',description:'Read the temporary score function first. Then edit a unique exact old substring to its corrected new text, using the challenge from read. The edit automatically runs unit tests.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['read','edit']},old:{type:'string',description:'Exact old text from source'},new:{type:'string',description:'Correct replacement'},challenge:{type:'string',description:'Challenge returned by read'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(input)=>{
+   try{
+    if(!active)throw Error('Trial not armed');
+    const data=await post('/tool',input);receipt.textContent=JSON.stringify(data,null,2);
+    if(data.webmcp_trial){state.textContent='Uji selesai: '+data.webmcp_trial;}
+    else state.textContent='File dibaca. Menunggu perbaikan dari AI.';
+    return JSON.stringify(data);
+   }catch(e){const data={error:String(e.message||e).slice(0,180)};receipt.textContent=JSON.stringify(data,null,2);state.textContent='Permintaan ditolak. AI menerima alasan.';return JSON.stringify(data)}
   }});
   active=true;state.textContent='Tool qpeo terdaftar. Buka AI bawaan browser.';
  }catch(e){active=false;state.textContent='Registrasi gagal: '+String(e.message||e).slice(0,150);try{await post('/disarm',{})}catch(_){} }
@@ -887,7 +889,7 @@ def webmcp_trial(port):
         source.write_text(TRIAL_BUGGY,encoding='utf-8');tests.write_text(TRIAL_TESTS,encoding='utf-8')
         e=Engine(root,Path(tmp)/'state',False);e.transport='webmcp-trial'
         token=secrets.token_urlsafe(32);challenge=secrets.token_hex(6)
-        armed=read_ok=finished=False;calls=0;request_bytes=response_bytes=0
+        armed=read_ok=finished=False;final_receipt=None;calls=0;request_bytes=response_bytes=0
         html=WEBMCP_TRIAL_HTML.replace('__TOKEN__',json.dumps(token))
         class Handler(BaseHTTPRequestHandler):
             timeout=7
@@ -898,7 +900,7 @@ def webmcp_trial(port):
                 if self.headers.get('Host')!=host or self.path!='/':self.reply(404,'{"error":"Not found"}');return
                 self.reply(200,html,'text/html; charset=utf-8')
             def do_POST(self):
-                nonlocal armed,read_ok,finished,calls,request_bytes,response_bytes
+                nonlocal armed,read_ok,finished,final_receipt,calls,request_bytes,response_bytes
                 if self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Session','').encode(),token.encode()):self.reply(403,'{"error":"Local session required"}');return
                 try:
                     if self.headers.get('Content-Type','').split(';')[0]!='application/json':fail('JSON required')
@@ -910,19 +912,30 @@ def webmcp_trial(port):
                         armed=True;self.reply(200,'{"armed":true}');return
                     if self.path=='/disarm' and data=={}:
                         armed=False;self.reply(200,'{"armed":false}');return
-                    if self.path!='/tool' or not armed or finished:fail('Trial not armed or finished')
+                    if self.path!='/tool':fail('Unknown endpoint')
+                    is_read=data.get('action')=='read' and set(data)<={'action','old','new','challenge'} and all(data.get(k) in ('',None) for k in ('old','new','challenge'))
+                    if finished:
+                        if is_read and final_receipt is not None and source.read_bytes()==TRIAL_FIXED.encode():
+                            self.reply(200,compact({**final_receipt,'source':TRIAL_FIXED}));return
+                        fail('Trial completed; edits cannot be replayed')
+                    if not armed:fail('Trial not armed')
                     if source.is_symlink() or tests.is_symlink() or source.read_bytes()!=TRIAL_BUGGY.encode() or tests.read_bytes()!=TRIAL_TESTS.encode():fail('Fixture changed')
-                    if data=={'action':'read'}:
+                    if is_read:
                         with e.lock():result=e.invoke('read',{'path':'game_rules.py'})
                         reply={'source':result['text'],'challenge':challenge,'task':'score base points multiplied by combo'};read_ok=True
-                    elif read_ok and data=={'action':'edit','old':'base + multiplier','new':'base * multiplier','challenge':challenge}:
-                        with e.lock():result=e.invoke('edit',{'path':'game_rules.py','changes':[{'old':data['old'],'new':data['new']}]})
+                    elif data.get('action')=='edit':
+                        if not read_ok:fail('Read first to obtain the source and challenge')
+                        if set(data)!={'action','old','new','challenge'} or data.get('challenge')!=challenge:fail('Edit requires old, new and the exact returned challenge')
+                        old,new=data['old'],data['new']
+                        if not isinstance(old,str) or not isinstance(new,str) or not old or TRIAL_BUGGY.count(old)!=1 or TRIAL_BUGGY.replace(old,new,1)!=TRIAL_FIXED:fail('Replace the unique text base + multiplier with base * multiplier; matching full return line is also allowed')
+                        with e.lock():result=e.invoke('edit',{'path':'game_rules.py','changes':[{'old':old,'new':new}]})
                         exact=source.read_bytes()==TRIAL_FIXED.encode() and tests.read_bytes()==TRIAL_TESTS.encode()
                         passed=exact and subprocess.run([sys.executable,'-I','-B','-m','unittest','discover','-s',str(root),'-q'],cwd=root,capture_output=True,timeout=10).returncode==0
                         finished=True;armed=False
                         reply={'webmcp_trial':'PASS' if passed else 'FAIL','challenge':challenge,'actual_file_edit':exact,'unit_tests':'3/3' if passed else 'not passed','tool_calls':calls+1,'request_bytes':request_bytes+n,'prior_response_bytes':response_bytes,'model_tokens':None}
+                        final_receipt=reply
                         print(compact(reply),flush=True)
-                    else:fail('Read first; only exact fixture repair with the returned challenge is allowed')
+                    else:fail('Unknown action; use read or edit')
                     payload=compact(reply);calls+=1;request_bytes+=n;response_bytes+=len(payload.encode());self.reply(200,payload)
                 except (Fail,OSError,ValueError,TypeError,RecursionError,subprocess.TimeoutExpired) as ex:self.reply(400,compact({'error':str(ex)[:150]}))
         http=HTTPServer(('127.0.0.1',port),Handler)

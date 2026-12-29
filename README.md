@@ -2,7 +2,7 @@
 
 An experimental, lightweight local runtime for AI-assisted development on Android/Termux.
 
-**Development snapshot:** Qpeo Universal 0.8.3 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
+**Development snapshot:** Qpeo Universal 0.8.4 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
 
 ## Purpose
 
