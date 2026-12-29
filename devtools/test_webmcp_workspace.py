@@ -30,6 +30,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call('/arm',{'write':False})[1]['armed']
         assert tool(read)[1]['results'][0]['result']['text'].rstrip().endswith('a+b')
         st,data=tool(op('tree',path='.',depth=3));assert st==200 and '.private' not in str(data) and '.secret_dir' not in str(data)
+        assert tool(op('tree',path='game'))[1]['results'][0]['result']['paths']==['game.py']
+        st,batch=tool(op('tree',path='.'),op('search',path='game',query='score'));assert st==200 and len(batch['results'])==2 and batch['results'][1]['result']['hits']
         assert tool(edit)[0]==400 and 'a+b' in src.read_text()
         assert call('/arm',{'write':True})[1]['write']
         assert tool(edit,op('bash_run',script='echo bad'))[0]==400
@@ -49,3 +51,8 @@ with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps({'webmcp_workspace':'PASS','read_only':True,'scoped_edit':True,'backup':True,'undo':True,'conflict_protection':True,'actual_browser':'UNVERIFIED','model_turns':0}))
     finally:
         p.send_signal(signal.SIGINT);out,err=p.communicate(timeout=10);assert p.returncode==0,(out,err)
+        logs=[json.loads(line) for line in out.splitlines() if line.startswith('{')]
+        assert any(x.get('webmcp')=='received' for x in logs)
+        assert any(x.get('webmcp')=='response_ready' and x.get('result_bytes',0)>0 for x in logs)
+        assert any(x.get('webmcp')=='rejected' for x in logs)
+        assert 'a+b' not in out and 'a*b' not in out

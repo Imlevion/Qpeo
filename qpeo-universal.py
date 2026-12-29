@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.9.0'
+VERSION = '0.9.1'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -948,17 +948,17 @@ def webmcp_trial(port):
 # no arbitrary shell, creation, deletion, package install, or full overwrite.
 WEBMCP_WORKSPACE_HTML=r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Qpeo Local Workspace</title>
 <style>body{font:16px system-ui,sans-serif;background:#142029;color:#edf5f5;max-width:650px;margin:24px auto;padding:16px}button{font:600 16px system-ui;padding:12px;border:0;border-radius:8px;background:#a8dec8;color:#142029;margin:6px 4px 6px 0}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#c5ded5}p{line-height:1.5}label{display:block;padding:12px 0}small{color:#b2c5cd}</style>
-<h1>Qpeo Local Workspace</h1><p id="project"></p><p>AI penyedia model dapat menerima potongan kode yang diminta. Jangan izinkan project berisi rahasia. Akses berlaku 10 menit atau 20 panggilan. Shell, buat/hapus file, dan akses di luar project ditolak.</p><label><input type="checkbox" id="write"> Izinkan edit file yang sudah ada (backup otomatis)</label><button id="arm" disabled>Izinkan akses project</button><button id="stop" disabled>Hentikan akses</button><button id="undo" disabled>Batalkan edit terakhir</button><p id="state" role="status">Memeriksa WebMCP…</p><pre id="receipt"></pre><script>
+<h1>Qpeo Local Workspace</h1><p id="project"></p><p>AI penyedia model dapat menerima potongan kode yang diminta. Jangan izinkan project berisi rahasia. Akses berlaku 10 menit atau 20 panggilan. Shell, buat/hapus file, dan akses di luar project ditolak.</p><label><input type="checkbox" id="write" autocomplete="off"> Izinkan edit file yang sudah ada (backup otomatis)</label><button id="arm" disabled>Izinkan akses project</button><button id="stop" disabled>Hentikan akses</button><button id="undo" disabled>Batalkan edit terakhir</button><p id="state" role="status">Memeriksa WebMCP…</p><pre id="receipt"></pre><script>
 (()=>{'use strict';const token=__TOKEN__,project=__PROJECT__,api=document.modelContext||navigator.modelContext;
 const $=id=>document.getElementById(id),arm=$('arm'),stop=$('stop'),undo=$('undo'),write=$('write'),state=$('state'),receipt=$('receipt');$('project').textContent='Project: '+project;
-let active=false,registered=false,busy=false;
-async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Session':token},body:JSON.stringify(body)});const d=await r.json();return d;}
+let active=false,registered=false,busy=false;write.checked=false;
+async function post(path,body){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Session':token},body:JSON.stringify(body),signal:controller.signal});return await r.json();}catch(e){if(controller.signal.aborted)throw Error('Local response timed out; check Termux. Do not retry edits blindly.');throw e;}finally{clearTimeout(timer);}}
 if(!api||typeof api.registerTool!=='function'){state.textContent='WebMCP tidak tersedia.';return;}arm.disabled=false;state.textContent='Tentukan izin project.';
 const schema={type:'object',properties:{ops:{type:'array',minItems:1,maxItems:4,items:{type:'object',properties:{tool:{type:'string',enum:['tree','context','search','read','edit']},args:{type:'object',properties:{path:{type:'string'},query:{type:'string'},depth:{type:'integer'},limit:{type:'integer'},start:{type:'integer'},lines:{type:'integer'},mode:{type:'string'},budget_bytes:{type:'integer'},if_sha256:{type:'string'},if_context:{type:'string'},ignore_case:{type:'boolean'},sha256:{type:'string'},changes:{type:'array',items:{type:'object',properties:{old:{type:'string'},new:{type:'string'}},required:['old','new'],additionalProperties:false}}},additionalProperties:false}},required:['tool','args'],additionalProperties:false}},budget_bytes:{type:'integer',minimum:1200,maximum:2400}},required:['ops'],additionalProperties:false};
-arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;write.disabled=true;try{const d=await post('/arm',{write:write.checked});if(!d.armed)throw Error(d.error||'Izin ditolak');if(!registered){await api.registerTool({name:'qpeo',description:'Bounded local project. Batch up to 4 ops. tree {path?,depth?,limit?}; context {query?,path?,mode?,budget_bytes?}; search {query,path?,limit?}; read {path,start?,lines?,if_sha256?}; edit {path,changes:[{old,new}],sha256?}. Use context then targeted read and exact unique edits. No shell or file creation. Report concise results, do not repeat code.',inputSchema:schema,annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(args)=>{try{if(!active)return JSON.stringify({error:'Project access is off'});const d=await post('/tool',args);receipt.textContent=JSON.stringify(d,null,2);if(d.backup)undo.disabled=false;if(d.expired){active=false;arm.disabled=false;write.disabled=false;stop.disabled=true;}return JSON.stringify(d)}catch(e){return JSON.stringify({error:String(e.message||e).slice(0,160)})}}});registered=true;}
+arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;write.disabled=true;try{const d=await post('/arm',{write:write.checked});if(!d.armed)throw Error(d.error||'Izin ditolak');if(!registered){await api.registerTool({name:'qpeo',description:'Bounded local project; the selected project is already the root. Use path "." for its root, not the project name. Paths are relative to it. Search uses literal strings; use separate search ops for separate terms. Batch up to 4 ops. tree {path?,depth?,limit?}; context {query?,path?,mode?,budget_bytes?}; search {query,path?,limit?}; read {path,start?,lines?,if_sha256?}; edit {path,changes:[{old,new}],sha256?}. Use context then targeted read and exact unique edits. No shell or file creation. Report concise results, do not repeat code.',inputSchema:schema,annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(args)=>{try{if(!active)return JSON.stringify({error:'Project access is off'});receipt.textContent='Panggilan diterima browser; menunggu runtime lokal…';const d=await post('/tool',args);receipt.textContent=JSON.stringify(d,null,2);if(d.backup)undo.disabled=false;if(d.expired){active=false;arm.disabled=false;write.disabled=false;stop.disabled=true;}return JSON.stringify(d)}catch(e){const error={error:String(e.message||e).slice(0,160)};receipt.textContent=JSON.stringify(error,null,2);return JSON.stringify(error)}}});registered=true;}
 active=true;stop.disabled=false;state.textContent=write.checked?'Tool tersedia: baca dan edit terarah':'Tool tersedia: hanya baca';}catch(e){active=false;state.textContent=String(e.message||e).slice(0,160);arm.disabled=false;write.disabled=false;try{await post('/stop',{})}catch(_){} }finally{busy=false;}};
-stop.onclick=async()=>{active=false;stop.disabled=true;try{await post('/stop',{})}finally{arm.disabled=false;write.disabled=false;state.textContent='Akses dihentikan.'}};
-undo.onclick=async()=>{if(!confirm('Batalkan perubahan pada backup terakhir? File yang telah berubah di luar Qpeo tidak akan ditimpa.'))return;try{const d=await post('/undo',{});receipt.textContent=JSON.stringify(d,null,2);if(d.undone){undo.disabled=true;active=false;stop.disabled=true;arm.disabled=false;write.disabled=false;state.textContent='Perubahan dibatalkan; akses dihentikan.'}}catch(e){state.textContent=String(e.message||e).slice(0,120)}};
+stop.onclick=async()=>{active=false;stop.disabled=true;try{await post('/stop',{})}finally{arm.disabled=false;write.disabled=false;write.checked=false;state.textContent='Akses dihentikan.'}};
+undo.onclick=async()=>{if(!confirm('Batalkan perubahan pada backup terakhir? File yang telah berubah di luar Qpeo tidak akan ditimpa.'))return;try{const d=await post('/undo',{});receipt.textContent=JSON.stringify(d,null,2);if(d.undone){undo.disabled=true;active=false;stop.disabled=true;arm.disabled=false;write.disabled=false;write.checked=false;state.textContent='Perubahan dibatalkan; akses dihentikan.'}}catch(e){state.textContent=String(e.message||e).slice(0,120)}};
 })();</script></html>"""
 
 class WorkspaceSession:
@@ -985,6 +985,8 @@ class WorkspaceSession:
                 if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['tool'],str) or op['tool'] not in ('tree','context','search','read','edit') or not isinstance(op['args'],dict):fail('Unknown or disabled workspace operation')
                 name=op['tool'];args=dict(op['args']);sc=self.e.catalog[name]['inputSchema']
                 if set(args)-set(sc['properties']) or set(sc['required'])-set(args):fail('Invalid operation arguments')
+                if name in ('tree','context','search') and args.get('path')==self.e.root.name and not (self.e.root/self.e.root.name).exists():
+                    args['path']='.'
                 if 'path' in args:self.safe_path(args['path'])
                 if name=='edit':
                     if not self.write:fail('Read-only grant; edit is disabled')
@@ -1060,7 +1062,14 @@ def webmcp_workspace(root,port):
                 if self.path=='/arm' and set(data)=={'write'}:r=session.arm(data['write'])
                 elif self.path=='/stop' and not data:r=session.stop()
                 elif self.path=='/undo' and not data:r=session.undo()
-                elif self.path=='/tool':r=session.run(data)
+                elif self.path=='/tool':
+                    started=time.monotonic();request_id=uuid.uuid4().hex[:8]
+                    print(compact({'webmcp':'received','id':request_id,'write_grant':session.write}),flush=True)
+                    try:r=session.run(data)
+                    except (Fail,OSError,ValueError,TypeError,RecursionError):
+                        print(compact({'webmcp':'rejected','id':request_id,'elapsed_ms':round((time.monotonic()-started)*1000)}),flush=True)
+                        raise
+                    print(compact({'webmcp':'response_ready','id':request_id,'call':r.get('call'),'result_bytes':len(compact(r).encode()),'elapsed_ms':round((time.monotonic()-started)*1000)}),flush=True)
                 else:fail('Unknown route')
                 self.reply(200,compact(r))
             except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:self.reply(400,compact({'error':str(ex)[:180]}))
