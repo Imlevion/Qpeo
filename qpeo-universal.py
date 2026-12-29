@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.11.0'
+VERSION = '0.11.1'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -1935,11 +1935,14 @@ PANEL_HTML = r"""<!doctype html>
 <section id="idle">
 <h1>Kerjakan proyek baru.</h1><p>Pilih folder yang ingin AI kerjakan. File tetap di HP.</p>
 <div class="choices"><button id="newMode" aria-pressed="true">Buat proyek</button><button id="existingMode" aria-pressed="false">Folder yang ada</button></div>
-<form id="prepareForm"><div id="newFields"><label for="name">Nama proyek</label><input id="name" placeholder="contoh: ruang-bermain" autocomplete="off" maxlength="80"><label for="parent">Simpan di</label><input id="parent" value="~/Projects" autocomplete="off" spellcheck="false"></div>
-<div id="existingFields" hidden><label for="folder">Folder proyek</label><input id="folder" placeholder="~/Projects/nama-proyek" autocomplete="off" spellcheck="false"><div id="recent"></div></div>
-<details><summary>Pengaturan lanjutan</summary><label for="scope">Penyimpanan snapshot (MiB)</label><input id="scope" type="number" value="64" min="1" max="512"><label class="check"><input id="readonly" type="checkbox">Hanya baca; jangan izinkan AI membuat atau mengedit file</label><label for="share">File tertentu (opsional, satu path per baris)</label><textarea id="share" rows="3" style="width:100%;padding:10px;border-radius:8px;background:#10212b;border:1px solid var(--line);color:var(--text);font:inherit" placeholder="js/main.js"></textarea></details>
+<form id="prepareForm"><div id="newFields"><label for="name">Nama proyek</label><input id="name" placeholder="contoh: ruang-bermain" autocomplete="off" maxlength="80"><label>Lokasi penyimpanan</label><input id="parent" type="hidden" value="~/Projects"><button id="pickParent" type="button" class="change"><span id="parentLabel">Projects (disarankan)</span><em>Ubah</em></button><p class="label" id="parentHint">Folder proyek dibuat otomatis di sini.</p></div>
+<div id="existingFields" hidden><label>Folder proyek</label><input id="folder" type="hidden"><button id="pickFolder" type="button" class="change"><span id="folderLabel">Pilih folder</span><em>Jelajahi</em></button><div id="recent"></div></div>
+<details><summary>Pengaturan lanjutan</summary><label for="manualPath">Path manual (opsional)</label><div class="copyrow"><input id="manualPath" placeholder="~/Projects" autocomplete="off" spellcheck="false"><button id="manualUse" type="button">Gunakan</button></div><label for="scope">Penyimpanan snapshot (MiB)</label><input id="scope" type="number" value="64" min="1" max="512"><label class="check"><input id="readonly" type="checkbox">Hanya baca; jangan izinkan AI membuat atau mengedit file</label><label for="share">File tertentu (opsional, satu path per baris)</label><textarea id="share" rows="3" style="width:100%;padding:10px;border-radius:8px;background:#10212b;border:1px solid var(--line);color:var(--text);font:inherit" placeholder="js/main.js"></textarea></details>
 <button class="primary wide" type="submit" id="prepare">Lanjutkan</button></form>
 </section>
+<section id="picker" hidden><h1>Pilih lokasi.</h1><p id="pickerHint">Pilih folder dari daftar, tanpa mengetik path.</p>
+<div id="pickerRoots" class="choices"></div><div class="panel" style="margin-top:9px"><div class="row" style="align-items:center"><button id="folderUp" style="flex:0 0 auto;min-height:40px;padding:6px 12px" type="button">Naik</button><div id="pickerCurrent" class="path" style="flex:1"></div></div><div id="pickerItems"></div><p id="pickerEmpty" class="label" hidden>Folder ini kosong.</p><button id="pickerMore" class="wide" hidden>Lihat folder berikutnya</button></div>
+<div class="row"><button id="pickerCancel">Kembali</button><button id="pickerChoose" class="primary">Pilih lokasi ini</button></div></section>
 <section id="prepared" hidden><h1>Siap dihubungkan.</h1><p id="selectedPath" class="path"></p><div class="panel"><div id="scopeCount" class="metric"></div><p id="scopeNote"></p><details><summary>Lihat daftar file</summary><pre id="fileList" class="files"></pre></details></div><p class="notice">Hanya sumber terpilih yang dibagikan saat diminta AI melalui relay HTTPS. Perubahan tidak menyentuh folder asli sebelum lu menyetujuinya.</p><div class="row"><button id="back">Batal</button><button class="primary" id="start">Hubungkan Claude</button></div></section>
 <section id="connecting" hidden><h1>Menghubungkan…</h1><p>Menunggu koneksi sementara. Biarkan Termux berjalan.</p><button id="cancelConnecting" class="wide">Batalkan koneksi</button></section>
 <section id="active" hidden><h1>Claude siap terhubung.</h1><p id="activePath" class="path"></p><div class="panel"><h2 style="margin-top:0">Koneksi proyek</h2><p>Di Claude Web, buka pengaturan connector MCP. Gunakan URL dan kunci di bawah.</p><label for="url">Connector URL</label><div class="copyrow"><input id="url" readonly class="secret"><button id="copyUrl">Salin</button></div><label for="key">Kunci akses (Bearer)</label><div class="copyrow"><input id="key" type="password" readonly class="secret"><button id="copyKey">Salin</button></div><div class="spacer"></div><a class="action primary wide" href="https://claude.ai" target="_blank" rel="noopener noreferrer">Buka Claude Web</a><p class="notice" style="margin-top:10px;margin-bottom:0">Jangan kirim kunci ke percakapan AI atau screenshot. Connector harus mendukung MCP.</p></div><div class="panel"><div id="calls" class="metric">0 panggilan</div><p>Kerjakan proyek langsung di Claude. Kalau sudah, kembali ke sini.</p><button id="stop" class="wide warn">Hentikan dan tinjau perubahan</button></div></section>
@@ -1952,18 +1955,18 @@ PANEL_HTML = r"""<!doctype html>
 'use strict';
 const $=id=>document.getElementById(id),secret=location.hash.slice(1);
 const panels=['idle','prepared','connecting','active','stopping','review','complete'];
-let mode='new',current=null,locked=false,requestedDiff=null,diffOffset=0,shownPhase='',pollTimer=null;
+let mode='new',current=null,locked=false,requestedDiff=null,diffOffset=0,shownPhase='',pollTimer=null;let pickerMode=null,pickerData=null;
 function message(text){$('error').textContent=text||'';$('error').hidden=!text;}
 function busy(value){locked=value;for(const button of document.querySelectorAll('button'))button.disabled=value;}
 async function api(action,body={}){const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Local':secret},body:JSON.stringify({action,...body}),cache:'no-store'});const d=await r.json();if(!r.ok||d.error)throw Error(d.error||'Koneksi lokal gagal');return d;}
 function choose(value){mode=value;$('newFields').hidden=mode!=='new';$('existingFields').hidden=mode==='new';$('newMode').setAttribute('aria-pressed',mode==='new');$('existingMode').setAttribute('aria-pressed',mode!=='new');}
 $('newMode').onclick=()=>choose('new');$('existingMode').onclick=()=>choose('existing');
 function text(id,value){$(id).textContent=value||'';}
-function render(d){const phase=d.phase||'idle';current=d;const changed=phase!==shownPhase;shownPhase=phase;for(const id of panels)$(id).hidden=id!==phase;
+function render(d){const phase=d.phase||'idle';current=d;const changed=phase!==shownPhase;shownPhase=phase;for(const id of panels)$(id).hidden=id!==phase||!!pickerMode;$('picker').hidden=!pickerMode;
 const step={idle:1,prepared:1,connecting:2,active:2,stopping:2,review:3,complete:4}[phase]||1;for(let i=1;i<=4;i++)$('s'+i).classList.toggle('on',i<=step);
 text('statusText',phase==='active'?'Claude terhubung':phase==='connecting'?'Menghubungkan':phase==='stopping'?'Menutup':'Lokal');$('status').dataset.active=phase==='active';
 if(d.notice)message(d.notice);
-if(phase==='idle'&&changed){$('recent').replaceChildren();if(d.recent?.length){const label=document.createElement('label');label.textContent='Folder di Projects';$('recent').append(label);for(const f of d.recent){const b=document.createElement('button');b.type='button';b.className='change';b.textContent=f.name;b.onclick=()=>{$('folder').value=f.path};$('recent').append(b)}}}
+if(phase==='idle'&&changed){$('recent').replaceChildren();if(d.recent?.length){const label=document.createElement('label');label.textContent='Folder di Projects';$('recent').append(label);for(const f of d.recent){const b=document.createElement('button');b.type='button';b.className='change';b.textContent=f.name;b.onclick=()=>{setSelected('existing',f.path,f.name)};$('recent').append(b)}}}
 if(phase==='prepared'){text('selectedPath',d.folder);text('scopeCount',d.files.length+' file');text('scopeNote',d.files.length?'File yang terpilih untuk dibaca AI.':'Folder kosong. AI bisa membuat source baru.');text('fileList',d.files.join('\n')||'Belum ada file');}
 if(phase==='active'){text('activePath',d.folder);$('url').value=d.url||'';$('key').value=d.key||'';text('calls',(d.calls||0)+' panggilan');}else{$('url').value='';$('key').value='';}
 if(phase==='review'&&changed){text('reviewPath',d.folder);text('reviewNote',d.changes.length?d.changes.length+' file akan berubah. Buka tiap file untuk melihat diff.':'Tidak ada perubahan untuk disimpan.');$('changes').replaceChildren();$('diffBox').hidden=true;for(const item of d.changes){const b=document.createElement('button');b.className='change';const t=document.createElement('span');t.textContent=item.path;const tag=document.createElement('em');tag.textContent=item.new?'Baru':'Edit';b.append(t,tag);b.onclick=()=>showDiff(item.path,0);$('changes').append(b)}$('apply').hidden=!d.changes.length;}
@@ -1973,7 +1976,13 @@ if(phase==='active'||phase==='connecting'||phase==='stopping'){if(!pollTimer)pol
 }
 async function refresh(){if(locked)return;try{render(await api('status'))}catch(e){message(e.message);if(pollTimer){clearInterval(pollTimer);pollTimer=null}}}
 async function act(action,body={}){if(locked)return;message('');busy(true);try{const d=await api(action,body);render(d);return true}catch(e){message(e.message);return false}finally{busy(false)}}
-$('prepareForm').onsubmit=e=>{e.preventDefault();act('prepare',{mode,name:$('name').value,parent:$('parent').value,path:$('folder').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})};
+function setSelected(kind,path,label){const isNew=kind==='new';$(isNew?'parent':'folder').value=path;text(isNew?'parentLabel':'folderLabel',label||path);if(isNew)text('parentHint','Proyek baru akan dibuat di lokasi ini.');}
+function closePicker(){pickerMode=null;pickerData=null;$('picker').hidden=true;render(current||{phase:'idle',recent:[]});}
+async function browse(path,offset=0){if(locked)return;message('');busy(true);try{const d=await api('browse',{path,offset,for_new:pickerMode==='new'});pickerData=d;$('idle').hidden=true;$('picker').hidden=false;text('pickerHint',pickerMode==='new'?'Pilih tempat menyimpan proyek baru.':'Pilih folder proyek yang sudah ada.');text('pickerCurrent',d.label);$('folderUp').hidden=!d.parent;$('pickerChoose').disabled=!d.selectable;$('pickerChoose').textContent=pickerMode==='new'?'Pilih lokasi ini':'Pilih folder ini';$('pickerRoots').replaceChildren();for(const item of d.roots){const b=document.createElement('button');b.type='button';b.textContent=item.name;b.setAttribute('aria-pressed',item.path===d.path);b.onclick=()=>browse(item.path);$('pickerRoots').append(b)}if(!offset)$('pickerItems').replaceChildren();for(const item of d.items){const b=document.createElement('button');b.type='button';b.className='change';const t=document.createElement('span');t.textContent=item.name;const e=document.createElement('em');e.textContent='Buka';b.append(t,e);b.onclick=()=>browse(item.path);$('pickerItems').append(b)}$('pickerEmpty').hidden=d.items.length>0||offset>0;$('pickerMore').hidden=d.next_offset===null;}catch(e){message(e.message);if(!pickerData)closePicker()}finally{busy(false);if(pickerData)$('pickerChoose').disabled=!pickerData.selectable;}}
+$('pickParent').onclick=()=>{pickerMode='new';browse($('parent').value||'~/Projects')};$('pickFolder').onclick=()=>{pickerMode='existing';browse($('folder').value||'~/Projects')};$('pickerCancel').onclick=closePicker;
+$('folderUp').onclick=()=>{if(pickerData?.parent)browse(pickerData.parent)};$('pickerMore').onclick=()=>{if(pickerData?.next_offset!==null)browse(pickerData.path,pickerData.next_offset)};$('pickerChoose').onclick=()=>{if(pickerData?.selectable){setSelected(pickerMode,pickerData.path,pickerData.label);closePicker()}};
+$('manualUse').onclick=()=>{const value=$('manualPath').value.trim();if(value)setSelected(mode,value,value)};
+$('prepareForm').onsubmit=e=>{e.preventDefault();if(mode==='existing'&&!$('folder').value){message('Pilih folder proyek terlebih dahulu.');return}act('prepare',{mode,name:$('name').value,parent:$('parent').value,path:$('folder').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})};
 $('back').onclick=()=>act('discard');$('start').onclick=()=>act('start');$('cancelConnecting').onclick=$('stop').onclick=()=>act('stop');$('discard').onclick=()=>act('discard');$('apply').onclick=()=>{if(confirm('Simpan perubahan yang ditinjau ke folder asli?'))act('apply')};$('next').onclick=()=>act('reset');$('undo').onclick=()=>{if(confirm('Kembalikan perubahan dari backup? File yang sudah berubah setelahnya tidak akan ditimpa.'))act('rollback')};
 $('preview').onclick=async()=>{await act('preview');if(current?.preview_url){$('previewLink').focus();}};
 $('exit').onclick=async()=>{if(!confirm('Tutup Qpeo? Perubahan yang belum disimpan dibuang.'))return;if(!await act('exit'))return;document.body.textContent='Qpeo ditutup. Jalankan qpeo-chat untuk membukanya lagi.'};
@@ -2014,6 +2023,49 @@ class LocalPanel:
         self.stop_preview()
         if self.temp:self.temp.cleanup()
         self.project=None;self.temp=None;self.thread=None;self.stop_event=None;self.endpoint=None;self.key=None;self.changes=[];self.result=None;self.folder=None;self.notice='';self.phase='idle'
+    def browse(self,a):
+        if self.phase!='idle':fail('Selesaikan proyek saat ini dahulu')
+        home=Path.home().resolve();default=home/'Projects'
+        roots=[{'name':'Projects','path':str(default)},{'name':'Home Termux','path':str(home)}]
+        shared=None
+        try:
+            candidate=(home/'storage/shared').resolve(strict=True)
+            if candidate.is_dir() and candidate!=home and not candidate.is_relative_to(home) and os.access(candidate,os.R_OK|os.X_OK):
+                shared=candidate;roots.append({'name':'Penyimpanan HP','path':str(shared)})
+        except OSError:pass
+        given=Path(string(a.get('path','~/Projects'),1024)).expanduser()
+        if not given.is_absolute():given=home/given
+        path=given.resolve()
+        anchor=shared if shared is not None and path.is_relative_to(shared) else home
+        if not path.is_relative_to(anchor):fail('Lokasi di luar pemilih folder; gunakan path manual untuk lokasi lain')
+        rel=path.relative_to(anchor)
+        if any(x.startswith('.') or x in SKIP or blocked(x) or not x.isprintable() for x in rel.parts):fail('Lokasi pribadi atau tersembunyi tidak ditampilkan')
+        if path!=anchor and path!=default:remote_project_root(path)
+        if path==default and path.is_symlink():fail('Lokasi Projects berupa link')
+        offset=integer(a.get('offset',0),0,10000);for_new=a.get('for_new')
+        if type(for_new) is not bool:fail('Invalid picker mode')
+        items=[]
+        if path.exists():
+            if not path.is_dir():fail('Bukan folder')
+            # Limit local enumeration to ordinary directories; no reading file contents.
+            with os.scandir(path) as entries:
+                for count,entry in enumerate(entries):
+                    if count>=10000:break
+                    name=entry.name
+                    if name.startswith('.') or blocked(name) or name in SKIP or not name.isprintable() or entry.is_symlink():continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):items.append({'name':name,'path':str(Path(entry.path))})
+                    except OSError:continue
+        elif path!=default:fail('Folder tidak ditemukan')
+        items.sort(key=lambda item:item['name'].casefold());total=len(items);page=items[offset:offset+80]
+        if path==anchor:label='Penyimpanan HP' if anchor==shared else 'Home Termux'
+        elif path==default:label='Projects'
+        else:label=('Penyimpanan HP' if anchor==shared else 'Home Termux')+' / '+' / '.join(rel.parts)
+        selectable=(path==default and not path.exists() and for_new) or (path.is_dir() and (for_new or path!=anchor))
+        if selectable and not for_new:
+            try:remote_project_root(path)
+            except (Fail,OSError):selectable=False
+        return {'path':str(path),'label':label,'parent':str(path.parent) if path!=anchor else None,'roots':roots,'items':page,'next_offset':offset+len(page) if offset+len(page)<total else None,'selectable':bool(selectable)}
     def prepare(self,a):
         if self.phase!='idle':fail('Finish the current project first')
         mode=a.get('mode');scope=integer(a.get('scope',64),1,512);readonly=a.get('readonly',False);share=a.get('share',[])
@@ -2087,6 +2139,7 @@ class LocalPanel:
         name=a['action']
         with self.lock:
             if name=='status':return self.status()
+            if name=='browse':return self.browse(a)
             if name=='prepare':self.prepare(a)
             elif name=='start':self.start()
             elif name=='stop':self.stop()

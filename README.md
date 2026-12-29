@@ -1,6 +1,6 @@
 # Qpeo
 
-**Qpeo v0.11.0 — local project panel for Android/Termux.**
+**Qpeo v0.11.1 — local project panel for Android/Termux.**
 
 After a one-time verified installation as `qpeo-chat`, simply run:
 
@@ -23,3 +23,7 @@ Python standard library. Existing cloudflared package is required for remote con
 Verified offline: actual create/edit/review/apply and rollback on local test scopes, project switch/key isolation, single-instance panel, authenticated panel control, preview isolation, JS state wiring, and larger paginated projects. Earlier v0.9.3 disposable Claude Web integration was verified on Android. v0.11.0 actual Claude Web new-project and visual Android UI verification have not yet been performed.
 
 Legacy terminal workflow remains `qpeo-chat --chat`. Explicit `--cleanup-trial` removes only the known echo-drift fixture after local confirmation; it refuses unexpected data. The GitHub repo contains runtime and tests, not user projects.
+
+### Folder picker in v0.11.1
+
+New projects need only a name; Projects is the default location. Use Ubah to browse local folders with readable names, including the Termux home and accessible shared Android storage. Existing projects can be selected with Pilih folder or from the Projects list. The picker is local-only, lists directories rather than reading their contents, and never grants remote access; actual source scope still requires a separate confirmation. Manual paths remain optional in advanced settings. Shared storage appears only when Termux already has access. The folder picker backend, new-project flow and UI state wiring passed offline checks; actual Android visual verification remains pending.

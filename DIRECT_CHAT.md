@@ -1,4 +1,4 @@
-# Qpeo v0.11.0 — daily workflow
+# Qpeo v0.11.1 — daily workflow
 
 ## Start once, manage projects in the panel
 
@@ -24,3 +24,7 @@ No arbitrary project build/unit-test execution, remote shell, remote delete or p
 Offline suite passes: authenticated local panel, simulated tunnel, actual local creation and edit/apply, preview path boundary, key rotation, one running panel, review/rollback, 24-file >2 MiB project, 32 calls, paginated tree and long-line reads, Node JS syntax and UI state wiring. Earlier Android Claude Web v0.9.3 disposable fixture was verified; no v0.11.0 actual Claude model run or Android visual inspection yet. Model token usage is unavailable; bytes are not tokens. Browser rendering could not be verified in the development environment because Chromium's executable was missing. No provider/model calls in offline tests.
 
 [Previous source and notes](https://github.com/Imlevion/Qpeo/tree/0d1ca91abae6dff85d49b4e2db23ba3612a965cf)
+
+## v0.11.1 local folder picker
+
+The panel no longer requires typing a project path. Buat proyek defaults to Projects: enter the project name and use Ubah only if another local parent is desired. Folder yang ada has Pilih folder and a recent Projects list. The picker presents Projects, Home Termux and accessible shared Android storage as navigation locations; choose a subfolder and confirm. Home/storage roots are not valid existing project scopes, although a new named child may be created there. Hidden/private/generated paths and links are excluded from directory listing, and selection does not share files with AI. Paths outside picker roots can still be entered manually under Pengaturan lanjutan. No extra permission or package is installed. Offline tests cover missing default folder, navigation, protected paths, root non-selection, normal source scope and frontend JS state wiring. Android visual verification is still outstanding.

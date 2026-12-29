@@ -40,6 +40,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req(url.port,'/control',{**local,'X-Qpeo-Local':'wrong'},{'action':'status'})[0]==403
         assert req(url.port,'/mcp',local,{'action':'status'})[0]==403
         assert app('status')['phase']=='idle'
+        browse=app('browse',path='~/Projects',offset=0,for_new=True)
+        assert browse['selectable'] and browse['label']=='Projects' and not browse['items'] and not (home/'Projects').exists()
+        (home/'Documents').mkdir();(home/'.private').mkdir()
+        home_picker=app('browse',path=str(home),offset=0,for_new=False)
+        assert not home_picker['selectable'] and {'Documents'}<={x['name'] for x in home_picker['items']} and '.private' not in {x['name'] for x in home_picker['items']}
+        existing=app('browse',path=str(home/'Documents'),offset=0,for_new=False)
+        assert existing['selectable'] and existing['parent']==str(home)
+        assert req(url.port,'/control',local,{'action':'browse','path':str(base),'offset':0,'for_new':True})[0]==400
         prepared=app('prepare',mode='new',name='first-project',parent='~/Projects',scope=64,readonly=False,share=[])
         root=home/'Projects/first-project';assert root.is_dir() and not prepared['files']
         app('start');active=wait_phase('active');port=urlsplit(json.loads(relay.read_text())['url']).port;old_key=active['key']
@@ -80,4 +88,4 @@ with tempfile.TemporaryDirectory() as tmp:
             process.send_signal(signal.SIGTERM)
             try:process.wait(timeout=20)
             except subprocess.TimeoutExpired:process.kill();process.wait()
-    print(json.dumps({'local_panel':'PASS','auth_and_origin':True,'new_project':True,'remote_create':True,'reviewed_apply':True,'static_preview':True,'project_switch_key_rotation':True,'model_turns':0}))
+    print(json.dumps({'local_panel':'PASS','folder_picker':True,'auth_and_origin':True,'new_project':True,'remote_create':True,'reviewed_apply':True,'static_preview':True,'project_switch_key_rotation':True,'model_turns':0}))

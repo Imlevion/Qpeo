@@ -28,6 +28,9 @@ vm.createContext(context);vm.runInContext(js,context);
 (async()=>{
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(elements.idle.hidden,false);
+ next={path:'/home/Projects',label:'Projects',parent:'/home',roots:[{name:'Projects',path:'/home/Projects'}],items:[{name:'Games',path:'/home/Projects/Games'}],next_offset:null,selectable:true};
+ await elements.pickParent.onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.at(-1).action,'browse');assert.equal(elements.picker.hidden,false);assert.equal(elements.pickerItems.children.length,1);
+ elements.pickerChoose.onclick();assert.equal(elements.parent.value,'/home/Projects');assert.equal(elements.picker.hidden,true);
  elements.name.value='test';elements.parent.value='~/Projects';elements.scope.value='64';
  next={phase:'prepared',folder:'/home/Projects/test',files:[]};
  elements.prepareForm.onsubmit({preventDefault(){}});await new Promise(resolve=>setImmediate(resolve));
