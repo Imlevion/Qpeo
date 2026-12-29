@@ -1,0 +1,56 @@
+name: Android candidate
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'qpeo-universal.py', 'devtools/test_android_adapter.py', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Check existing engine and Android adapter
+        run: |
+          python devtools/check.py
+          python devtools/test_android_adapter.py
+      - name: Install Android SDK and NDK on runner
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - name: Build ARM64 tunnel on runner
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash android/build-tunnel.sh
+      - name: Assemble Android candidate
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libcloudflared.so'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          cp "$apk" Qpeo-Android-candidate.apk
+          sha256sum Qpeo-Android-candidate.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qpeo-Android-candidate
+          path: |
+            Qpeo-Android-candidate.apk
+            SHA256SUMS
+          if-no-files-found: error

@@ -1452,7 +1452,10 @@ class RemoteTrialServer(Server):
 def tunnel_binary(local_only):
     binary=None
     if not local_only:
-        binary=shutil.which('cloudflared')
+        android_binary=os.environ.get('QPEO_ANDROID_TUNNEL_BINARY')
+        binary=android_binary if android_binary else shutil.which('cloudflared')
+        if android_binary and (not Path(binary).is_absolute() or Path(binary).name!='libcloudflared.so' or not os.access(binary,os.X_OK)):
+            fail('Qpeo Android tunnel binary is missing or not executable')
         if not binary:fail('cloudflared not installed; use the official Termux package, then rerun')
         version=subprocess.run([binary,'--version'],capture_output=True,text=True,timeout=5,check=True)
         version=version.stdout+' '+version.stderr
@@ -1521,6 +1524,10 @@ REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md',
 def remote_project_root(root,require_exists=True):
     """Scope a user-selected ordinary directory without making a repository."""
     root=root.expanduser().resolve();home=Path.home().resolve();base=BASE.resolve();legacy=(BASE/'workspace').resolve()
+    android_home=os.environ.get('QPEO_ANDROID_HOME')
+    if android_home:
+        projects=(Path(android_home)/'Projects').resolve()
+        if root==projects or not root.is_relative_to(projects):fail('Pilih folder di Projects Qpeo')
     if (require_exists and not root.is_dir()) or root==home or root in home.parents:fail('Choose an existing project folder, not HOME or a broad parent')
     # Runtime state, credentials and broad/system roots are never workspaces.
     if root.is_relative_to(base) and not (root.is_relative_to(legacy) and root!=legacy):
@@ -2026,7 +2033,7 @@ class LocalPanel:
     def browse(self,a):
         if self.phase!='idle':fail('Selesaikan proyek saat ini dahulu')
         home=Path.home().resolve();default=home/'Projects'
-        roots=[{'name':'Projects','path':str(default)},{'name':'Home Termux','path':str(home)}]
+        roots=[{'name':'Projects','path':str(default)}] if os.environ.get('QPEO_ANDROID_HOME') else [{'name':'Projects','path':str(default)},{'name':'Home Termux','path':str(home)}]
         shared=None
         try:
             candidate=(home/'storage/shared').resolve(strict=True)
@@ -2036,7 +2043,7 @@ class LocalPanel:
         given=Path(string(a.get('path','~/Projects'),1024)).expanduser()
         if not given.is_absolute():given=home/given
         path=given.resolve()
-        anchor=shared if shared is not None and path.is_relative_to(shared) else home
+        anchor=default if os.environ.get('QPEO_ANDROID_HOME') else (shared if shared is not None and path.is_relative_to(shared) else home)
         if not path.is_relative_to(anchor):fail('Lokasi di luar pemilih folder; gunakan path manual untuk lokasi lain')
         rel=path.relative_to(anchor)
         if any(x.startswith('.') or x in SKIP or blocked(x) or not x.isprintable() for x in rel.parts):fail('Lokasi pribadi atau tersembunyi tidak ditampilkan')
@@ -2058,7 +2065,7 @@ class LocalPanel:
                     except OSError:continue
         elif path!=default:fail('Folder tidak ditemukan')
         items.sort(key=lambda item:item['name'].casefold());total=len(items);page=items[offset:offset+80]
-        if path==anchor:label='Penyimpanan HP' if anchor==shared else 'Home Termux'
+        if path==anchor:label='Projects' if anchor==default else ('Penyimpanan HP' if anchor==shared else 'Home Termux')
         elif path==default:label='Projects'
         else:label=('Penyimpanan HP' if anchor==shared else 'Home Termux')+' / '+' / '.join(rel.parts)
         selectable=(path==default and not path.exists() and for_new) or (path.is_dir() and (for_new or path!=anchor))
@@ -2203,7 +2210,12 @@ def panel_server(panel,port=0):
             self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','DENY');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");self.end_headers();self.wfile.write(data)
         def do_GET(self):
             if self.headers.get('Host')!=host or self.path!='/':self.reply(404,'{"error":"Not found"}');return
-            self.reply(200,PANEL_HTML.replace('__VERSION__',VERSION),'text/html; charset=utf-8')
+            html=PANEL_HTML.replace('__VERSION__',VERSION)
+            if os.environ.get('QPEO_ANDROID_HOME'):
+                html=(html.replace('Biarkan Termux berjalan.','Qpeo berjalan di latar belakang.')
+                      .replace('Jalankan qpeo-chat untuk membukanya lagi.','Buka aplikasi Qpeo lagi.')
+                      .replace('Buka Qpeo dari tautan lokal yang ditampilkan Termux.','Buka aplikasi Qpeo lagi.'))
+            self.reply(200,html,'text/html; charset=utf-8')
         def do_POST(self):
             if self.path!='/control' or self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Local','').encode(),token.encode()):self.reply(403,'{"error":"Akses panel lokal ditolak"}');return
             try:
