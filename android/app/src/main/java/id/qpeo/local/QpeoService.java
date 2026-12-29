@@ -42,7 +42,7 @@ public class QpeoService extends Service {
                 adapter = Python.getInstance().getModule("qpeo_android");
                 if (stopping) return;
                 String tunnel = new File(getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath();
-                url = adapter.callAttr("start", getFilesDir()+"/home", getCacheDir().getAbsolutePath(), tunnel).toString();
+                url = adapter.callAttr("start", getFilesDir()+"/home", getCacheDir().getAbsolutePath(), tunnel, getApplicationContext()).toString();
                 while (!stopping && adapter.callAttr("running").toBoolean()) Thread.sleep(500);
             } catch (Exception ex) {
                 error = "Runtime Qpeo tidak dapat dimulai. " + ex.getClass().getSimpleName();

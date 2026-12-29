@@ -1,0 +1,127 @@
+package id.qpeo.local;
+
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.util.Base64;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+
+/** Exactly one user-granted local document tree; no broad storage access. */
+public final class SafFolder {
+    private final ContentResolver resolver;
+    private final Uri tree;
+    private final String root;
+    private static final String[] COLS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE};
+    public SafFolder(Context context,String uri) {
+        tree=Uri.parse(uri);
+        if (!"content".equals(tree.getScheme()) || !"com.android.externalstorage.documents".equals(tree.getAuthority()) ||
+                !DocumentsContract.isTreeUri(tree)) throw new IllegalArgumentException("Pilih folder penyimpanan lokal HP");
+        root=DocumentsContract.getTreeDocumentId(tree);
+        if(root.endsWith(":")||root.matches("(?i)^[^:]+:Android(?:/.*)?$")) throw new IllegalArgumentException("Pilih folder proyek tertentu, bukan root atau folder Android");
+        resolver=context.getContentResolver();
+        boolean granted=false;
+        for(UriPermission p:resolver.getPersistedUriPermissions())
+            if(p.getUri().equals(tree)&&p.isReadPermission()&&p.isWritePermission()) granted=true;
+        if(!granted) throw new SecurityException("Izin folder belum diberikan");
+    }
+    private Uri doc(String id){return DocumentsContract.buildDocumentUriUsingTree(tree,id);}
+    private static final class Entry {
+        final String id,name,mime; final long size;
+        Entry(Cursor c){id=c.getString(0);name=c.getString(1);mime=c.getString(2);size=c.isNull(3)?-1:c.getLong(3);}
+        boolean dir(){return Document.MIME_TYPE_DIR.equals(mime);}
+    }
+    private List<Entry> children(String id) throws IOException {
+        List<Entry> list=new ArrayList<>();
+        try(Cursor c=resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree,id),COLS,null,null,null)){
+            if(c==null)throw new IOException("Folder tidak dapat dibaca");
+            while(c.moveToNext()){
+                if(list.size()>=10000)throw new IOException("Folder terlalu besar; pilih proyek lebih spesifik");
+                list.add(new Entry(c));
+            }
+        }
+        return list;
+    }
+    private Entry child(String id,String name) throws IOException {
+        Entry found=null;
+        for(Entry e:children(id))if(e.name.equals(name)){
+            if(found!=null)throw new IOException("Nama file duplikat");
+            found=e;
+        }
+        return found;
+    }
+    private String[] parts(String path)throws IOException{
+        if(path.isEmpty()||path.length()>240||path.contains("\\")||path.startsWith("/"))throw new IOException("Path tidak valid");
+        String[] parts=path.split("/",-1);
+        for(String p:parts)if(p.isEmpty()||p.startsWith(".")||p.equals("..")||p.indexOf('\0')>=0)throw new IOException("Path tidak valid");
+        return parts;
+    }
+    private String directory(String path,boolean create)throws Exception{
+        String id=root;if(path.isEmpty())return id;
+        for(String part:parts(path)){
+            Entry e=child(id,part);
+            if(e==null){
+                if(!create)return null;
+                Uri made=DocumentsContract.createDocument(resolver,doc(id),Document.MIME_TYPE_DIR,part);
+                if(made==null)throw new IOException("Tidak bisa membuat subfolder");
+                e=child(id,part);
+                if(e==null||!e.id.equals(DocumentsContract.getDocumentId(made)))throw new IOException("Nama subfolder berubah");
+            }
+            if(!e.dir())throw new IOException("Folder bentrok dengan file");
+            id=e.id;
+        }
+        return id;
+    }
+    public String list(String path)throws Exception{
+        String id=directory(path,false);if(id==null)throw new IOException("Folder tidak ditemukan");
+        JSONArray rows=new JSONArray();
+        for(Entry e:children(id))rows.put(new JSONObject().put("name",e.name).put("dir",e.dir()).put("size",e.size));
+        return rows.toString();
+    }
+    private Entry file(String path)throws Exception{
+        String[] p=parts(path);int n=path.lastIndexOf('/');String id=directory(n<0?"":path.substring(0,n),false);
+        return id==null?null:child(id,p[p.length-1]);
+    }
+    private byte[] readEntry(Entry e)throws IOException{
+        if(e.dir())throw new IOException("Bukan file");
+        try(InputStream in=resolver.openInputStream(doc(e.id));ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            if(in==null)throw new IOException("File tidak dapat dibaca");
+            byte[] b=new byte[65536];int n,total=0;
+            while((n=in.read(b))!=-1){total+=n;if(total>1048576)throw new IOException("File terlalu besar");out.write(b,0,n);}
+            return out.toByteArray();
+        }
+    }
+    public String read(String path)throws Exception{
+        Entry e=file(path);return e==null?null:Base64.encodeToString(readEntry(e),Base64.NO_WRAP);
+    }
+    public void write(String path,String encoded,String expected)throws Exception{
+        // Before modifying, compare the exact expected revision again.
+        Entry e=file(path);
+        if(!Objects.equals(expected,e==null?null:Base64.encodeToString(readEntry(e),Base64.NO_WRAP)))
+            throw new IOException("File asli berubah: "+path);
+        byte[] bytes=Base64.decode(encoded,Base64.NO_WRAP);
+        if(bytes.length>1048576)throw new IOException("File terlalu besar");
+        if(e==null){
+            int cut=path.lastIndexOf('/');String id=directory(cut<0?"":path.substring(0,cut),true);
+            String name=path.substring(cut+1);
+            if(child(id,name)!=null)throw new IOException("File baru sudah ada");
+            Uri made=DocumentsContract.createDocument(resolver,doc(id),"application/octet-stream",name);
+            if(made==null)throw new IOException("File baru tidak dapat dibuat");
+            e=child(id,name);
+            if(e==null||!e.id.equals(DocumentsContract.getDocumentId(made)))throw new IOException("Nama file berubah");
+        }
+        try(OutputStream out=resolver.openOutputStream(doc(e.id),"rwt")){
+            if(out==null)throw new IOException("File tidak dapat ditulis");out.write(bytes);out.flush();
+        }
+        if(!Arrays.equals(bytes,readEntry(e)))throw new IOException("Verifikasi file gagal: "+path);
+    }
+    public void deleteCreated(String path,String expected)throws Exception{
+        Entry e=file(path);
+        if(e==null||!Objects.equals(expected,Base64.encodeToString(readEntry(e),Base64.NO_WRAP)))throw new IOException("File berubah; rollback dibatalkan");
+        if(!DocumentsContract.deleteDocument(resolver,doc(e.id))||file(path)!=null)throw new IOException("Rollback gagal");
+    }
+    public String label(){int i=root.lastIndexOf('/');return i>=0?root.substring(i+1):root.substring(root.indexOf(':')+1);}
+}

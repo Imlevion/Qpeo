@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.11.1'
+VERSION = '0.11.3'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -1524,9 +1524,8 @@ REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md',
 def remote_project_root(root,require_exists=True):
     """Scope a user-selected ordinary directory without making a repository."""
     root=root.expanduser().resolve();home=Path.home().resolve();base=BASE.resolve();legacy=(BASE/'workspace').resolve()
-    android_home=os.environ.get('QPEO_ANDROID_HOME')
-    if android_home:
-        projects=(Path(android_home)/'Projects').resolve()
+    if os.environ.get('QPEO_ANDROID_HOME'):
+        projects=(Path(os.environ['QPEO_ANDROID_HOME'])/'Projects').resolve()
         if root==projects or not root.is_relative_to(projects):fail('Pilih folder di Projects Qpeo')
     if (require_exists and not root.is_dir()) or root==home or root in home.parents:fail('Choose an existing project folder, not HOME or a broad parent')
     # Runtime state, credentials and broad/system roots are never workspaces.
@@ -1973,7 +1972,7 @@ function render(d){const phase=d.phase||'idle';current=d;const changed=phase!==s
 const step={idle:1,prepared:1,connecting:2,active:2,stopping:2,review:3,complete:4}[phase]||1;for(let i=1;i<=4;i++)$('s'+i).classList.toggle('on',i<=step);
 text('statusText',phase==='active'?'Claude terhubung':phase==='connecting'?'Menghubungkan':phase==='stopping'?'Menutup':'Lokal');$('status').dataset.active=phase==='active';
 if(d.notice)message(d.notice);
-if(phase==='idle'&&changed){$('recent').replaceChildren();if(d.recent?.length){const label=document.createElement('label');label.textContent='Folder di Projects';$('recent').append(label);for(const f of d.recent){const b=document.createElement('button');b.type='button';b.className='change';b.textContent=f.name;b.onclick=()=>{setSelected('existing',f.path,f.name)};$('recent').append(b)}}}
+if(phase==='idle'&&changed){if(d.last_parent&&$('parent').value==='~/Projects')setSelected('new',d.last_parent,d.last_parent_label);$('recent').replaceChildren();if(d.recent?.length){const label=document.createElement('label');label.textContent='Folder terakhir dan Projects';$('recent').append(label);for(const f of d.recent){const b=document.createElement('button');b.type='button';b.className='change';b.textContent=f.name;b.onclick=()=>{setSelected('existing',f.path,f.name)};$('recent').append(b)}}}
 if(phase==='prepared'){text('selectedPath',d.folder);text('scopeCount',d.files.length+' file');text('scopeNote',d.files.length?'File yang terpilih untuk dibaca AI.':'Folder kosong. AI bisa membuat source baru.');text('fileList',d.files.join('\n')||'Belum ada file');}
 if(phase==='active'){text('activePath',d.folder);$('url').value=d.url||'';$('key').value=d.key||'';text('calls',(d.calls||0)+' panggilan');}else{$('url').value='';$('key').value='';}
 if(phase==='review'&&changed){text('reviewPath',d.folder);text('reviewNote',d.changes.length?d.changes.length+' file akan berubah. Buka tiap file untuk melihat diff.':'Tidak ada perubahan untuk disimpan.');$('changes').replaceChildren();$('diffBox').hidden=true;for(const item of d.changes){const b=document.createElement('button');b.className='change';const t=document.createElement('span');t.textContent=item.path;const tag=document.createElement('em');tag.textContent=item.new?'Baru':'Edit';b.append(t,tag);b.onclick=()=>showDiff(item.path,0);$('changes').append(b)}$('apply').hidden=!d.changes.length;}
@@ -1985,7 +1984,8 @@ async function refresh(){if(locked)return;try{render(await api('status'))}catch(
 async function act(action,body={}){if(locked)return;message('');busy(true);try{const d=await api(action,body);render(d);return true}catch(e){message(e.message);return false}finally{busy(false)}}
 function setSelected(kind,path,label){const isNew=kind==='new';$(isNew?'parent':'folder').value=path;text(isNew?'parentLabel':'folderLabel',label||path);if(isNew)text('parentHint','Proyek baru akan dibuat di lokasi ini.');}
 function closePicker(){pickerMode=null;pickerData=null;$('picker').hidden=true;render(current||{phase:'idle',recent:[]});}
-async function browse(path,offset=0){if(locked)return;message('');busy(true);try{const d=await api('browse',{path,offset,for_new:pickerMode==='new'});pickerData=d;$('idle').hidden=true;$('picker').hidden=false;text('pickerHint',pickerMode==='new'?'Pilih tempat menyimpan proyek baru.':'Pilih folder proyek yang sudah ada.');text('pickerCurrent',d.label);$('folderUp').hidden=!d.parent;$('pickerChoose').disabled=!d.selectable;$('pickerChoose').textContent=pickerMode==='new'?'Pilih lokasi ini':'Pilih folder ini';$('pickerRoots').replaceChildren();for(const item of d.roots){const b=document.createElement('button');b.type='button';b.textContent=item.name;b.setAttribute('aria-pressed',item.path===d.path);b.onclick=()=>browse(item.path);$('pickerRoots').append(b)}if(!offset)$('pickerItems').replaceChildren();for(const item of d.items){const b=document.createElement('button');b.type='button';b.className='change';const t=document.createElement('span');t.textContent=item.name;const e=document.createElement('em');e.textContent='Buka';b.append(t,e);b.onclick=()=>browse(item.path);$('pickerItems').append(b)}$('pickerEmpty').hidden=d.items.length>0||offset>0;$('pickerMore').hidden=d.next_offset===null;}catch(e){message(e.message);if(!pickerData)closePicker()}finally{busy(false);if(pickerData)$('pickerChoose').disabled=!pickerData.selectable;}}
+async function browse(path,offset=0){if(locked)return;message('');busy(true);try{const d=await api('browse',{path,offset,for_new:pickerMode==='new'});pickerData=d;$('idle').hidden=true;$('picker').hidden=false;text('pickerHint',pickerMode==='new'?'Pilih tempat menyimpan proyek baru.':'Pilih folder proyek yang sudah ada.');text('pickerCurrent',d.label);$('folderUp').hidden=!d.parent;$('pickerChoose').disabled=!d.selectable;$('pickerChoose').textContent=pickerMode==='new'?'Pilih lokasi ini':'Pilih folder ini';$('pickerRoots').replaceChildren();for(const item of d.roots){const b=document.createElement('button');b.type='button';b.textContent=item.name;b.setAttribute('aria-pressed',item.path===d.path);b.onclick=()=>{if(item.permission_needed)location.href='qpeo://storage';else browse(item.path)};$('pickerRoots').append(b)}if(!offset)$('pickerItems').replaceChildren();for(const item of d.items){const b=document.createElement('button');b.type='button';b.className='change';const t=document.createElement('span');t.textContent=item.name;const e=document.createElement('em');e.textContent='Buka';b.append(t,e);b.onclick=()=>browse(item.path);$('pickerItems').append(b)}$('pickerEmpty').hidden=d.items.length>0||offset>0;$('pickerMore').hidden=d.next_offset===null;}catch(e){message(e.message);if(!pickerData){const failedMode=pickerMode;closePicker();if(failedMode==='new')setSelected('new','~/Projects','Projects (disarankan)');else if(failedMode==='existing')setSelected('existing','','Pilih folder');}}finally{busy(false);if(pickerData)$('pickerChoose').disabled=!pickerData.selectable;}}
+function androidStorageReady(path,label){choose('existing');setSelected('existing',path,label);closePicker();}
 $('pickParent').onclick=()=>{pickerMode='new';browse($('parent').value||'~/Projects')};$('pickFolder').onclick=()=>{pickerMode='existing';browse($('folder').value||'~/Projects')};$('pickerCancel').onclick=closePicker;
 $('folderUp').onclick=()=>{if(pickerData?.parent)browse(pickerData.parent)};$('pickerMore').onclick=()=>{if(pickerData?.next_offset!==null)browse(pickerData.path,pickerData.next_offset)};$('pickerChoose').onclick=()=>{if(pickerData?.selectable){setSelected(pickerMode,pickerData.path,pickerData.label);closePicker()}};
 $('manualUse').onclick=()=>{const value=$('manualPath').value.trim();if(value)setSelected(mode,value,value)};
@@ -2015,6 +2015,15 @@ class LocalPanel:
                         try:
                             if p.is_dir() and not p.is_symlink():recent.append({'name':p.name,'path':str(remote_project_root(p))})
                         except (Fail,OSError):continue
+                if os.environ.get('QPEO_ANDROID_HOME'):
+                    try:
+                        last=BASE/'android-last-project.json'
+                        if last.is_symlink() or last.stat().st_size>4096:fail('Invalid recent')
+                        previous=remote_project_root(Path(json.loads(last.read_text())['path']))
+                        if all(x['path']!=str(previous) for x in recent):recent.insert(0,{'name':previous.name,'path':str(previous)})
+                        d['last_parent']=str(previous.parent)
+                        d['last_parent_label']='Projects'+(' / '+' / '.join(previous.parent.relative_to(default).parts) if previous.parent!=default else '')
+                    except (Fail,OSError,ValueError,KeyError,TypeError):pass
                 d['recent']=recent
             if self.phase=='prepared':d['files']=list(self.project.baseline)
             if self.phase=='active':d.update(url=self.endpoint,key=self.key,calls=self.project.session.calls)
@@ -2033,17 +2042,22 @@ class LocalPanel:
     def browse(self,a):
         if self.phase!='idle':fail('Selesaikan proyek saat ini dahulu')
         home=Path.home().resolve();default=home/'Projects'
-        roots=[{'name':'Projects','path':str(default)}] if os.environ.get('QPEO_ANDROID_HOME') else [{'name':'Projects','path':str(default)},{'name':'Home Termux','path':str(home)}]
+        android=bool(os.environ.get('QPEO_ANDROID_HOME'))
+        roots=[{'name':'Projects','path':str(default)}]
         shared=None
-        try:
-            candidate=(home/'storage/shared').resolve(strict=True)
-            if candidate.is_dir() and candidate!=home and not candidate.is_relative_to(home) and os.access(candidate,os.R_OK|os.X_OK):
-                shared=candidate;roots.append({'name':'Penyimpanan HP','path':str(shared)})
-        except OSError:pass
+        if android:
+            roots.append({'name':'Penyimpanan HP','path':'@android-storage','permission_needed':True})
+        else:
+            roots.append({'name':'Home Termux','path':str(home)})
+            try:
+                candidate=(home/'storage/shared').resolve(strict=True)
+                if candidate.is_dir() and candidate!=home and not candidate.is_relative_to(home) and os.access(candidate,os.R_OK|os.X_OK):
+                    shared=candidate;roots.append({'name':'Penyimpanan HP','path':str(shared)})
+            except OSError:pass
         given=Path(string(a.get('path','~/Projects'),1024)).expanduser()
         if not given.is_absolute():given=home/given
         path=given.resolve()
-        anchor=default if os.environ.get('QPEO_ANDROID_HOME') else (shared if shared is not None and path.is_relative_to(shared) else home)
+        anchor=default if android else (shared if shared is not None and path.is_relative_to(shared) else home)
         if not path.is_relative_to(anchor):fail('Lokasi di luar pemilih folder; gunakan path manual untuk lokasi lain')
         rel=path.relative_to(anchor)
         if any(x.startswith('.') or x in SKIP or blocked(x) or not x.isprintable() for x in rel.parts):fail('Lokasi pribadi atau tersembunyi tidak ditampilkan')
@@ -2067,7 +2081,7 @@ class LocalPanel:
         items.sort(key=lambda item:item['name'].casefold());total=len(items);page=items[offset:offset+80]
         if path==anchor:label='Projects' if anchor==default else ('Penyimpanan HP' if anchor==shared else 'Home Termux')
         elif path==default:label='Projects'
-        else:label=('Penyimpanan HP' if anchor==shared else 'Home Termux')+' / '+' / '.join(rel.parts)
+        else:label=('Penyimpanan HP' if anchor==shared else 'Projects' if anchor==default else 'Home Termux')+' / '+' / '.join(rel.parts)
         selectable=(path==default and not path.exists() and for_new) or (path.is_dir() and (for_new or path!=anchor))
         if selectable and not for_new:
             try:remote_project_root(path)
@@ -2104,6 +2118,14 @@ class LocalPanel:
                 except OSError:pass
             raise
         self.folder=root;self.phase='prepared';self.notice=''
+        if os.environ.get('QPEO_ANDROID_HOME'):
+            try:
+                fd,tmp=tempfile.mkstemp(prefix='.recent-',dir=BASE)
+                try:
+                    with os.fdopen(fd,'w') as f:f.write(compact({'path':str(root)}))
+                    os.replace(tmp,BASE/'android-last-project.json')
+                finally:Path(tmp).unlink(missing_ok=True)
+            except OSError:pass
     def start(self):
         import threading
         if self.phase!='prepared':fail('Pilih folder dulu')
@@ -2214,7 +2236,8 @@ def panel_server(panel,port=0):
             if os.environ.get('QPEO_ANDROID_HOME'):
                 html=(html.replace('Biarkan Termux berjalan.','Qpeo berjalan di latar belakang.')
                       .replace('Jalankan qpeo-chat untuk membukanya lagi.','Buka aplikasi Qpeo lagi.')
-                      .replace('Buka Qpeo dari tautan lokal yang ditampilkan Termux.','Buka aplikasi Qpeo lagi.'))
+                      .replace('Buka Qpeo dari tautan lokal yang ditampilkan Termux.','Buka aplikasi Qpeo lagi.')
+                      .replace('<div class="row"><button id="undo"', '<a class="action wide" href="qpeo://export" style="margin-bottom:12px">Ekspor proyek ZIP</a><div class="row"><button id="undo"'))
             self.reply(200,html,'text/html; charset=utf-8')
         def do_POST(self):
             if self.path!='/control' or self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Local','').encode(),token.encode()):self.reply(403,'{"error":"Akses panel lokal ditolak"}');return

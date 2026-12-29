@@ -1,5 +1,10 @@
 """Private, in-process Android adapter; never starts a provider or shell."""
 import os
+import base64
+import hashlib
+import json
+import re
+import shutil
 from pathlib import Path
 import tempfile
 import threading
@@ -11,10 +16,13 @@ _http = None
 _thread = None
 _url = None
 _home = None
+_context = None
+_factory = None
+_links = {}
 
 
-def start(home, cache, tunnel):
-    global _panel, _http, _thread, _url, _home
+def start(home, cache, tunnel, context=None):
+    global _panel, _http, _thread, _url, _home, _context, _factory, _links
     with _lock:
         if _thread and _thread.is_alive() and not _panel.exit_requested:
             return _url
@@ -32,7 +40,16 @@ def start(home, cache, tunnel):
         import qpeo_runtime as runtime
         runtime.BASE = _home / ".qpeo-local"
         runtime.BASE.mkdir(exist_ok=True)
-        _panel = panel = runtime.LocalPanel()
+        _context = context
+        if context is not None:
+            from java import jclass
+            _factory = lambda uri: jclass("id.qpeo.local.SafFolder")(_context, uri)
+        _links = {}
+        try:
+            value=json.loads((runtime.BASE/"android-folders.json").read_text())
+            if isinstance(value,dict):_links=value
+        except (OSError,ValueError):pass
+        _panel = panel = make_panel(runtime)
         _http, _url = runtime.panel_server(panel)
         http = _http
 
@@ -47,6 +64,157 @@ def start(home, cache, tunnel):
         _thread = threading.Thread(target=serve, name="qpeo-panel", daemon=True)
         _thread.start()
         return _url
+
+
+def save_links():
+    import qpeo_runtime as runtime
+    fd,tmp=tempfile.mkstemp(prefix=".folders-",dir=runtime.BASE)
+    try:
+        with os.fdopen(fd,"w") as f:json.dump(_links,f)
+        os.replace(tmp,runtime.BASE/"android-folders.json")
+    finally:Path(tmp).unlink(missing_ok=True)
+
+
+def select_tree(uri):
+    """Native UI only, invoked after Android's persistent tree grant."""
+    if _factory is None or not _panel:raise RuntimeError("Pemilih belum siap")
+    with _panel.lock:
+        if _panel.phase!="idle":raise RuntimeError("Selesaikan proyek dahulu")
+        bridge=_factory(uri)
+        name=str(bridge.label())
+        slug=re.sub(r"[^A-Za-z0-9 _-]","-",name).strip()[:50] or "Folder"
+        path=_home/"Projects"/(slug+"-"+hashlib.sha256(uri.encode()).hexdigest()[:10])
+        path.mkdir(exist_ok=True)
+        _links[str(path)]={**_links.get(str(path),{}),"uri":uri,"label":"Penyimpanan HP / "+name}
+        save_links()
+        return json.dumps({"path":str(path),"label":_links[str(path)]["label"]})
+
+
+def read_doc(bridge,path):
+    encoded=bridge.read(path)
+    return None if encoded is None else base64.b64decode(str(encoded),validate=True)
+
+
+def encoded(raw):
+    return None if raw is None else base64.b64encode(raw).decode("ascii")
+
+
+def refresh_mirror(runtime, root, bridge, scope):
+    """Copy only eligible project text locally before creating remote snapshots."""
+    stage=Path(tempfile.mkdtemp(prefix=".saf-",dir=root.parent))
+    count=total=0
+    stack=[("",0)]
+    try:
+        while stack:
+            prefix,depth=stack.pop()
+            if depth>20:raise runtime.Fail("Folder terlalu dalam")
+            for entry in json.loads(str(bridge.list(prefix))):
+                count+=1
+                if count>10000:raise runtime.Fail("Folder terlalu besar; pilih folder proyek lebih sempit")
+                name=entry["name"]
+                if not isinstance(name,str) or not name or "/" in name or "\\" in name or name.startswith(".") or not name.isprintable() or name in runtime.SKIP or runtime.blocked(name) or re.search(r"(?i)(credential|secret|password|token|private[_-]?key)",name):continue
+                rel=prefix+"/"+name if prefix else name
+                if len(rel)>240:continue
+                if entry["dir"]:
+                    stack.append((rel,depth+1));continue
+                if Path(name).suffix.lower() not in runtime.REMOTE_EXTS or entry["size"]>runtime.MAX_FILE:continue
+                try:
+                    raw=read_doc(bridge,rel)
+                    if raw is None or len(raw)>runtime.MAX_FILE or b"\0" in raw:continue
+                    runtime.remote_secret_guard(raw.decode("utf-8"))
+                except (UnicodeError,runtime.Fail):continue
+                total+=len(raw)
+                if total>scope*runtime.MAX_FILE:raise runtime.Fail("Folder melebihi anggaran snapshot")
+                target=stage/rel;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+        old=root.with_name(".previous-"+root.name)
+        if old.exists():raise runtime.Fail("Salinan pemulihan masih ada; gunakan ekspor sebelum memulai ulang")
+        root.rename(old)
+        try:stage.rename(root)
+        except BaseException:old.rename(root);raise
+        shutil.rmtree(old)
+    finally:
+        if stage.exists():shutil.rmtree(stage)
+
+
+def make_panel(runtime):
+    class AndroidPanel(runtime.LocalPanel):
+        def __init__(self):
+            super().__init__()
+            self.bridge=None
+            self.external_rows=[]
+        def status(self):
+            d=super().status()
+            if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
+            for row in d.get("recent",[]):
+                if row["path"] in _links:row["name"]=_links[row["path"]]["label"]
+            return d
+        def prepare(self,a):
+            if self.phase!="idle":raise runtime.Fail("Selesaikan proyek dahulu")
+            mode=a.get("mode")
+            raw=a.get("path") if mode=="existing" else a.get("parent")
+            given=Path(str(raw or "~/Projects")).expanduser().resolve()
+            link=_links.get(str(given)) if mode=="existing" else None
+            for path in _links:
+                if given.is_relative_to(Path(path)) and not link:raise runtime.Fail("Pilih folder HP melalui pemilih Android, bukan subfolder salinan")
+            self.bridge=None;self.external_rows=[]
+            if link:
+                if link.get("recovery"):raise runtime.Fail("Ada hasil simpan yang belum tuntas. Salinan pemulihan disimpan pada Qpeo; pilih folder lain dahulu.")
+                try:
+                    self.bridge=_factory(link["uri"])
+                    refresh_mirror(runtime,given,self.bridge,runtime.integer(a.get("scope",64),1,512))
+                except Exception as ex:
+                    self.bridge=None
+                    raise runtime.Fail("Folder HP tidak dapat dibaca: "+str(ex)[:150]) from ex
+            super().prepare(a)
+        def action(self,a):
+            with self.lock:
+                if not isinstance(a,dict):return super().action(a)
+                if self.bridge and a.get("action")=="apply" and self.phase=="review":
+                    try:
+                        for label,before,after in self.changes:
+                            raw=read_doc(self.bridge,label)
+                            if (None if raw is None else runtime.digest(raw))!=before:
+                                raise runtime.Fail("File asli berubah: "+label+". Tidak ada file yang disimpan.")
+                    except Exception as ex:raise runtime.Fail(str(ex)[:180]) from ex
+                    engine=self.project.original
+                    super().action(a)
+                    if not self.result.get("verified"):return self.status()
+                    backup=engine.state/"remote-project-backups"/self.result["backup"]
+                    manifest=json.loads((backup/"manifest.json").read_text())
+                    self.external_rows=manifest
+                    try:
+                        for row in manifest:
+                            before=(backup/row["file"]).read_bytes() if row["before"] else None
+                            after=(engine.root/row["path"]).read_bytes()
+                            self.bridge.write(row["path"],encoded(after),encoded(before))
+                        self.notice="Folder HP tersimpan dan diverifikasi."
+                    except Exception as ex:
+                        self.result.update(applied=False,verified=False,partial=True,error="Sinkronisasi folder HP tidak tuntas. Ekspor salinan Qpeo; backup lokal dipertahankan. "+str(ex)[:100])
+                        self.notice=self.result["error"]
+                        # Preserve the local reviewed project before a future refresh.
+                        recovery=runtime.BASE/"android-recovery"/self.result["backup"]
+                        _links[str(self.folder)]["recovery"]=self.result["backup"];save_links()
+                        try:
+                            recovery.parent.mkdir(exist_ok=True);shutil.copytree(engine.root,recovery)
+                        except OSError:pass
+                    return self.status()
+                if self.bridge and a.get("action")=="rollback" and self.phase=="complete":
+                    if not self.result or not self.result.get("verified") or not self.external_rows:
+                        raise runtime.Fail("Rollback otomatis hanya tersedia untuk simpan folder HP yang lengkap.")
+                    engine=runtime.Engine(self.folder,runtime.BASE,False)
+                    backup=engine.state/"remote-project-backups"/self.result["backup"]
+                    try:
+                        for row in self.external_rows:
+                            raw=read_doc(self.bridge,row["path"])
+                            if raw is None or runtime.digest(raw)!=row["after"]:raise runtime.Fail("File HP berubah; rollback dibatalkan")
+                        for row in reversed(self.external_rows):
+                            after=(engine.root/row["path"]).read_bytes()
+                            if row["before"]:self.bridge.write(row["path"],encoded((backup/row["file"]).read_bytes()),encoded(after))
+                            else:self.bridge.deleteCreated(row["path"],encoded(after))
+                    except Exception as ex:raise runtime.Fail("Rollback folder HP tidak tuntas; backup dipertahankan: "+str(ex)[:150]) from ex
+                    return super().action(a)
+                return super().action(a)
+    return AndroidPanel()
 
 
 def running():

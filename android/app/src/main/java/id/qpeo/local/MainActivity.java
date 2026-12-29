@@ -6,6 +6,10 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.*;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.provider.DocumentsContract;
+import android.view.WindowInsets;
+import org.json.JSONObject;
 import android.webkit.*;
 import android.widget.*;
 import com.chaquo.python.Python;
@@ -16,11 +20,11 @@ import java.util.concurrent.ExecutorService;
 public class MainActivity extends Activity {
     private WebView view;
     private TextView status;
-    private Button launch, export;
+    private Button launch;
     private String loaded;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private static final int EXPORT = 2;
+    private static final int EXPORT = 2, PICK_FOLDER = 3;
     private final Runnable refresh = new Runnable() {
         public void run() {
             String endpoint = QpeoService.url;
@@ -33,19 +37,22 @@ public class MainActivity extends Activity {
                 launch.setVisibility(android.view.View.VISIBLE);
                 status.setText(QpeoService.error == null ? "Qpeo lokal siap dibuka." : QpeoService.error);
             }
-            export.setEnabled(endpoint != null);
             ui.postDelayed(this, 500);
         }
     };
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(16,26,34));
-        export = new Button(this); export.setText("Ekspor proyek ZIP"); export.setAllCaps(false); export.setEnabled(false);
-        export.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"qpeo-project.zip");
-            startActivityForResult(i, EXPORT);
+        // SDK 35 edge-to-edge: keep interactive controls clear of system bars and cutouts.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+            } else {
+                v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            }
+            return insets;
         });
-        root.addView(export);
         status = new TextView(this); status.setTextColor(Color.WHITE); status.setPadding(24,24,24,24); status.setText("Membuka Qpeo lokal…"); root.addView(status);
         launch = new Button(this); launch.setText("Buka Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
@@ -59,7 +66,7 @@ public class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView w, String u) { return navigate(Uri.parse(u)); }
         });
-        root.addView(view,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
+        root.addView(view,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root); root.requestApplyInsets();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
         startRuntime();
@@ -71,6 +78,11 @@ public class MainActivity extends Activity {
     }
     private boolean navigate(Uri u) {
         if (loaded != null && u.toString().equals(loaded)) return false;
+        if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
+        if ("qpeo://export".equals(u.toString()) && loaded != null) {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"qpeo-project.zip");
+            startActivityForResult(i, EXPORT); return true;
+        }
         boolean claude = "https".equals(u.getScheme()) && "claude.ai".equals(u.getHost()) && u.getPort() == -1;
         boolean preview = "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) &&
             u.getPort() > 0 && u.getPath()!=null && u.getPath().matches("/[A-Za-z0-9_-]{30,80}/index\\.html") && u.getFragment()==null;
@@ -80,11 +92,37 @@ public class MainActivity extends Activity {
         }
         return true;
     }
+    private void requestStorage() {
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try { startActivityForResult(i,PICK_FOLDER); }
+        catch(ActivityNotFoundException ex){Toast.makeText(this,"Pemilih folder Android tidak tersedia.",Toast.LENGTH_LONG).show();}
+    }
     @Override protected void onResume() { super.onResume(); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
     @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==PICK_FOLDER && result==RESULT_OK && data!=null && data.getData()!=null){
+            Uri tree=data.getData();
+            try{
+                if(!"com.android.externalstorage.documents".equals(tree.getAuthority()))throw new IllegalArgumentException("Pilih folder penyimpanan HP, bukan cloud.");
+                String treeId=DocumentsContract.getTreeDocumentId(tree);
+                if(treeId.endsWith(":")||treeId.matches("(?i)^[^:]+:Android(?:/.*)?$"))throw new IllegalArgumentException("Pilih folder proyek tertentu.");
+                int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if(flags!=(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION))throw new SecurityException("Izin baca/tulis folder diperlukan.");
+                getContentResolver().takePersistableUriPermission(tree,flags);
+                io.execute(()->{
+                    try{
+                        String json=Python.getInstance().getModule("qpeo_android").callAttr("select_tree",tree.toString()).toString();
+                        JSONObject selected=new JSONObject(json);
+                        String js="androidStorageReady("+JSONObject.quote(selected.getString("path"))+","+JSONObject.quote(selected.getString("label"))+")";
+                        runOnUiThread(()->{if(loaded!=null)view.evaluateJavascript(js,null);});
+                    }catch(Exception ex){runOnUiThread(()->Toast.makeText(this,"Folder tidak dapat dipilih. Pilih folder proyek lokal.",Toast.LENGTH_LONG).show());}
+                });
+            }catch(Exception ex){Toast.makeText(this,"Pilih folder lokal dengan izin baca dan tulis.",Toast.LENGTH_LONG).show();}
+            return;
+        }
         if (request!=EXPORT || result!=RESULT_OK || data==null || data.getData()==null) return;
         Uri target=data.getData();
         io.execute(() -> {

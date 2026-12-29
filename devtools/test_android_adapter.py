@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory() as d:
     def call(action, **args):
         req = urllib.request.Request(origin+"/control", data=json.dumps({"action":action, **args}).encode(), headers={"Content-Type":"application/json","Origin":origin,"X-Qpeo-Local":secret})
         return json.load(urllib.request.urlopen(req))
+    # Permission denied: external root is a native request, not a filesystem path.
+    roots=call("browse",path="~/Projects",for_new=True)["roots"]
+    assert roots[1]["permission_needed"] and roots[1]["path"]=="@android-storage"
     # Folder creation and scoping use the same engine as Termux.
     call("prepare", mode="new", name="Example", parent="~/Projects")
     folder = base/"home/Projects/Example"
@@ -47,6 +50,56 @@ with tempfile.TemporaryDirectory() as d:
         assert z.namelist()==["index.html"]
         assert z.read("index.html")==b"<h1>saved</h1>"
     archive.unlink()
+    call("reset")
+    shared=base/"phone";shared.mkdir()
+    existing=shared/"Game Project";existing.mkdir()
+    (existing/"index.html").write_text("<h1>old</h1>")
+    import base64
+    class FakeTree:
+        def label(self):return "Game Project"
+        def list(self,path):
+            return json.dumps([{"name":x.name,"dir":x.is_dir(),"size":x.stat().st_size} for x in (existing/path).iterdir()])
+        def read(self,path):
+            f=existing/path
+            return base64.b64encode(f.read_bytes()).decode() if f.exists() else None
+        def write(self,path,data,expected):
+            assert self.read(path)==expected
+            f=existing/path;f.parent.mkdir(parents=True,exist_ok=True)
+            f.write_bytes(base64.b64decode(data))
+        def deleteCreated(self,path,expected):
+            assert self.read(path)==expected;(existing/path).unlink()
+    app._factory=lambda uri: FakeTree() if uri=="content://test/selected" else (_ for _ in ()).throw(PermissionError("not granted"))
+    selected=json.loads(app.select_tree("content://test/selected"))
+    assert "Game Project" in selected["label"]
+    assert call("prepare",mode="existing",path=selected["path"])["files"]==["index.html"]
+    project=app._panel.project
+    result=project.run({"ops":[{"tool":"read","args":{"path":"index.html"}}]})
+    revision=result["results"][0]["result"]["sha256"]
+    project.run({"ops":[{"tool":"edit","args":{"path":"index.html","sha256":revision,"changes":[{"old":"old","new":"new"}]}}]})
+    project.run({"ops":[{"tool":"write","args":{"path":"main.js","text":"const score=1;"}}]})
+    assert (existing/"index.html").read_text()=="<h1>old</h1>" and not (existing/"main.js").exists()
+    with app._panel.lock:
+        app._panel.changes=project.changed();app._panel.phase="review"
+    saved=call("apply")
+    assert saved["result"]["verified"] and (existing/"index.html").read_text()=="<h1>new</h1>"
+    assert (existing/"main.js").read_text()=="const score=1;"
+    assert call("rollback")["result"]["undone"]
+    assert (existing/"index.html").read_text()=="<h1>old</h1>" and not (existing/"main.js").exists()
+    recent=call("reset")
+    assert any(x["path"]==selected["path"] for x in recent["recent"])
+    # External modifications after preparation cannot be overwritten.
+    call("prepare",mode="existing",path=selected["path"])
+    project=app._panel.project
+    project.run({"ops":[{"tool":"write","args":{"path":"new.js","text":"let score=2;"}}]})
+    (existing/"new.js").write_text("external")
+    with app._panel.lock:
+        app._panel.changes=project.changed();app._panel.phase="review"
+    try:
+        call("apply")
+        raise AssertionError("Conflicting file overwritten")
+    except urllib.error.HTTPError as ex:assert ex.code==400
+    assert (existing/"new.js").read_text()=="external"
+    call("discard")
     app.stop()
     app._thread.join(3)
     assert not app._thread.is_alive()
