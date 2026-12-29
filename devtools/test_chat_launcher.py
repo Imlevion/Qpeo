@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     fake.write_text('#!'+sys.executable+'\nimport sys,time\nif "--version" in sys.argv: print("cloudflared version 2026.10.2"); sys.exit(0)\nprint("https://qpeo-chat-test.trycloudflare.com",flush=True)\nwhile True: time.sleep(.2)\n')
     fake.chmod(0o700)
     env=dict(os.environ,HOME=str(home),TMPDIR=tmp,PATH=str(base)+os.pathsep+os.environ['PATH'])
-    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.9.6'
+    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.10.0'
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     cancelled=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root,env=env,input='NO\n',text=True,capture_output=True,timeout=8)
     assert cancelled.returncode==0 and 'Cancelled; no tunnel opened' in cancelled.stdout and 'config.js' not in cancelled.stdout
@@ -48,12 +48,17 @@ with tempfile.TemporaryDirectory() as tmp:
         sha=read['results'][0]['result']['sha256']
         edited=tool('edit',path='js/render.js',sha256=sha,changes=[{'old':'COMBO','new':'STREAK'}])
         assert edited['stage_only'] and edited['results'][0]['result']['verified'] and 'COMBO' in main.read_text()
+        created=tool('write',path='docs/new.md',text='New project file\n'+'x'*18000)
+        assert created['results'][0]['result']['verified'] and not (root/'docs/new.md').exists()
         p.send_signal(signal.SIGTERM)
         out,err=p.communicate('APPLY\n',timeout=12)
         assert p.returncode==0,(out,err)
-        assert 'Tunnel and remote access stopped' in out and '"applied":true' in out and 'STREAK' in main.read_text() and 'not shared' in (other/'other.js').read_text(),out
+        assert 'Tunnel and remote access stopped' in out and '"applied":true' in out and 'STREAK' in main.read_text() and (root/'docs/new.md').stat().st_size>16000 and 'not shared' in (other/'other.js').read_text(),out
     finally:
         if p.poll() is None:p.kill();p.wait()
+    backup=re.search(r'"backup":"([0-9a-f]{12})"',out).group(1)
+    rolled=subprocess.run([sys.executable,str(launcher),'--remote-rollback',backup],cwd=root,env=env,input='RESTORE\n',text=True,capture_output=True,timeout=12)
+    assert rolled.returncode==0 and not (root/'docs/new.md').exists() and 'COMBO' in main.read_text(),rolled.stderr
     # The actual current subfolder is the scope, not its parent.
     narrow=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root/'js',env=env,input='NO\n',text=True,capture_output=True,timeout=8)
     assert narrow.returncode==0 and 'render.js' in narrow.stdout and 'index.html' not in narrow.stdout

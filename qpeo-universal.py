@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.9.6'
+VERSION = '0.10.0'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -71,7 +71,7 @@ def tool(name, desc, sc, readonly=True, external=False):
 
 TOOLS = [
     tool('status','RAM, storage and workspace; use once per session.',schema()),
-    tool('tree','List relevant paths; skips common generated and private directories. Limit output.',schema({'path':P,'depth':num(0,5,2),'limit':num(1,160,50)})),
+    tool('tree','List relevant paths; skips common generated and private directories. Limit output.',schema({'path':P,'depth':num(0,5,2),'limit':num(1,160,50),'offset':num(0,1000000,0)})),
     tool('search','Literal text search, bounded results; use instead of reading whole files.',schema({'query':st(),'path':P,'limit':num(1,50,15),'ignore_case':{'type':'boolean','default':False}},['query'])),
     tool('read','Read a small line range. Pass if_sha256 from a previous read to omit unchanged content.',schema({'path':P,'start':num(1,1000000,1),'lines':num(1,150,60),'if_sha256':st('Return unchanged without text when hash matches.')},['path'])),
     tool('context','Rank relevant files and locate small code matches. map=paths/symbols, focus=matching lines. Use a small budget; if_context only for identical context already seen.',schema({'query':st(),'path':P,'limit':num(1,30,8),'mode':{'type':'string','enum':['map','focus'],'default':'map'},'budget_bytes':num(600,6000,2000),'if_context':st()})),
@@ -147,11 +147,12 @@ class Engine:
             stack.extend((p,level+1) for p in reversed(dirs))
     def status(self):
         m=memory(); return {'version':VERSION,'workspace':str(self.root),'ram_mib':m.get('MemAvailable'),'free_gib':round(shutil.disk_usage(self.root).free/2**30,1),'execution':self.exec_enabled,'sandbox':False,'transport':self.transport}
-    def tree(self,path='.',depth=2,limit=50):
-        depth=integer(depth,0,5); limit=integer(limit,1,160); rows=[]; count=0
-        for p,d,_ in self.walk(self.path(path),depth):
+    def tree(self,path='.',depth=2,limit=50,offset=0):
+        depth=integer(depth,0,5); limit=integer(limit,1,160); offset=integer(offset,0,1000000); rows=[]; count=0
+        for index,(p,d,_) in enumerate(self.walk(self.path(path),depth)):
+            if index<offset:continue
             label=self.label(p)+('/' if d else '')
-            if len(rows)>=limit or count+len(label)>4500: return {'paths':rows,'more':True}
+            if len(rows)>=limit or count+len(label)>4500: return {'paths':rows,'more':True,'next_offset':offset+len(rows)}
             rows.append(label); count+=len(label)+1
         return {'paths':rows,'more':False}
     def search(self,query,path='.',limit=15,ignore_case=False):
@@ -963,7 +964,7 @@ undo.onclick=async()=>{if(!confirm('Batalkan perubahan pada backup terakhir? Fil
 
 class WorkspaceSession:
     def __init__(self,e,backup_root):
-        self.e=e;self.backup_root=backup_root;self.armed_until=0;self.write=False;self.calls=0;self.last=None;self.receipts=[]
+        self.e=e;self.backup_root=backup_root;self.armed_until=0;self.write=False;self.calls=0;self.last=None;self.receipts=[];self.max_calls=20
     def arm(self,write):
         if type(write) is not bool:fail('Invalid grant')
         self.write=write;self.calls=0;self.armed_until=time.monotonic()+600
@@ -975,7 +976,7 @@ class WorkspaceSession:
         if any(x.startswith('.') or x in SKIP for x in p.parts if x!='.'):fail('Hidden or dependency path blocked')
         return self.e.path(value)
     def run(self,request):
-        if self.armed_until<=time.monotonic() or self.calls>=20:return {'error':'Access expired or stopped; user must rearm','expired':True}
+        if self.armed_until<=time.monotonic() or (self.max_calls is not None and self.calls>=self.max_calls):return {'error':'Access expired or stopped; user must rearm','expired':True}
         if not isinstance(request,dict) or set(request)-{'ops','budget_bytes'}:fail('Invalid packet')
         ops=request.get('ops');budget=integer(request.get('budget_bytes',2400),1200,6000)
         if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
@@ -984,7 +985,7 @@ class WorkspaceSession:
             for op in ops:
                 if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['tool'],str) or op['tool'] not in ('tree','context','search','read','edit') or not isinstance(op['args'],dict):fail('Unknown or disabled workspace operation')
                 name=op['tool'];args=dict(op['args']);sc=self.e.catalog[name]['inputSchema']
-                if set(args)-(set(sc['properties'])|({'query'} if name=='read' else set())) or set(sc['required'])-set(args):fail('Invalid operation arguments')
+                if set(args)-(set(sc['properties'])|({'query','column'} if name=='read' else set())) or set(sc['required'])-set(args):fail('Invalid operation arguments')
                 if name in ('tree','context','search') and args.get('path')==self.e.root.name and not (self.e.root/self.e.root.name).exists():
                     args['path']='.'
                 if 'path' in args:self.safe_path(args['path'])
@@ -1021,6 +1022,22 @@ class WorkspaceSession:
             return result
     def read_adaptive(self,args,share):
         query=args.get('query')
+        if 'column' in args:
+            if query is not None:fail('Use either a column cursor or a focused query')
+            path=self.safe_path(args['path']);raw,source=self.e.data(path);rev=digest(raw)
+            start=integer(args.get('start',1),1,1000000);column=integer(args['column'],1,MAX_FILE+1)
+            lines=source.splitlines(keepends=True)
+            if start>len(lines) or column>len(lines[start-1])+1:fail('Column cursor out of range')
+            line=lines[start-1];r={'path':args['path'],'sha256':rev,'start':start,'column':column,'text':'','partial':True}
+            lo,hi=0,len(line)-column+1
+            while lo<hi:
+                mid=(lo+hi+1)//2;r['text']=line[column-1:column-1+mid]
+                if len(compact(r).encode())<=share-55:lo=mid
+                else:hi=mid-1
+            r['text']=line[column-1:column-1+lo]
+            if column-1+lo<len(line):r.update(next_line=start,next_column=column+lo)
+            else:r.update(next_line=start+1 if start<len(lines) else None)
+            return r
         if query is not None:
             query=string(query,240)
             if '\n' in query or '\r' in query:fail('Focused read requires a literal single-line query')
@@ -1066,7 +1083,7 @@ class WorkspaceSession:
                 mid=(lo+hi+1)//2;r['text']=seq[0][:mid]
                 if len(compact(r).encode())<=share:lo=mid
                 else:hi=mid-1
-            r['text']=seq[0][:lo]
+            r['text']=seq[0][:lo];r['next_column']=lo+1
         return r
     def dispatch(self,ops,budget,rows):
         result={'results':[],'stopped_at':None}
@@ -1093,7 +1110,7 @@ class WorkspaceSession:
                     if isinstance(r.get(key),list):
                         while r[key] and len(compact(r).encode())>share:
                             r[key].pop()
-                            if name=='tree':r['more']=True
+                            if name=='tree':r.update(more=True,next_offset=args.get('offset',0)+len(r[key]))
                             else:r['limited']=True
                             if name=='context':r.pop('context_id',None)
                 result['results'].append({'tool':name,'result':r})
@@ -1271,8 +1288,8 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False,trial=None):
             if len(lengths)!=1 or self.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]{1,8}',lengths[0]):
                 self.reply(400,{'error':'Valid Content-Length required'}); return
             n=int(lengths[0])
-            if not 1<=n<=(16000 if trial is not None else MAX_REQUEST):
-                self.reply(413,{'error':'Packet exceeds 16 KB' if trial is not None else 'Packet exceeds 256 KiB'}); return
+            if not 1<=n<=(16000 if trial is not None and not isinstance(trial,RemoteProject) else MAX_REQUEST):
+                self.reply(413,{'error':'Packet exceeds 16 KB' if trial is not None and not isinstance(trial,RemoteProject) else 'Packet exceeds 256 KiB'}); return
             accept=self.headers.get('Accept','*/*')
             if not any(v.split(';')[0].strip().lower() in {'application/json','application/*','*/*'} for v in accept.split(',')):
                 self.reply(406,{'error':'Accept application/json'}); return
@@ -1417,10 +1434,11 @@ class RemoteTrialServer(Server):
         if meth=='ping':return respond({})
         if not self.initialized:return error(-32002,'Initialize first')
         if meth=='tools/list':
-            names=['tree','context','search','read']+(['edit'] if getattr(self.trial,'write_enabled',True) else [])
+            names=['tree','context','search','read']+(['edit']+(['write'] if getattr(self.trial,'allow_create',False) else []) if getattr(self.trial,'write_enabled',True) else [])
             props={}
             for name in names:
                 props.update(self.e.catalog[name]['inputSchema']['properties'])
+            if getattr(self.trial,'allow_create',False):props['column']=num(1,MAX_FILE+1,1)
             desc=getattr(self.trial,'tool_description','Disposable local fixture only. Use read {path,query?} for exact source and SHA-256, then edit {path,sha256,changes:[{old,new}]}. Up to 4 independent read operations per batch. No shell, private files, or arbitrary repair. Report remote_trial, challenge, actual_file_edit and unit_tests.')
             return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),'edit' not in names)]})
         if meth=='tools/call':
@@ -1476,7 +1494,6 @@ def serve_remote_session(trial,base,port,binary,local_only):
         while time.monotonic()<trial.deadline:
             if child is not None and child.poll() is not None:fail('Tunnel disconnected')
             if getattr(trial,'finished_at',None) and time.monotonic()-trial.finished_at>60:break
-            if isinstance(trial,RemoteProject) and trial.session.calls>=20:break
             http.handle_request()
     except KeyboardInterrupt:pass
     finally:
@@ -1513,12 +1530,15 @@ def remote_project_root(root):
     parts=root.relative_to(legacy).parts if root.is_relative_to(legacy) else root.parts[1:]
     if any(x.startswith('.') or x in SKIP or blocked(x) or not x.isprintable() for x in parts):fail('Hidden, private or generated directory blocked')
     return root
-def remote_project_path(engine,rel):
+def remote_project_path(engine,rel,create=False):
     rel=string(rel,240);p=Path(rel)
     if any(not c.isprintable() for c in rel):fail('Control characters in path blocked')
     if p.is_absolute() or '..' in p.parts or not p.parts or any(x.startswith('.') or x in SKIP or blocked(x) or re.search(r'(?i)(credential|secret|password|token|private[_-]?key)',x) for x in p.parts):fail('Hidden, private or dependency path blocked')
     if p.suffix.lower() not in REMOTE_EXTS:fail('Only explicitly selected small source/text files are supported')
-    target=engine.path(str(p))
+    target=engine.path(str(p),missing=create)
+    if create:
+        if target.exists():fail('New-file target already exists; use a selected file and exact edit')
+        return target
     stt=target.lstat()
     if not stat.S_ISREG(stt.st_mode) or stt.st_nlink!=1 or stt.st_size>MAX_FILE:fail('Share only small regular text files, no links')
     return target
@@ -1529,25 +1549,59 @@ def remote_secret_guard(text):
 class RemoteProject:
     server_name='Qpeo Remote Project'
     instructions='Only explicitly selected source snapshots on the phone. Paths are relative; use tree, context focus, and targeted read. If edit is available, it changes a temporary staging copy only; user must review and apply locally after tunnel stops. Never ask for secrets or shell.'
-    tool_description='Scoped selected-file snapshot. Batch up to 4 ops. Start with context {query,mode:"focus"} or read {path,query?}; reuse if_sha256 for identical previously seen ranges. Edit {path,sha256,changes:[{old,new}]} requires a prior read or verified edit in this session. Edit receipts verify staging only, not original files. No shell, creation, deletion or access outside selection.'
-    startup_note='Selected snapshot only; up to 15 minutes or 20 calls. Ctrl+C closes tunnel, then review/apply staged edits locally.'
-    def __init__(self,original,share,base,write_enabled):
+    tool_description='Scoped selected-file snapshot. Batch up to 4 ops. Start with context {query,mode:"focus"} or read {path,query?}; reuse if_sha256 for identical previously seen ranges. Edit {path,sha256,changes:[{old,new}]} requires a prior read or verified edit in this session. Edit receipts verify staging only, not original files. Use write {path,text} only for new source files in the chosen folder; batch new writes separately. No shell, deletion, overwrite or access outside the project. Tree supports offset/next_offset; use read start/column from next_line/next_column for long lines.'
+    startup_note='Selected folder snapshot; no fixed call count; 60-minute idle expiry. Ctrl+C closes tunnel, then review/apply staged edits locally.'
+    allow_create=True
+    idle_seconds=3600
+    def __init__(self,original,share,base,write_enabled,scope_mib=64):
         self.original=original;self.write_enabled=write_enabled;self.public_host=None;self.known={};self.baseline={}
-        if not 1<=len(share)<=8:fail('Select 1..8 individual files with --share')
+        self.instructions=type(self).instructions+' Selected folder: '+original.root.name+'. Do not assume a new chat changes this folder.'
+        self.scope_bytes=scope_mib*MAX_FILE
+        if len(share)>10000:fail('Too many paths for one snapshot; use a narrower folder or --share')
+        if not share and not write_enabled:fail('No eligible source files for read-only session')
         stage=base/'stage';stage.mkdir();total=0
         for rel in share:
             p=remote_project_path(original,rel);label=original.label(p)
             if label in self.baseline:fail('Duplicate selected file')
             raw,txt=original.data(p);remote_secret_guard(txt);total+=len(raw)
-            if total>2*MAX_FILE:fail('Selected source exceeds 2 MiB')
+            if total>self.scope_bytes or shutil.disk_usage(base).free<256*MAX_FILE:fail('Snapshot storage budget reached; choose a subset or raise --scope-mib if disk allows')
             self.baseline[label]=digest(raw);dest=stage/label;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
         self.e=Engine(stage,base/'state',False);self.e.transport='webmcp-workspace'
         self.session=WorkspaceSession(self.e,self.e.state/'staging-backups')
-        self.session.arm(write_enabled);self.deadline=time.monotonic()+900;self.session.armed_until=self.deadline
+        self.session.arm(write_enabled);self.session.max_calls=None;self.refresh()
+        self.stage_bytes=total
+    def refresh(self):
+        self.deadline=time.monotonic()+self.idle_seconds;self.session.armed_until=self.deadline
+    def create_files(self,ops):
+        if not self.write_enabled:fail('Read-only session')
+        prepared=[];seen=set()
+        for op in ops:
+            if not isinstance(op,dict) or set(op)!={'tool','args'} or op.get('tool')!='write' or not isinstance(op['args'],dict) or set(op['args'])!={'path','text'}:fail('Batch new writes separately; expected path and text')
+            a=op['args'];target=remote_project_path(self.original,a['path'],create=True);label=self.original.label(target)
+            if label in seen or label in self.baseline:fail('Duplicate or existing file')
+            seen.add(label);dest=remote_project_path(self.e,label,create=True);txt=string(a['text'],MAX_FILE,True);remote_secret_guard(txt);raw=txt.encode()
+            check=self.e.check_text(dest,txt)
+            if check['status']=='failed':fail('Syntax check failed: '+check.get('reason','')[:100])
+            prepared.append((label,dest,raw,check))
+        if self.stage_bytes+sum(len(x[2]) for x in prepared)>self.scope_bytes or shutil.disk_usage(self.e.root).free<256*MAX_FILE:fail('Snapshot storage budget reached')
+        if len(self.baseline)+len(prepared)>10000:fail('Snapshot path resource limit reached')
+        rows=[]
+        with self.e.lock():
+            for label,dest,raw,check in prepared:
+                self.e.save(dest,raw,False);actual,_=self.e.data(dest);rev=digest(actual)
+                self.baseline[label]=None;self.known[label]=rev;self.stage_bytes+=len(actual)
+                rows.append({'tool':'write','result':{'path':label,'sha256':rev,'bytes':len(actual),'created':True,'verified':actual==raw,'syntax':check['status']}})
+        self.session.calls+=1;self.refresh()
+        result={'results':rows,'receipt':uuid.uuid4().hex[:8],'call':self.session.calls,'stage_only':True,'applied_to_project':False,'stopped_at':None}
+        print(compact({'remote_project_call':self.session.calls,'receipt':result['receipt'],'stage_only':True,'staged_creates':len(rows)}),flush=True)
+        return result
     def run(self,packet):
+        if self.session.armed_until<=time.monotonic():fail('Access expired or stopped')
         if not isinstance(packet,dict) or set(packet)-{'ops','budget_bytes'}:fail('Invalid packet')
         ops=packet.get('ops')
         if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
+        if any(isinstance(op,dict) and op.get('tool')=='write' for op in ops):return self.create_files(ops)
+        growth=0;prior_sizes={}
         for op in ops:
             if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['args'],dict) or op.get('tool') not in ('tree','context','search','read','edit'):fail('Unknown or disabled operation')
             name,args=op['tool'],op['args']
@@ -1557,8 +1611,16 @@ class RemoteProject:
                 if name=='edit':
                     if not self.write_enabled:fail('Read-only session')
                     if not args.get('sha256') or args['sha256']!=self.known.get(path):fail('Read the file first or use its last verified edit SHA-256')
-                    _,_,updated=self.e.plan_edit(**args);remote_secret_guard(updated)
+                    target,_,updated=self.e.plan_edit(**args);remote_secret_guard(updated);prior_sizes[path]=target.stat().st_size;growth+=max(0,len(updated.encode())-prior_sizes[path])
+        if self.stage_bytes+growth>self.scope_bytes or shutil.disk_usage(self.e.root).free<256*MAX_FILE:fail('Snapshot storage budget reached')
         result=self.session.run(packet);result['stage_only']=True;result['applied_to_project']=False
+        if not result.get('error'):
+            self.refresh()
+            if result.get('backup'):
+                # These backups are only for temporary staging. The original is backed up on APPLY.
+                temp_backup=self.session.backup_root/result.pop('backup');shutil.rmtree(temp_backup);self.session.last=None
+            self.stage_bytes+=sum((self.e.root/label).stat().st_size-n for label,n in prior_sizes.items())
+
         for row in result.get('results',[]):
             r=row.get('result',{});path=r.get('path')
             if path in self.baseline:
@@ -1572,36 +1634,45 @@ class RemoteProject:
         changes=[]
         for path,before in self.baseline.items():
             raw,txt=self.e.data(self.e.path(path));remote_secret_guard(txt)
-            if digest(raw)!=before:changes.append((path,before,raw,txt))
+            if digest(raw)!=before:changes.append((path,before,digest(raw)))
         return changes
     def apply(self,changed):
         if not self.write_enabled:fail('Read-only session cannot apply')
         if not changed:return {'applied':False,'files':0}
         original=self.original;prepared=[]
         with original.lock():
-            for label,before,raw,txt in changed:
-                path=remote_project_path(original,label);current,_=original.data(path)
-                if digest(current)!=before:fail('Original revision changed; no files applied. Restart and review.')
+            for label,before,after in changed:
+                raw,txt=self.e.data(self.e.path(label))
+                if digest(raw)!=after:fail('Staged file changed since review')
+                remote_secret_guard(txt)
+                path=remote_project_path(original,label,create=before is None);current=original.data(path)[0] if before is not None else None
+                if before is not None and digest(current)!=before:fail('Original revision changed; no files applied. Restart and review.')
                 check=original.check_text(path,txt)
                 if check['status']=='failed':fail('Syntax check failed; no files applied')
-                prepared.append((path,current,raw,check))
+                prepared.append((label,before,after,len(current or b'')+len(raw),check))
             backup_root=original.state/'remote-project-backups'
             if backup_root.is_symlink():fail('Unsafe backup directory')
-            existing=sum(p.stat().st_size for p in backup_root.glob('*/*') if p.is_file() and not p.is_symlink())
-            if existing+sum(len(x[1]) for x in prepared)>32*MAX_FILE:fail('Backup limit reached; no files applied')
+            backup_need=sum(x[3] for x in prepared)
+            if shutil.disk_usage(original.root).free<backup_need+256*MAX_FILE or shutil.disk_usage(original.state).free<backup_need+256*MAX_FILE:fail('Insufficient free disk space for verified apply and backup')
             backup=uuid.uuid4().hex[:12];folder=backup_root/backup;folder.mkdir(parents=True,mode=0o700)
             rows=[]
-            for i,(path,current,raw,check) in enumerate(prepared):
-                (folder/str(i)).write_bytes(current)
-                rows.append({'path':original.label(path),'file':str(i),'before':digest(current),'after':digest(raw),'check':check['status']})
+            for i,(label,before,after,_,check) in enumerate(prepared):
+                path=remote_project_path(original,label,create=before is None)
+                if before is not None:
+                    current,_=original.data(path)
+                    if digest(current)!=before:fail('Original revision changed before backup')
+                    (folder/str(i)).write_bytes(current)
+                rows.append({'path':label,'file':str(i),'before':before,'after':after,'check':check['status']})
             (folder/'manifest.json').write_text(compact(rows),encoding='utf-8')
             applied=[];attempted=[]
             try:
-                for path,current,raw,check in prepared:
-                    path=remote_project_path(original,original.label(path));now,_=original.data(path)
-                    if digest(now)!=digest(current):fail('Original revision changed during apply')
-                    attempted.append(original.label(path))
-                    original.save(path,raw,True)
+                for label,before,after,_,check in prepared:
+                    path=remote_project_path(original,label,create=before is None)
+                    if before is not None and digest(original.data(path)[0])!=before:fail('Original revision changed during apply')
+                    raw,_=self.e.data(self.e.path(label))
+                    if digest(raw)!=after:fail('Staged file changed during apply')
+                    attempted.append(label)
+                    original.save(path,raw,before is not None)
                     actual,_=original.data(path)
                     if digest(actual)!=digest(raw):fail('Post-write verification failed')
                     applied.append(original.label(path))
@@ -1613,11 +1684,14 @@ class RemoteProject:
         changed=self.changed()
         if not changed:print('No staged changes; original project unchanged.',flush=True);return
         print('Tunnel closed. Review staged changes locally; original not changed yet.',flush=True)
-        for label,before,raw,txt in changed:
-            path=remote_project_path(self.original,label);current,old=self.original.data(path)
-            if digest(current)!=before:fail('Original revision changed; staging discarded without apply')
+        for label,before,after in changed:
+            raw,txt=self.e.data(self.e.path(label))
+            if digest(raw)!=after:fail('Staged file changed since review')
+            path=remote_project_path(self.original,label,create=before is None)
+            current,old=self.original.data(path) if before is not None else (None,'')
+            if before is not None and digest(current)!=before:fail('Original revision changed; staging discarded without apply')
             diff=list(difflib.unified_diff(old.splitlines(),txt.splitlines(),fromfile=label,tofile=label+' (staged)',n=1,lineterm=''))
-            print(label+' '+before[:12]+' -> '+digest(raw)[:12],flush=True)
+            print(label+' '+(before[:12] if before is not None else 'NEW')+' -> '+digest(raw)[:12],flush=True)
             # Display a bounded local diff; escape terminal control characters.
             preview='\n'.join(diff)
             printable=''.join(c if c=='\n' or c=='\t' or c.isprintable() else repr(c)[1:-1] for c in preview)
@@ -1652,12 +1726,12 @@ def cleanup_trial():
     shutil.rmtree(root)
     print('Removed echo-drift trial folder. Other projects and Qpeo runtime untouched.',flush=True)
 
-def chat_share(root):
+def chat_share(root,scope_mib=64):
     """Discover only a small bounded source set; never send without SHARE."""
     engine=Engine(root,BASE,False);selected=[];skipped=0;total=0
-    deadline=time.monotonic()+2.5
-    for index,(path,is_dir,_) in enumerate(engine.walk(root,5)):
-        if index>=240 or time.monotonic()>deadline:fail('Project discovery limit reached; use --share FILE to choose source')
+    deadline=time.monotonic()+15
+    for index,(path,is_dir,_) in enumerate(engine.walk(root,20)):
+        if index>=10000 or time.monotonic()>deadline:fail('Discovery resource limit reached; use --share FILE or select a narrower folder')
         if is_dir or path.suffix.lower() not in REMOTE_EXTS:continue
         try:
             label=engine.label(path);safe=remote_project_path(engine,label)
@@ -1665,22 +1739,21 @@ def chat_share(root):
         except (Fail,OSError,ValueError):
             skipped+=1;continue
         total+=len(raw);selected.append(label)
-        if len(selected)>8 or total>2*MAX_FILE:fail('Project source exceeds automatic scope; select up to 8 files with --share FILE')
-    if not selected:fail('No eligible source files; use --share FILE')
+        if total>scope_mib*MAX_FILE:fail('Snapshot budget reached; raise --scope-mib or select a subset with --share FILE')
     if skipped:print('Excluded '+str(skipped)+' unsafe or oversized source file(s). Review the selected list.',flush=True)
     return sorted(selected)
 
-def remote_project(root,share,write_enabled,port):
+def remote_project(root,share,write_enabled,port,scope_mib=64):
     root=remote_project_root(root);original=Engine(root,BASE,False)
     binary=tunnel_binary(False)
     with tempfile.TemporaryDirectory(prefix='qpeo-remote-project-') as tmp:
-        base=Path(tmp);project=RemoteProject(original,share,base,write_enabled)
+        base=Path(tmp);project=RemoteProject(original,share,base,write_enabled,scope_mib)
         print('Files selected for sharing with AI and HTTPS relay: '+', '.join(project.baseline),flush=True)
-        print('No shell. Only selected snapshots. Check that source contains no secrets. '+('Edits staged for local approval.' if write_enabled else 'Read-only.'),flush=True)
+        print('No shell. Only selected snapshots. Check that source contains no secrets. '+('New files and edits staged for local approval.' if write_enabled else 'Read-only.'),flush=True)
         try:answer=input('Type SHARE to open the temporary tunnel: ').strip()
         except (EOFError,KeyboardInterrupt):answer=''
         if answer!='SHARE':print('Cancelled; no tunnel opened.',flush=True);return
-        project.deadline=time.monotonic()+900;project.session.armed_until=project.deadline
+        project.refresh()
         try:serve_remote_session(project,base,port,binary,False)
         except Fail as ex:print('Remote session stopped: '+str(ex),flush=True)
         project.review()
@@ -1690,15 +1763,35 @@ def remote_rollback(root,backup):
     base=original.state/'remote-project-backups';folder=base/backup
     if base.is_symlink() or folder.is_symlink() or not folder.is_dir():fail('Backup not found')
     manifest=folder/'manifest.json'
-    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>16000:fail('Invalid manifest')
+    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>8*MAX_FILE:fail('Invalid manifest')
     rows=json.loads(manifest.read_text())
-    if not isinstance(rows,list) or not 1<=len(rows)<=8:fail('Invalid backup records')
-    for row in rows:
-        if not isinstance(row,dict) or not re.fullmatch(r'[0-7]',str(row.get('file',''))) or (folder/row['file']).is_symlink():fail('Invalid backup entry')
-        remote_project_path(original,row['path'])
+    if not isinstance(rows,list) or not 1<=len(rows)<=10000:fail('Invalid backup records')
+    if any(not isinstance(row,dict) or not isinstance(row.get('path'),str) or not isinstance(row.get('file'),str) or not re.fullmatch(r'[0-9]{1,5}',row['file']) for row in rows):fail('Invalid backup entry')
     print('Restore backup '+backup+': '+', '.join(r['path'] for r in rows),flush=True)
     if input('Type RESTORE to restore only if current revisions match: ').strip()!='RESTORE':return
-    session=WorkspaceSession(original,base);session.last=(backup,rows);print(compact(session.undo()),flush=True)
+    plans=[]
+    with original.lock():
+        for row in rows:
+            label=row['path'];target=original.path(label,True)
+            if row['before'] is None:
+                if not target.exists():remote_project_path(original,label,create=True);continue
+                path=remote_project_path(original,label);raw,_=original.data(path)
+                if digest(raw)!=row['after']:fail('New file changed after apply; rollback refused')
+                plans.append((label,None,row['after']))
+            else:
+                path=remote_project_path(original,label);raw,_=original.data(path);copy=folder/row['file']
+                if copy.is_symlink() or not copy.is_file() or copy.stat().st_size>MAX_FILE:fail('Invalid backup file')
+                before=copy.read_bytes()
+                if digest(before)!=row['before']:fail('Backup integrity check failed')
+                if digest(raw)==row['before']:continue
+                if digest(raw)!=row['after']:fail('File changed after apply; rollback refused')
+                plans.append((label,before,row['after']))
+        for label,before,after in plans:
+            path=remote_project_path(original,label)
+            if digest(original.data(path)[0])!=after:fail('Revision changed during rollback')
+            if before is None:path.unlink()
+            else:original.save(path,before,True)
+    print(compact({'undone':True,'files':len(plans),'backup':backup}),flush=True)
 
 def serve_http(e,port,write_enabled,compact_mode=False):
     token=http_token(e)
@@ -1822,7 +1915,7 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=None); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--chat',action='store_true',help='Use the current ordinary folder or --workspace PATH; no git required'); p.add_argument('--cleanup-trial',action='store_true',help='Locally remove only known echo-drift trial folder after confirmation'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=None); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--chat',action='store_true',help='Use the current ordinary folder or --workspace PATH; no git required'); p.add_argument('--cleanup-trial',action='store_true',help='Locally remove only known echo-drift trial folder after confirmation'); p.add_argument('--scope-mib',type=int,default=64,help='Snapshot disk budget in MiB (default 64, max 512)'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
     if Path(sys.argv[0]).name=='qpeo-chat' and not any(x in args for x in ('--chat','--cleanup-trial','--remote-project','--remote-rollback','--version','--help','-h')):args=['--chat',*args]
     a=p.parse_args(args)
     if a.cleanup_trial:
@@ -1835,9 +1928,9 @@ def main():
     if a.chat:
         if any((a.remote_project,a.remote_rollback,a.remote_trial,a.remote_trial_local,a.webmcp_workspace,a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview,a.stage_edits)):p.error('--chat is standalone; edit staging is default, use --read-only to disable')
         try:
-            workspace=chat_project(a.workspace);share=a.share or chat_share(workspace)
+            scope=integer(a.scope_mib,1,512);workspace=chat_project(a.workspace);share=a.share or chat_share(workspace,scope)
             print('Qpeo Chat v'+VERSION+' | Folder: '+str(workspace),flush=True)
-            remote_project(workspace,share,not a.read_only,integer(a.port if a.port is not None else 8780,1024,65535))
+            remote_project(workspace,share,not a.read_only,integer(a.port if a.port is not None else 8780,1024,65535),scope)
         except (Fail,OSError,ValueError,EOFError) as ex:
             print('Qpeo Chat: '+str(ex)[:240],file=sys.stderr);sys.exit(1)
         except KeyboardInterrupt:print('Cancelled.',flush=True)
@@ -1847,7 +1940,7 @@ def main():
     if a.remote_project or a.remote_rollback:
         if (a.remote_project and a.remote_rollback) or any((a.remote_trial,a.remote_trial_local,a.webmcp_workspace,a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('Remote project mode is standalone')
         if a.remote_rollback:remote_rollback(a.workspace,a.remote_rollback)
-        else:remote_project(a.workspace,a.share,a.stage_edits,integer(a.port if a.port is not None else 8780,1024,65535))
+        else:remote_project(a.workspace,a.share,a.stage_edits,integer(a.port if a.port is not None else 8780,1024,65535),integer(a.scope_mib,1,512))
         return
     if a.share or a.stage_edits:p.error('--share and --stage-edits require --remote-project')
     if a.remote_trial or a.remote_trial_local:

@@ -1,28 +1,21 @@
-# Direct chat — Qpeo v0.9.6
+# Qpeo direct chat v0.10.0
 
-## Use an ordinary folder
+## Daily workflow
 
-Launch installed `qpeo-chat` in the exact folder to share, or pass `--workspace PATH`. No git, project setup or managed workspace is needed. The folder must exist and contain supported source files. Hidden/private paths, HOME or broad parents, system/runtime roots and broad storage roots are blocked. Termux must have access to the selected path. A legacy project under ~/.qpeo-local/workspace still works.
+One user-chosen existing directory per launched session. An empty directory is valid in write-enabled mode; no Git or separate Qpeo workspace. Run `qpeo-chat` there or choose `--workspace PATH`. HOME, system folders, hidden/private paths, broad storage roots and Qpeo runtime state are excluded. Existing folders are never silently replaced.
 
-1. Review the displayed file list and type SHARE. Use `--read-only` if no changes should be staged.
-2. Configure a compatible AI's connector using the new HTTPS URL and private bearer key (Authorization: Bearer). Never paste the key into chat or screenshots.
-3. Ask the AI to work on the selected files. Use compact context focus, literal search and batch reads rather than reading whole files.
-4. Ctrl+C closes the temporary tunnel. Review the local diff before typing APPLY. Anything else discards staged changes.
+Review the file selection and type SHARE. Configure a supported AI chat connector with the temporary HTTPS URL and private bearer key (Authorization: Bearer). Do not put the key in chat. Each new tunnel uses a distinct URL/key. A new AI conversation does not indicate a new folder to the MCP server. End the old session, create/select a different folder and start Qpeo again. An active old connector still refers to its old folder. The model/provider may retain its own chat history independently of Qpeo.
 
-Quick Tunnel requires cloudflared (2026.10.2 or later per the current runtime guard). It relays selected traffic; it does not host the project or run a local model. The URL/key change each tunnel session. Session bounds are 15 minutes/20 tool calls. Provider availability/quotas still apply; not all AI chat providers support custom MCP connectors.
+Ask the AI to work on the project. Existing files use targeted reads, context/search, exact Delta Edit and SHA-256 preconditions. New source files use `write {path,text}`, up to four new files in a separate batch. This is exclusive creation, not overwrite. The remote model works on a temporary snapshot. No shell, arbitrary execution, delete, links or access outside scope. Only supported small UTF-8 source/text types are accessible. The coarse secret guard does not guarantee confidentiality; the AI provider and HTTPS relay receive approved source snippets. Qpeo is not a VM.
 
-## Scope and verification
+Ctrl+C closes tunnel access. Review the local diff and type APPLY. New files are created only if still absent; existing files are applied only if their baseline SHA still matches. Local syntax validation is used where available, with backup and post-write verification; multi-file apply is not globally atomic. Rollback from the same folder with `qpeo-chat --remote-rollback BACKUP_ID` and RESTORE; only unchanged newly-created files are removed, and existing files restored only when revisions match. Arbitrary project unit tests are not automatically run.
 
-Automatically selects eligible UTF-8 source files to depth 5 with a bounded scan; at most 8 files and 2 MiB in total. Use repeated `--share FILE` to choose a subset. No links, private/hidden paths, generated dependencies, arbitrary file creation or delete, shell or test execution by the remote model. Coarse credential detection is not a guarantee: only approve source you are willing to share with the relay and AI provider.
+## Resource controls
 
-Remote tools operate on temporary snapshots. Exact delta edit requires a prior read or verified revision. Returned receipts verify staging, not the original. Local apply validates original revisions, checks syntax where available, backs up then writes and verifies each file. Multi-file apply is not globally atomic; failures report attempted/verified files. If diff is truncated, inspect the staged source before APPLY. Rollback from the same folder: `qpeo-chat --remote-rollback BACKUP_ID` and confirm RESTORE. Native syntax checks can be skipped if unavailable. No project unit tests are run automatically.
+No project-count quota, fixed 8-file/2 MiB trial quota, or 20-call cutoff. Default 64 MiB snapshot; `--scope-mib N` accepts 1–512 MiB and `--share FILE` selects a subset. Snapshot files live on disk; apply reads individual files to avoid retaining entire source in RAM. Discovery is bounded (10,000 entries, depth 20, 15 seconds), per-file UTF-8 limit 1 MiB, disk reserve 256 MiB. Requests at most 256 KiB, read outputs budgeted 1.2–6 KB with tree next_offset, read next_line and next_column; focused context and batch requests reduce retransmission. These are resource and transport protections, not a project quality or model output quota. No fixed number of calls; 60-minute idle expiration or Ctrl+C revokes access. Provider token/usage quotas cannot be changed by local Qpeo.
 
-## Cleanup and storage
-
-The launcher stays installed in Termux; runtime state lives separately under ~/.qpeo-local, and project files stay where the user put them. No git metadata or Qpeo project folder is created by the launcher. Temporary stages and disposable tests are removed after use. `qpeo-chat --cleanup-trial` only removes ~/.qpeo-local/workspace/echo-drift after the user types DELETE; it refuses unexpected additional files and links. It does not delete backups or other projects. There is no automatic update or remote filesystem cleanup.
+Quick Tunnel requires cloudflared (runtime checks >=2026.10.2). URL and key change upon restart; no persistent endpoint is provisioned. Qpeo does not automatically download source updates, install dependencies or provision a model.
 
 ## Evidence
 
-- v0.9.3: actual Android Claude Web fixture test passed (actual edit, 3/3 unit tests, 2 tool calls, verified receipt, syntax pass; model tokens unavailable).
-- v0.9.4–0.9.6: offline tests cover authorization, selected scope, staging, conflicts, verified apply, rollback, ordinary-folder exact scope, no git, and opt-in trial deletion. Loopback HTTP and simulated tunnel; no model calls. Real-project Claude Web Android verification remains outstanding.
-- Earlier experiments and test results are archived in [the previous Git commit](https://github.com/Imlevion/Qpeo/blob/5cbd8e90816f100a4582596c399274c139ba4785/DIRECT_CHAT.md). No claims of measured model-token savings.
+v0.9.3 real Android Claude Web disposable fixture: actual verified edit, 3/3 tests, 2 calls, syntax pass. v0.10.0 tests include scoped loopback HTTP, simulated tunnel, actual local create/edit/apply and rollback, 24 files above 2 MiB, over 20 calls, long single-line continuation, tree pages, no Git and no cross-project access. No model calls in offline tests; actual v0.10.0 real project on Android remains unverified. Model tokens are unavailable; byte metrics are not token savings. [Previous development history](https://github.com/Imlevion/Qpeo/tree/e439db726f7537d39cd9d3560b204ecb206cd0d0).
