@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
     };
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(16,26,34));
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(248,245,235));
         // SDK 35 edge-to-edge: keep interactive controls clear of system bars and cutouts.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
-        status = new TextView(this); status.setTextColor(Color.WHITE); status.setPadding(24,24,24,24); status.setText("Opening Qpeo…"); root.addView(status);
+        status = new TextView(this); status.setTextColor(Color.rgb(27,26,28)); status.setPadding(24,24,24,24); status.setText("Opening Qpeo…"); root.addView(status);
         launch = new Button(this); launch.setText("Open Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);

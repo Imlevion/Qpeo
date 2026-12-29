@@ -227,4 +227,5 @@ def panel_html(original,language):
     s=s.replace('Tutup tunnel? URL konektor akan berubah saat dibuka lagi.','Tutup tunnel? URL konektor akan berubah saat dibuka lagi.' if language=='en' else 'Tutup tunnel? Koneksi mungkin perlu izin ulang.')
     if language=='en':s=translate(s,EN).replace('lang="id"','lang="en"')
     else:s=translate(s,ID)
-    return s
+    from qpeo_home import home
+    return home(s,language)
