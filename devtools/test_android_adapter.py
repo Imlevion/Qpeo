@@ -120,7 +120,8 @@ with tempfile.TemporaryDirectory() as d:
         wait_for(lambda d:d["phase"]=="review")
         call("discard")
     other=call("hub_select",provider="gemini")["hub"]
-    assert other["url"].rsplit("/",1)[0]==first["url"].rsplit("/",1)[0]
+    assert urllib.parse.urlsplit(other["url"]).netloc==urllib.parse.urlsplit(first["url"]).netloc
+    assert first["url"].endswith("/mcp") and other["url"].endswith("/mcp")
     assert other["key"]!=first["key"]
     app.stop()
     app._thread.join(3)

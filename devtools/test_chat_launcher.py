@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     fake.write_text('#!'+sys.executable+'\nimport sys,time\nif "--version" in sys.argv: print("cloudflared version 2026.10.2"); sys.exit(0)\nprint("https://qpeo-chat-test.trycloudflare.com",flush=True)\nwhile True: time.sleep(.2)\n')
     fake.chmod(0o700)
     env=dict(os.environ,HOME=str(home),TMPDIR=tmp,PATH=str(base)+os.pathsep+os.environ['PATH'])
-    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.12.0'
+    assert subprocess.check_output([sys.executable,str(launcher),'--version'],env=env,text=True).strip()=='0.12.1'
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     cancelled=subprocess.run([sys.executable,str(launcher),'--port',str(port)],cwd=root,env=env,input='NO\n',text=True,capture_output=True,timeout=8)
     assert cancelled.returncode==0 and 'Cancelled; no tunnel opened' in cancelled.stdout and 'config.js' not in cancelled.stdout

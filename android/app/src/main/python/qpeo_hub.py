@@ -19,7 +19,8 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 PROVIDERS = {"claude":"Claude", "chatgpt":"ChatGPT", "gemini":"Gemini", "custom":"MCP lain"}
-OAUTH = {"chatgpt", "gemini"}
+OAUTH = {"claude", "chatgpt", "gemini"}
+ROUTES = {"claude":"/mcp", "chatgpt":"/chatgpt/mcp", "gemini":"/gemini/mcp", "custom":"/custom/mcp"}
 ORIGINS = {"claude":"https://claude.ai","chatgpt":"https://chatgpt.com","gemini":"https://gemini.google.com"}
 SCOPE = "mcp"
 
@@ -39,6 +40,8 @@ def callback_allowed(provider, uri):
     try:u=urlsplit(uri)
     except ValueError:return False
     if u.scheme!="https" or u.username or u.password or u.query or u.fragment or u.netloc!=u.hostname:return False
+    if provider=="claude":
+        return u.hostname=="claude.ai" and u.path=="/api/mcp/auth_callback"
     if provider=="chatgpt":
         return u.hostname=="chatgpt.com" and (u.path=="/connector_platform_oauth_redirect" or bool(re.fullmatch(r"/connector/oauth/[A-Za-z0-9_-]{1,240}",u.path)))
     if provider=="gemini":
@@ -67,67 +70,118 @@ class Backend:
         self.http.shutdown();self.http.server_close();self.thread.join(timeout=2)
 
 class Hub:
-    def __init__(self,runtime,local_only=False):
-        self.runtime=runtime;self.local_only=local_only
+    def __init__(self,runtime,local_only=False,probe=None,attempt_seconds=35):
+        self.runtime=runtime;self.local_only=local_only;self.probe=probe or self.request_public;self.attempt_seconds=attempt_seconds
         self.lock=threading.RLock()
         self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
         self.clients={};self.pending={};self.codes={};self.access={};self.refresh={};self.windows={}
         self.provider=None;self.backend=None;self.project=None;self.idle=None
-        self.public_host=None;self.origin=None;self.error=None;self.thread=None
+        self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
         self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set()
     def start(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
                 if self.stop_event.is_set():raise self.runtime.Fail("Tunggu koneksi berhenti")
                 return
-            self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None
+            self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None;self.ready=False;self.progress="Menyiapkan server lokal…";self.transport=None;self.probe_token=secrets.token_urlsafe(32)
             self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
             self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear()
             self.thread=threading.Thread(target=self.serve,daemon=True,name="qpeo-connection-hub");self.thread.start()
+    def request_public(self,url,method,token=None,body=None):
+        u=urlsplit(url)
+        conn=(http.client.HTTPSConnection if u.scheme=="https" else http.client.HTTPConnection)(u.hostname,u.port,timeout=5)
+        headers={"Accept":"application/json, text/event-stream"}
+        if token:headers["Authorization"]="Bearer "+token
+        if body is not None:headers["Content-Type"]="application/json"
+        try:
+            conn.request(method,u.path,body=body,headers=headers)
+            res=conn.getresponse();raw=res.read(65537)
+            if len(raw)>65536:raise RuntimeError("Respons probe terlalu besar")
+            return res.status,dict(res.getheaders()),raw.decode("utf-8","replace")
+        finally:conn.close()
+    def probe_mcp(self,p):
+        url=self.resource(p)
+        status,headers,raw=self.probe(url,"GET",None,None)
+        if status!=401 or not any(k.lower()=="www-authenticate" and v.startswith("Bearer ") for k,v in headers.items()):raise RuntimeError("MCP HTTP "+str(status)+" (auth probe)")
+        ident=secrets.token_hex(8)
+        body=json.dumps({"jsonrpc":"2.0","id":ident,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Qpeo self-check","version":"1"}}})
+        status,headers,raw=self.probe(url,"POST",self.probe_token,body)
+        try:value=json.loads(raw)
+        except ValueError:raise RuntimeError("MCP HTTP "+str(status)+" (non-JSON)")
+        if status!=200 or value.get("id")!=ident or "protocolVersion" not in value.get("result",{}):raise RuntimeError("MCP HTTP "+str(status)+" (initialize)")
+        if p in OAUTH:
+            metadata=self.origin+"/.well-known/oauth-protected-resource"+ROUTES[p]
+            status,_,raw=self.probe(metadata,"GET",None,None)
+            if status!=200 or json.loads(raw).get("resource")!=url:raise RuntimeError("OAuth discovery HTTP "+str(status))
+    def terminate_child(self):
+        child=self.child;self.child=None
+        if child and child.poll() is None:
+            child.terminate()
+            try:child.wait(timeout=4)
+            except subprocess.TimeoutExpired:child.kill();child.wait(timeout=4)
+    def connect_public(self,root,binary):
+        conf=root/"cloudflared.yml";conf.write_text("{}\n")
+        env={k:v for k,v in os.environ.items() if not k.upper().startswith(("TUNNEL_","CLOUDFLARED_","QUICK_TUNNEL_"))};env["HOME"]=str(root)
+        # Try TCP first, then QUIC on UDP if the public MCP checks fail.
+        last="Tunnel tidak memperoleh URL publik"
+        for protocol in ("http2","quic"):
+            if self.stop_event.is_set():return
+            self.progress="Membuka tunnel "+protocol.upper()+"…";self.transport=protocol
+            with (root/"tunnel.log").open("wb") as log:
+                self.child=subprocess.Popen([binary,"tunnel","--config",str(conf),"--no-autoupdate","--protocol",protocol,"--url",f"http://127.0.0.1:{self.http.server_port}"],stdout=log,stderr=subprocess.STDOUT,env=env)
+                deadline=time.monotonic()+self.attempt_seconds
+                while not self.stop_event.is_set() and time.monotonic()<deadline:
+                    if self.child.poll() is not None:
+                        last="Proses tunnel berhenti ("+protocol+")";break
+                    with (root/"tunnel.log").open("rb") as f:
+                        raw=f.read(131072)
+                    match=re.search(rb"https://([a-z0-9-]+\.trycloudflare\.com)(?![a-z0-9.\-])",raw)
+                    if match:
+                        with self.lock:self.public_host=match.group(1).decode();self.origin="https://"+self.public_host
+                        self.progress="Memeriksa MCP publik ("+protocol.upper()+")…"
+                        try:
+                            # Probe all providers against the public address, not loopback.
+                            for p in PROVIDERS:
+                                if self.stop_event.is_set():return
+                                self.probe_mcp(p)
+                            with self.lock:self.ready=True;self.error=None;self.progress="MCP publik terverifikasi";self.probe_token=secrets.token_urlsafe(32)
+                            return
+                        except Exception as ex:
+                            # Never display potentially sensitive raw URL/headers.
+                            last=str(ex)[:125] if isinstance(ex,RuntimeError) else type(ex).__name__
+                    self.stop_event.wait(1.0)
+            self.terminate_child()
+            with self.lock:self.origin=None;self.public_host=None
+        if not self.stop_event.is_set():raise RuntimeError("MCP publik belum bisa dijangkau: "+last+". Coba jaringan lain atau siapkan koneksi lagi.")
     def serve(self):
         try:
             self.temp=tempfile.TemporaryDirectory(prefix="qpeo-hub-")
             root=Path(self.temp.name);self.idle=Backend(self.runtime,IdleProject(self.runtime,root))
             self.http=HTTPServer(("127.0.0.1",0),self.handler());self.http.timeout=.25
+            self.http_thread=threading.Thread(target=self.http.serve_forever,kwargs={"poll_interval":.2},daemon=True);self.http_thread.start()
             if self.local_only:
-                self.origin=f"http://127.0.0.1:{self.http.server_port}"
-            else:
-                binary=self.runtime.tunnel_binary(False)
-                conf=root/"cloudflared.yml";conf.write_text("{}\n")
-                with (root/"tunnel.log").open("wb") as log:
-                    env={k:v for k,v in os.environ.items() if not k.upper().startswith(("TUNNEL_","CLOUDFLARED_","QUICK_TUNNEL_"))};env["HOME"]=str(root)
-                    self.child=subprocess.Popen([binary,"tunnel","--config",str(conf),"--no-autoupdate","--url",f"http://127.0.0.1:{self.http.server_port}"],stdout=log,stderr=subprocess.STDOUT,env=env)
-                    deadline=time.monotonic()+60
-                    while not self.stop_event.is_set() and time.monotonic()<deadline:
-                        if self.child.poll() is not None:raise RuntimeError("Tunnel berhenti sebelum siap")
-                        with (root/"tunnel.log").open("rb") as f:
-                            match=re.search(rb"https://([a-z0-9-]+\.trycloudflare\.com)(?![a-z0-9.\-])",f.read(131072))
-                        if match:
-                            self.public_host=match.group(1).decode();self.origin="https://"+self.public_host;break
-                        self.stop_event.wait(.25)
-                    if not self.origin and not self.stop_event.is_set():raise RuntimeError("Tunnel belum siap dalam 60 detik")
-            while not self.stop_event.is_set():
-                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel terputus")
-                self.http.handle_request()
-        except Exception as ex:self.error=str(ex)[:150]
+                with self.lock:self.origin=f"http://127.0.0.1:{self.http.server_port}";self.ready=True;self.progress="MCP lokal siap"
+            else:self.connect_public(root,self.runtime.tunnel_binary(False))
+            while not self.stop_event.wait(.25):
+                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel terputus. Siapkan koneksi lagi.")
+        except Exception as ex:self.error=str(ex)[:180]
         finally:
             with self.lock:
-                self.origin=None
+                self.ready=False;self.origin=None;self.public_host=None
                 self.detach()
-                if self.http:self.http.server_close();self.http=None
-                if self.idle:self.idle.close();self.idle=None
-                if self.child and self.child.poll() is None:
-                    self.child.terminate()
-                    try:self.child.wait(timeout=5)
-                    except subprocess.TimeoutExpired:self.child.kill();self.child.wait()
-                self.child=None
-                if self.temp:self.temp.cleanup();self.temp=None
+            # Never wait on the HTTP worker while holding the request lock.
+            if self.http:
+                if self.http_thread and self.http_thread.is_alive():self.http.shutdown()
+                self.http.server_close();self.http=None
+            if self.idle:self.idle.close();self.idle=None
+            self.terminate_child()
+            if self.temp:self.temp.cleanup();self.temp=None
     def close(self):
         self.stop_event.set()
         if self.thread and self.thread.is_alive():self.thread.join(timeout=25)
     def attach(self,provider,project):
         with self.lock:
-            if not self.origin or self.stop_event.is_set():raise self.runtime.Fail("Koneksi belum siap")
+            if not self.ready or not self.origin or self.stop_event.is_set():raise self.runtime.Fail("Koneksi belum siap")
             if self.backend:raise self.runtime.Fail("Selesaikan proyek aktif dulu")
             project.refresh()
             self.backend=Backend(self.runtime,project);self.project=project;self.provider=provider
@@ -136,7 +190,7 @@ class Hub:
             if self.project:self.project.session.stop()
             old=self.backend;self.backend=None;self.project=None;self.provider=None
             if old:old.close()
-    def resource(self,p):return self.origin+"/mcp/"+p
+    def resource(self,p):return self.origin+ROUTES[p]
     def issuer(self,p):return self.origin+"/auth/"+p
     def allow_pairing(self,p):
         with self.lock:self.windows[p]=time.monotonic()+600
@@ -149,7 +203,7 @@ class Hub:
         with self.lock:
             self.purge()
             rows=[{"id":k,"code":v["display"],"provider":PROVIDERS[p]} for k,v in self.pending.items() if v["provider"]==p and v["decision"] is None]
-            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.origin and not self.stop_event.is_set()),"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.origin else None,"key":self.keys[p] if self.origin else None,"oauth":p in OAUTH,"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic()}
+            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic()}
     def approve(self,p,ident,approve):
         with self.lock:
             self.purge();rec=self.pending.get(ident)
@@ -236,7 +290,8 @@ class Hub:
                 self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","no-referrer");self.send_header("X-Content-Type-Options","nosniff");self.send_header("X-Frame-Options","DENY");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");self.send_header("Connection","close")
                 for k,v in (headers or {}).items():self.send_header(k,v)
                 self.end_headers()
-                try:self.wfile.write(body)
+                try:
+                    if self.command!="HEAD":self.wfile.write(body)
                 except OSError:pass
                 self.close_connection=True
             def body(self,typ,limit):
@@ -258,30 +313,33 @@ class Hub:
                 self.reply(200,raw=page.encode(),ctype="text/html; charset=utf-8")
             def dispatch(self):
                 with hub.lock:
-                    hosts={f"127.0.0.1:{self.server.server_port}",hub.public_host}
+                    hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}",hub.public_host}
                     if len(self.headers.get_all("Host",[]))!=1 or self.headers.get("Host") not in hosts or not hub.origin:
                         self.reply(403,{"error":"Invalid host"});return
                     if len(self.path)>4096:raise ValueError("Request path too long")
                     u=urlsplit(self.path)
                     if u.scheme or u.netloc or u.fragment:raise ValueError("Invalid path")
                     path=u.path
-                    if path=="/mcp":path="/mcp/claude"
-                    m=re.fullmatch(r"/mcp/(claude|chatgpt|gemini|custom)",path)
-                    if m:
-                        p=m.group(1)
+                    p=next((p for p in PROVIDERS if path in (ROUTES[p],"/mcp/"+p)),None)
+                    if p:
                         if u.query:raise ValueError("No credentials in URL")
                         origins=self.headers.get_all("Origin",[])
                         if len(origins)>1 or (origins and origins[0] not in {hub.origin,ORIGINS.get(p)}):self.reply(403,{"error":"Invalid origin"});return
                         auth=self.headers.get_all("Authorization",[])
                         hub.purge()
-                        if len(auth)!=1 or not auth[0].startswith("Bearer ") or not hub.auth(p,auth[0][7:]):
+                        probe=bool(len(auth)==1 and self.command=="POST" and hmac.compare_digest(auth[0].encode(),("Bearer "+hub.probe_token).encode()))
+                        if len(auth)!=1 or not auth[0].startswith("Bearer ") or not (probe or hub.auth(p,auth[0][7:])):
                             hdr='Bearer realm="Qpeo Local"'
-                            if p in OAUTH:hdr+=', resource_metadata="'+hub.origin+'/.well-known/oauth-protected-resource/mcp/'+p+'"'
+                            if p in OAUTH:hdr+=', resource_metadata="'+hub.origin+'/.well-known/oauth-protected-resource'+ROUTES[p]+'"'
                             self.reply(401,{"error":"Authorization required"},{"WWW-Authenticate":hdr});return
-                        backend=hub.backend if hub.provider==p and hub.project and hub.project.deadline>time.monotonic() else hub.idle
+                        if self.command=="HEAD":self.reply(200);return
+                        backend=hub.backend if not probe and hub.provider==p and hub.project and hub.project.deadline>time.monotonic() else hub.idle
                         if not backend:self.reply(503,{"error":"No local backend"});return
                         if self.command not in ("POST","GET","DELETE"):self.reply(405,headers={"Allow":"POST, GET, DELETE"});return
                         b=self.body("application/json",hub.runtime.MAX_REQUEST) if self.command=="POST" else None
+                        if probe:
+                            packet=json.loads(b)
+                            if not isinstance(packet,dict) or packet.get("method")!="initialize":self.reply(403,{"error":"Probe only"});return
                         forwarded={"Authorization":"Bearer "+backend.token}
                         for name in ("Content-Type","Accept","Mcp-Session-Id","MCP-Protocol-Version","Mcp-Method","Mcp-Name"):
                             values=self.headers.get_all(name,[])
@@ -293,26 +351,26 @@ class Hub:
                             r=c.getresponse();data=r.read(65537)
                             if len(data)>65536:raise ValueError("Response too large")
                             headers={k:v for k,v in r.getheaders() if k.lower() in ("mcp-session-id","allow")}
-                            if r.status in (200,202) and self.command=="POST":hub.checked.add(p)
+                            if not probe and r.status in (200,202) and self.command=="POST":hub.checked.add(p)
                             self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
                         finally:c.close()
                         return
                     if self.command=="GET":
-                        m=re.fullmatch(r"/\.well-known/oauth-protected-resource/mcp/(chatgpt|gemini)",path)
-                        if m:
-                            p=m.group(1);self.reply(200,{"resource":hub.resource(p),"authorization_servers":[hub.issuer(p)],"scopes_supported":[SCOPE],"bearer_methods_supported":["header"]});return
-                        m=re.fullmatch(r"/(?:\.well-known/oauth-authorization-server/auth/(chatgpt|gemini)|auth/(chatgpt|gemini)/\.well-known/oauth-authorization-server)",path)
+                        p=next((p for p in OAUTH if path in ("/.well-known/oauth-protected-resource"+ROUTES[p],"/.well-known/oauth-protected-resource/mcp/"+p)),None)
+                        if p:
+                            self.reply(200,{"resource":hub.resource(p),"authorization_servers":[hub.issuer(p)],"scopes_supported":[SCOPE],"bearer_methods_supported":["header"]});return
+                        m=re.fullmatch(r"/(?:\.well-known/oauth-authorization-server/auth/(claude|chatgpt|gemini)|auth/(claude|chatgpt|gemini)/\.well-known/oauth-authorization-server)",path)
                         if m:
                             p=m.group(1) or m.group(2);issuer=hub.issuer(p)
                             self.reply(200,{"issuer":issuer,"authorization_endpoint":issuer+"/authorize","token_endpoint":issuer+"/token","registration_endpoint":issuer+"/register","revocation_endpoint":issuer+"/revoke","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"scopes_supported":[SCOPE],"authorization_response_iss_parameter_supported":True});return
-                        m=re.fullmatch(r"/auth/(chatgpt|gemini)/(authorize|wait)",path)
+                        m=re.fullmatch(r"/auth/(claude|chatgpt|gemini)/(authorize|wait)",path)
                         if m:
                             p,step=m.groups();hub.purge();v=one(u.query)
                             ident=hub.start_auth(p,v) if step=="authorize" else v.get("id","");rec=hub.pending.get(ident)
                             if not rec or rec["provider"]!=p:raise ValueError("Approval expired")
                             self.wait_page(p,ident,rec);return
                     if self.command=="POST" and not u.query:
-                        m=re.fullmatch(r"/auth/(chatgpt|gemini)/(register|token|revoke)",path)
+                        m=re.fullmatch(r"/auth/(claude|chatgpt|gemini)/(register|token|revoke)",path)
                         if m:
                             p,step=m.groups()
                             if step=="register":
@@ -332,5 +390,5 @@ class Hub:
             def handle_safe(self):
                 try:self.dispatch()
                 except (ValueError,TypeError,UnicodeError,OSError,http.client.HTTPException,RecursionError) as ex:self.reply(400,{"error":"invalid_request","error_description":str(ex)[:120]})
-            do_GET=do_POST=do_DELETE=do_OPTIONS=handle_safe
+            do_GET=do_POST=do_DELETE=do_OPTIONS=do_HEAD=handle_safe
         return Handler

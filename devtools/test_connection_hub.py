@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:c.close()
         def rpc(p,token,method,params=None,sid=None):
             h={"Mcp-Session-Id":sid,"MCP-Protocol-Version":"2025-06-18"} if sid else {}
-            return req("POST","/mcp/"+p,{"jsonrpc":"2.0","id":1,"method":method,"params":params or {}},token,h)
+            return req("POST",qpeo_hub.ROUTES[p],{"jsonrpc":"2.0","id":1,"method":method,"params":params or {}},token,h)
         def init(p,token):
             st,h,body=rpc(p,token,"initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}})
             assert st==200 and "result" in body,(st,body)
@@ -45,7 +45,10 @@ with tempfile.TemporaryDirectory() as tmp:
         def tool(p,token,sid,ops):
             return rpc(p,token,"tools/call",{"name":"qpeo","arguments":{"ops":ops}},sid)
         assert req("POST","/mcp/claude",{})[0]==401
-        assert req("GET","/.well-known/oauth-protected-resource/mcp/chatgpt")[2]["resource"]==hub.resource("chatgpt")
+        assert req("HEAD","/mcp")[0]==401
+        for provider in qpeo_hub.PROVIDERS:hub.probe_mcp(provider)
+        assert not hub.checked
+        assert req("GET","/.well-known/oauth-protected-resource/chatgpt/mcp")[2]["resource"]==hub.resource("chatgpt")
         assert req("GET","/.well-known/oauth-authorization-server/auth/chatgpt")[2]["code_challenge_methods_supported"]==["S256"]
         def oauth(p,redirect,method):
             prefix="/auth/"+p
@@ -78,6 +81,7 @@ with tempfile.TemporaryDirectory() as tmp:
             st,_,tokens=req("POST",prefix+"/token",tokenargs,headers=form);assert st==200,tokens
             assert req("POST",prefix+"/token",tokenargs,headers=form)[0]==400
             return client,tokens,form
+        claude,ctokens,cform=oauth("claude","https://claude.ai/api/mcp/auth_callback","none")
         chat,tokens,form=oauth("chatgpt","https://chatgpt.com/connector_platform_oauth_redirect","none")
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/abcd","client_secret_post")
         ckey=hub.keys["claude"];akey=tokens["access_token"];gkey=gtokens["access_token"]
@@ -120,3 +124,65 @@ with tempfile.TemporaryDirectory() as tmp:
         assert init("claude",hub.keys["claude"])
         print("Connection Hub: PASS (OAuth DCR/PKCE/local consent, provider isolation, reuse, verified apply, revocation; no model)")
     finally:hub.close()
+
+
+# Simulate Cloudflare handing out a URL that cannot actually reach the server.
+# TCP fails before readiness; QUIC forwards real HTTP requests to the loopback.
+from unittest.mock import patch
+import threading
+class FakeTunnel:
+    def __init__(self,args,stdout=None,**kwargs):
+        self.dead=False
+        self.protocol=args[args.index("--protocol")+1]
+        attempts.append(self.protocol)
+        self.host=self.protocol+"-probe.trycloudflare.com"
+        stdout.write(("https://"+self.host+"\n").encode());stdout.flush()
+    def poll(self):return 0 if self.dead else None
+    def terminate(self):self.dead=True
+    def wait(self,timeout=None):return 0
+    def kill(self):self.dead=True
+
+attempts=[];seen=[];probe_entered=threading.Event();proceed=threading.Event()
+hub=None
+def public_probe(address,method,token,body):
+    parsed=urlsplit(address)
+    assert parsed.scheme=="https" and parsed.hostname.endswith(".trycloudflare.com")
+    if parsed.hostname.startswith("http2-"):
+        probe_entered.set();proceed.wait(2)
+        return 503,{},'unreachable'
+    seen.append((method,parsed.path))
+    conn=http.client.HTTPConnection("127.0.0.1",hub.http.server_port,timeout=3)
+    h={"Host":parsed.hostname,"Accept":"application/json, text/event-stream"}
+    if token:h["Authorization"]="Bearer "+token
+    if body is not None:h["Content-Type"]="application/json"
+    try:
+        conn.request(method,parsed.path,body=body,headers=h)
+        resp=conn.getresponse()
+        return resp.status,dict(resp.getheaders()),resp.read().decode()
+    finally:conn.close()
+
+with patch.object(qpeo_hub.subprocess,"Popen",FakeTunnel),patch.object(runtime,"tunnel_binary",lambda _: "fake"):
+    hub=qpeo_hub.Hub(runtime,probe=public_probe,attempt_seconds=1.4)
+    hub.start()
+    try:
+        assert probe_entered.wait(3)
+        assert hub.origin and not hub.status("claude")["ready"]
+        assert hub.status("claude")["url"] is None and hub.status("claude")["key"] is None
+        proceed.set()
+        end=time.monotonic()+9
+        while not hub.status("gemini")["ready"] and not hub.error and time.monotonic()<end:time.sleep(.05)
+        assert hub.status("gemini")["ready"],hub.error
+        assert attempts==["http2","quic"],attempts
+        for p,path in qpeo_hub.ROUTES.items():
+            assert ("GET",path) in seen and ("POST",path) in seen
+            assert hub.status(p)["url"].endswith("/mcp")
+            if p in qpeo_hub.OAUTH:assert ("GET","/.well-known/oauth-protected-resource"+path) in seen
+        assert not hub.checked
+    finally:hub.close()
+    assert not hub.thread.is_alive()
+    # A URL alone must never trigger ready or be shown after both failures.
+    hub=qpeo_hub.Hub(runtime,probe=lambda *args:(503,{},"unreachable"),attempt_seconds=.65)
+    hub.start();hub.thread.join(6)
+    assert not hub.thread.is_alive() and not hub.status("chatgpt")["ready"]
+    assert hub.status("chatgpt")["url"] is None and "503" in hub.error
+print("Public tunnel readiness: PASS (unreachable assigned URL hidden, protocol fallback, real local MCP forwarding, all providers, failure cleanup)")

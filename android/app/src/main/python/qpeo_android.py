@@ -143,7 +143,11 @@ def make_panel(runtime):
             super().__init__()
             self.bridge=None
             self.external_rows=[]
-            self.hub=Hub(runtime);self.selected_provider="claude"
+            def probe(url,method,token,body):
+                from java import jclass
+                result=json.loads(str(jclass("id.qpeo.local.PublicProbe").request(url,method,token or "",body or "")))
+                return result["status"],result["headers"],result["body"]
+            self.hub=Hub(runtime,probe=probe if _context is not None else None);self.selected_provider="claude"
         def status(self):
             d=super().status()
             d["hub"]=self.hub.status(self.selected_provider)
@@ -177,8 +181,8 @@ def make_panel(runtime):
             def work():
                 attached=False
                 try:
-                    until=__import__("time").monotonic()+70
-                    while not stop.is_set() and not self.hub.origin:
+                    until=__import__("time").monotonic()+120
+                    while not stop.is_set() and not self.hub.ready:
                         if self.hub.error:raise runtime.Fail(self.hub.error)
                         if __import__("time").monotonic()>until:raise runtime.Fail("Koneksi belum siap")
                         stop.wait(.2)
@@ -188,7 +192,7 @@ def make_panel(runtime):
                             if not stop.is_set():
                                 self.endpoint=self.hub.resource(provider);self.key=self.hub.keys[provider];self.phase="active"
                         while not stop.wait(.25):
-                            if not self.hub.origin or __import__("time").monotonic()>project.deadline:break
+                            if not self.hub.ready or __import__("time").monotonic()>project.deadline:break
                 except Exception as ex:
                     with self.lock:self.notice="Koneksi berhenti: "+str(ex)[:160]
                 finally:
