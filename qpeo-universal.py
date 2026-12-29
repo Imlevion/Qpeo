@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.7.0'
+VERSION = '0.8.0'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -102,6 +102,7 @@ class Engine:
         self.tools=TOOLS+([RUN_TOOL] if exec_enabled else [])
         self.tools.append(batch_tool([t['name'] for t in self.tools]))
         self.catalog={t['name']:t for t in self.tools}
+        self.compact_http=False
     def path(self, rel='.', missing=False):
         p=Path(string(rel,1024))
         if p.is_absolute() or '..' in p.parts: fail('Use a relative workspace path; no parent traversal')
@@ -546,6 +547,58 @@ class Engine:
             except (Fail,OSError,ValueError,TypeError) as e: return {'results':results,'stopped_at':i,'reason':str(e)[:250]}
         return {'results':results}
 
+
+# Direct clients may request a single small tool catalogue instead of loading
+# every operation schema. All calls still use Engine.invoke and its path checks.
+COMPACT_READ=('status','tree','search','context','read','read_batch')
+COMPACT_WRITE=('write','edit','edit_batch')
+def compact_catalog(e):
+    names=[n for n in COMPACT_READ+COMPACT_WRITE if n in e.catalog]
+    desc=('Local files. Batch 1-6 ops using tool and args; stop on error or byte budget. '
+          'status {}; tree {path?,depth?,limit?}; search {query,path?,limit?}; '
+          'context {query?,path?,mode?,budget_bytes?}; read {path,start?,lines?,if_sha256?}; '
+          'read_batch {reads:[read args],budget_bytes?}. Use exact paths and small ranges.')
+    if any(n in names for n in COMPACT_WRITE):
+        desc+=' write {path,text,sha256?}; edit {path,changes:[{old,new}],sha256?}; edit_batch {files:[edit args],check?}.'
+    return [tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':6,'items':
+        schema({'tool':{'type':'string','enum':names},'args':{'type':'object','additionalProperties':True}},['tool','args'])},
+        'budget_bytes':num(1200,6000,2400)},['ops']),not any(n in names for n in COMPACT_WRITE))]
+
+def compact_dispatch(e,args):
+    if not isinstance(args,dict) or set(args)-{'ops','budget_bytes'}:fail('Invalid compact arguments')
+    ops=args.get('ops');budget=integer(args.get('budget_bytes',2400),1200,6000)
+    if not isinstance(ops,list) or not 1<=len(ops)<=6:fail('Expected 1..6 operations')
+    allowed=set(COMPACT_READ+COMPACT_WRITE)&set(e.catalog)
+    # Preflight operation names/argument shapes, including any forbidden writes,
+    # before executing a packet; deeper validation remains in Engine.invoke.
+    for op in ops:
+        if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['tool'],str) or op['tool'] not in allowed or not isinstance(op['args'],dict):fail('Unknown or disabled compact operation')
+        sc=e.catalog[op['tool']]['inputSchema']
+        if set(op['args'])-set(sc['properties']) or set(sc['required'])-set(op['args']):fail('Invalid operation arguments')
+    result={'results':[],'stopped_at':None}
+    for i,op in enumerate(ops):
+        if budget-len(compact(result).encode())<300:
+            result.update(stopped_at=i,reason='output budget; remaining operations not run');break
+        name=op['tool'];params=dict(op['args'])
+        try:
+            r=e.invoke(name,params)
+        except (Fail,OSError,ValueError,TypeError) as ex:
+            result.update(stopped_at=i,reason=str(ex)[:130]);break
+        row={'tool':name,'result':r}
+        result['results'].append(row)
+        if len(compact(result).encode())>budget-180:
+            result['results'].pop()
+            # Never return a partial file as exact text. Explicitly report
+            # that this operation was invoked, and that later ops did not run.
+            result['results'].append({'tool':name,'result_omitted':True})
+            result.update(stopped_at=i+1,reason='output budget; requested result omitted; later operations not run')
+            break
+        if name=='edit_batch' and 'reason' in r:
+            result.update(stopped_at=i+1,reason='edit_batch failed');break
+    if len(compact(result).encode())>budget:fail('Compact response exceeds budget')
+    return result
+
+
 class Server:
     def __init__(self,engine): self.e=engine; self.initialized=False
     def message(self,m):
@@ -557,17 +610,21 @@ class Server:
         if not isinstance(p,dict): return error(-32602,'Invalid params')
         if meth=='initialize':
             v=p.get('protocolVersion'); v=v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25'; self.initialized=True
-            return response({'protocolVersion':v,'capabilities':{'tools':{}},'serverInfo':{'name':'Qpeo Universal','version':VERSION},'instructions':'Start with context/search; group independent reads with read_batch, known multi-file edits with edit_batch. Use if_sha256 only for content already seen. Use edit for known exact unique text, optional current hash; batch all known edits and validation together. Read logs only on demand. Use memory for short explicit non-secret notes. Workspace-relative paths. Shell is trusted opt-in, not a security sandbox.'})
+            return response({'protocolVersion':v,'capabilities':{'tools':{}},'serverInfo':{'name':'Qpeo Universal','version':VERSION},'instructions':('Use qpeo for bounded local file operations; never send secrets.' if self.e.compact_http else 'Start with context/search; group independent reads with read_batch, known multi-file edits with edit_batch. Use if_sha256 only for content already seen. Use edit for known exact unique text, optional current hash; batch all known edits and validation together. Read logs only on demand. Use memory for short explicit non-secret notes. Workspace-relative paths. Shell is trusted opt-in, not a security sandbox.')})
         if meth=='ping': return response({})
         if not self.initialized: return error(-32002,'Initialize first')
-        if meth=='tools/list': return response({'tools':self.e.tools})
+        if meth=='tools/list': return response({'tools':compact_catalog(self.e) if self.e.compact_http else self.e.tools})
         if meth=='tools/call':
             try:
                 name=p.get('name'); args=p.get('arguments',{});
                 if not isinstance(name,str): fail('Invalid tool name')
                 with self.e.lock():
-                    r=self.e.invoke(name,args); self.e.record({'tool':name,'args':args},r)
-                s=compact(r); bad=name=='bash_run' and r['exit_code']!=0 or name in ('batch','edit_batch') and 'reason' in r
+                    if self.e.compact_http:
+                        if name!='qpeo':fail('Only qpeo is exposed in compact profile')
+                        r=compact_dispatch(self.e,args)
+                    else:r=self.e.invoke(name,args)
+                    self.e.record({'tool':name,'args':args},r)
+                s=compact(r); bad=name=='bash_run' and r['exit_code']!=0 or name in ('batch','edit_batch','qpeo') and 'reason' in r
                 return response({'content':[{'type':'text','text':s}],'isError':bool(bad)})
             except (Fail,OSError,ValueError,TypeError) as e: return response({'content':[{'type':'text','text':str(e)[:300]}],'isError':True})
         return error(-32601,'Method not found')
@@ -728,11 +785,13 @@ def http_token(e):
     if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token): fail('Invalid HTTP token file')
     return token
 
-def http_server(e,port,token,write_enabled=False):
+def http_server(e,port,token,write_enabled=False,compact_mode=False):
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import hmac
     import base64
     e.transport='streamable-http'
+    if compact_mode and e.exec_enabled:fail('Compact HTTP never exposes shell')
+    e.compact_http=compact_mode
     if not write_enabled:
         # Do not advertise or permit mutable tools, including nested batch calls.
         e.tools=[t for t in e.tools if t['annotations']['readOnlyHint']]
@@ -843,7 +902,7 @@ def http_server(e,port,token,write_enabled=False):
                     if not isinstance(name,str) or name!=p.get(key):
                         self.reply(400,rpc_error(ident,-32020,'HeaderMismatch')); return
                 if method=='server/discover':
-                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':HTTP_INSTRUCTIONS}}
+                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':('Use qpeo for bounded local file operations; never send secrets.' if e.compact_http else HTTP_INSTRUCTIONS)}}
                 elif method=='initialize':
                     r=rpc_error(ident,-32601,'Method not found')
                 else:
@@ -883,13 +942,14 @@ def http_server(e,port,token,write_enabled=False):
             self.reply(202 if r is None else 200,r)
     return HTTPServer(('127.0.0.1',port),Handler)
 
-def serve_http(e,port,write_enabled):
+def serve_http(e,port,write_enabled,compact_mode=False):
     token=http_token(e)
-    http=http_server(e,port,token,write_enabled)
+    http=http_server(e,port,token,write_enabled,compact_mode)
     print(f'Qpeo MCP HTTP v{VERSION}: http://127.0.0.1:{http.server_port}/mcp',flush=True)
     print('Header: Authorization',flush=True)
     print('Value: Bearer '+token,flush=True)
     print('Mode: '+('trusted shell + file writes (NOT sandbox)' if e.exec_enabled else 'file writes, no shell' if write_enabled else 'read-only tools'),flush=True)
+    print('Profile: '+('single tool qpeo' if compact_mode else 'standard'),flush=True)
     print('Keep token private. Stop with Ctrl+C. Never forward this port.',flush=True)
     try: http.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt: pass
@@ -1004,11 +1064,12 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
     if a.self_test: selftest(); http_selftest(); return
     if a.http_test: http_selftest(); return
     if a.http and a.desk: p.error('Choose --http or --desk')
     if a.http_write and not a.http: p.error('--http-write requires --http')
+    if a.http_compact and (not a.http or a.trusted_exec): p.error('--http-compact requires --http and disallows shell')
     if a.http and a.trusted_exec and not a.http_write: p.error('HTTP shell requires --http-write too')
     e=Engine(a.workspace,BASE,a.trusted_exec)
     if a.context_preview:
@@ -1021,7 +1082,7 @@ def main():
         except (Fail,OSError,ValueError,TypeError) as ex:
             print(compact({'error':str(ex)[:300]}));sys.exit(1)
         return
-    if a.http: serve_http(e,integer(a.port if a.port is not None else 8766,1024,65535),a.http_write)
+    if a.http: serve_http(e,integer(a.port if a.port is not None else 8766,1024,65535),a.http_write,a.http_compact)
     elif a.desk: desk(e,integer(a.port if a.port is not None else 8765,1024,65535))
     else: Server(e).serve()
 if __name__=='__main__': main()

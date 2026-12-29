@@ -2,7 +2,7 @@
 
 An experimental, lightweight local runtime for AI-assisted development on Android/Termux.
 
-**Development snapshot:** Qpeo Universal 0.7.0 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
+**Development snapshot:** Qpeo Universal 0.8.0 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
 
 ## Purpose
 
@@ -38,6 +38,10 @@ The Workbench uses an existing Codex CLI login. Provider quotas still apply. The
 Shell execution is disabled by default. Opt-in shell execution runs as the local Termux user, **not** a security sandbox. Do not expose the local server over the internet. HTTP is read-only by default. Workspace path checks are not a substitute for OS process isolation. Tool results are untrusted. Multi-file edits validate before writes and use per-file atomic replacement; they do not provide a cross-file transaction.
 
 The repository stores source code only, not private workspace files, production credentials, or logs. GitHub distributes code; it is not a runtime relay. Updates to an existing phone require an explicit local deployment step; no remote command access has been granted.
+
+## Direct chat compatibility
+
+See [Direct chat connection status](DIRECT_CHAT.md). The optional single-tool HTTP profile reduces catalogue overhead for clients that can actually reach local MCP, without changing the existing Workbench or publishing the phone endpoint.
 
 ## Roadmap
 
