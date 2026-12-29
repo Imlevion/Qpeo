@@ -55,6 +55,15 @@ def start(home, cache, tunnel, context=None):
         _panel = panel = make_panel(runtime)
         _http, _url = runtime.panel_server(panel)
         http = _http
+        # The Android WebView intercepts the only local frame. It receives
+        # no control token and has a separate, opaque sandbox origin.
+        if context is not None:
+            class StudioHandler(http.RequestHandlerClass):
+                def send_header(self, keyword, value):
+                    if keyword.lower()=="content-security-policy":
+                        value+="; frame-src 'self'"
+                    super().send_header(keyword,value)
+            http.RequestHandlerClass=StudioHandler
 
         def serve():
             try:

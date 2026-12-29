@@ -21,7 +21,35 @@ public class MainActivity extends Activity {
     private WebView view;
     private TextView status;
     private Button launch;
-    private String loaded;
+    private volatile String loaded;
+    private boolean pickingInitial;
+    private boolean homeStarted;
+    private String studioUrl() {
+        String entry=loaded;
+        return entry==null ? "" : Uri.parse(entry).buildUpon().fragment(null).path("/studio.html").build().toString();
+    }
+    private void enterHome() {
+        if (loaded==null || isFinishing() || isDestroyed()) return;
+        homeStarted=true;
+        view.evaluateJavascript("window.qpeoWelcome && window.qpeoWelcome()",null);
+    }
+    private void initialFolder() {
+        if (homeStarted || pickingInitial) return;
+        for (UriPermission g : getContentResolver().getPersistedUriPermissions()) {
+            if (g.isReadPermission() && g.isWritePermission() && DocumentsContract.isTreeUri(g.getUri())) {
+                enterHome();return;
+            }
+        }
+        if(getPreferences(MODE_PRIVATE).getBoolean("privateProjects",false)){enterHome();return;}
+        boolean id="id".equals(java.util.Locale.getDefault().getLanguage());
+        new AlertDialog.Builder(this)
+            .setTitle(id?"Folder proyek Qpeo":"Qpeo project folder")
+            .setMessage(id?"Pilih satu folder untuk akses baca dan tulis. Qpeo mengingat izin ini. Akses AI baru aktif saat proyek diaktifkan.":"Choose one folder for read and write access. Qpeo remembers this permission. AI access starts only when you activate a project.")
+            .setPositiveButton(id?"Pilih folder":"Choose folder",(d,w)->{pickingInitial=true;requestStorage();})
+            .setNegativeButton(id?"Pakai ruang privat":"Use private storage",(d,w)->{
+                getPreferences(MODE_PRIVATE).edit().putBoolean("privateProjects",true).apply();enterHome();
+            }).setOnCancelListener(d->enterHome()).show();
+    }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final int EXPORT = 2, PICK_FOLDER = 3;
@@ -31,7 +59,7 @@ public class MainActivity extends Activity {
             if (endpoint != null && !endpoint.equals(loaded)) {
                 loaded = endpoint; status.setVisibility(android.view.View.GONE);
                 launch.setVisibility(android.view.View.GONE); view.setVisibility(android.view.View.VISIBLE);
-                view.loadUrl(endpoint);
+                homeStarted=false;view.loadUrl(endpoint);
             } else if (endpoint == null && !QpeoService.started) {
                 loaded = null; view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
                 launch.setVisibility(android.view.View.VISIBLE);
@@ -59,17 +87,41 @@ public class MainActivity extends Activity {
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false); settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        view.setBackgroundColor(Color.rgb(248,245,235));
+        getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         view.setWebChromeClient(new WebChromeClient());
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
+                if (!r.isForMainFrame()) return !r.getUrl().toString().equals(studioUrl());
                 return navigate(r.getUrl());
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
+                if (r.isForMainFrame() || !"GET".equals(r.getMethod()) || !r.getUrl().toString().equals(studioUrl())) return null;
+                try {
+                    java.util.Map<String,String> headers=new java.util.HashMap<>();
+                    headers.put("Content-Security-Policy","default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+                    headers.put("Cache-Control","no-store");
+                    return new WebResourceResponse("text/html","UTF-8",200,"OK",headers,getAssets().open("studio.html"));
+                } catch(IOException ex) { return null; }
+            }
+            @Override public void onPageFinished(WebView w, String url) {
+                if (loaded!=null && url.split("#",2)[0].equals(loaded.split("#",2)[0])) initialFolder();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView w, String u) { return navigate(Uri.parse(u)); }
         });
         root.addView(view,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root); root.requestApplyInsets();
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
+        if(state!=null)pickingInitial=state.getBoolean("initialPicker");
         startRuntime();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        state.putBoolean("initialPicker",pickingInitial);super.onSaveInstanceState(state);
+    }
+    @Override public void onBackPressed(){
+        if(loaded==null){super.onBackPressed();return;}
+        view.evaluateJavascript("window.qpeoBack ? window.qpeoBack() : false",result->{
+            if(!"true".equals(result))moveTaskToBack(true);
+        });
     }
     private void startRuntime() {
         if (QpeoService.started) return;
@@ -140,13 +192,15 @@ public class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try { startActivityForResult(i,PICK_FOLDER); }
-        catch(ActivityNotFoundException ex){Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
+        catch(ActivityNotFoundException ex){if(pickingInitial){pickingInitial=false;enterHome();}Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
     }
     @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
     @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        final boolean first=request==PICK_FOLDER && pickingInitial;
+        if(first){pickingInitial=false;if(result!=RESULT_OK || data==null || data.getData()==null){enterHome();return;}}
         if(request==PICK_FOLDER && result==RESULT_OK && data!=null && data.getData()!=null){
             Uri tree=data.getData();
             try{
@@ -161,10 +215,10 @@ public class MainActivity extends Activity {
                         String json=Python.getInstance().getModule("qpeo_android").callAttr("select_tree",tree.toString()).toString();
                         JSONObject selected=new JSONObject(json);
                         String js="androidStorageReady("+JSONObject.quote(selected.getString("path"))+","+JSONObject.quote(selected.getString("label"))+")";
-                        runOnUiThread(()->{if(loaded!=null)view.evaluateJavascript(js,null);});
-                    }catch(Exception ex){runOnUiThread(()->Toast.makeText(this,"Choose a local project folder.",Toast.LENGTH_LONG).show());}
+                        runOnUiThread(()->{if(first)enterHome();else if(loaded!=null)view.evaluateJavascript(js,null);});
+                    }catch(Exception ex){runOnUiThread(()->{if(first)enterHome();Toast.makeText(this,"Choose a local project folder.",Toast.LENGTH_LONG).show();});}
                 });
-            }catch(Exception ex){Toast.makeText(this,"Choose a local folder with read and write access.",Toast.LENGTH_LONG).show();}
+            }catch(Exception ex){if(first)enterHome();Toast.makeText(this,"Choose a local folder with read and write access.",Toast.LENGTH_LONG).show();}
             return;
         }
         if (request!=EXPORT || result!=RESULT_OK || data==null || data.getData()==null) return;

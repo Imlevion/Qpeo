@@ -35,3 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
             else:assert hub.ready and hub.status(p)["url"].endswith("/mcp"),hub.error
         finally:hub.close()
 print("Account helper protocol and local MCP: PASS (simulated relay)")
+
+if __name__=="__main__":
+    from test_studio import check
+    check()
