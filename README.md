@@ -1,27 +1,25 @@
 # Qpeo
 
-Lightweight local AI-assisted development for Android/Termux. **Qpeo Chat v0.10.0.**
+**Qpeo v0.11.0 — local project panel for Android/Termux.**
 
-Run from an ordinary folder (including an empty one), or select it explicitly:
+After a one-time verified installation as `qpeo-chat`, simply run:
 
 ```sh
-mkdir -p ~/my-project && cd ~/my-project
 qpeo-chat
 ```
 
-There is no Git repository, fixed project count, managed workspace, local model, provider API key, or background daemon requirement. One launched session is scoped to one chosen folder, with a new private connector URL/key. Opening an AI conversation alone does **not** switch the active folder; close the previous session and select the new folder. No VM is created.
+Qpeo opens its private local browser panel with Termux's URL opener when available. Launching again reopens the existing panel. No Git repo, managed workspace, local model, paid model API key, extension, or Codex Workbench is needed.
 
-Review selected files, type SHARE, configure your AI chat connector, then ask it to create or edit source. Ctrl+C stops the tunnel; review changes and type APPLY to write to the original project. New files are exclusive creations; existing files use exact Delta Edit and revision hashes. Local backups and rollback protect applied changes. No arbitrary remote shell or deletion.
+The panel supports creating a named ordinary folder or choosing an existing folder, reviewing source scope, starting an authenticated temporary Claude-compatible MCP connector, copying URL/key, stopping the connection, inspecting diffs, saving/rolling back source changes and opening an isolated static local preview for a selected `index.html`. Switch projects from the panel without further terminal commands while it is running.
 
-- Compact MCP tool, focused context, conditional hashes, batch calls, paginated tree and long-line reads.
-- No eight-file, 2 MiB, or 20-call trial cap. The default temporary snapshot storage budget is 64 MiB; optional `--scope-mib 128` (up to 512), or repeated `--share FILE` for a subset. Resource guards remain: 1 MiB per supported text file, bounded discovery, 256 KiB request, short paged responses, disk reserve and 60-minute idle expiry. Actual provider limits and phone resources still apply.
-- AI chat receives requested source snippets via authenticated temporary HTTPS relay; original files and local processing stay on the phone. New Quick Tunnel sessions have new URL/key. No automatic update at runtime.
-- `--read-only` disables writes. `qpeo-chat --remote-rollback BACKUP_ID` from the affected folder restores verified revisions, including removal of unchanged newly created files after local confirmation.
+The phone hosts the runtime and original files; approved source snippets go to the AI provider through the HTTPS relay. Connector configuration in Claude still requires user action for each new tunnel, because URL/key rotate to isolate projects. A new AI conversation alone does not switch project. The panel is not a native APK or VM. Keep Termux running; Android may stop background processes.
 
-For known legacy trial cleanup: `qpeo-chat --cleanup-trial`, which refuses unexpected files and asks for DELETE.
+[Connection, limits and verification](DIRECT_CHAT.md)
 
-[Connection and verification details](DIRECT_CHAT.md). The repository contains runtime and tests, not user projects.
+## Developer checks
 
-## Verification
+Python standard library. Existing cloudflared package is required for remote connectors; optional Node.js for syntax and UI state checks. Run `python3 devtools/check.py`. Tests generate and remove temporary folders, use authenticated loopback MCP and a simulated relay, and do not make model calls.
 
-`python3 devtools/check.py` uses temporary fixtures, loopback HTTP and simulated relay, without model calls. v0.10.0 passes the offline suite, including 24 files above 2 MiB, more than 20 tool calls, empty-folder creation, actual local apply/rollback, paginated reads and cross-folder denial. v0.9.3 Claude Web disposable fixture was previously verified on Android; v0.10.0 real-project Claude use has not yet been verified on Android.
+Verified offline: actual create/edit/review/apply and rollback on local test scopes, project switch/key isolation, single-instance panel, authenticated panel control, preview isolation, JS state wiring, and larger paginated projects. Earlier v0.9.3 disposable Claude Web integration was verified on Android. v0.11.0 actual Claude Web new-project and visual Android UI verification have not yet been performed.
+
+Legacy terminal workflow remains `qpeo-chat --chat`. Explicit `--cleanup-trial` removes only the known echo-drift fixture after local confirmation; it refuses unexpected data. The GitHub repo contains runtime and tests, not user projects.

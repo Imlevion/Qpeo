@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.10.0'
+VERSION = '0.11.0'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -1460,12 +1460,13 @@ def tunnel_binary(local_only):
         if not m or tuple(map(int,m.groups()))<(2026,10,2):fail('cloudflared 2026.10.2 or newer required for certificate security')
     return binary
 
-def serve_remote_session(trial,base,port,binary,local_only):
+def serve_remote_session(trial,base,port,binary,local_only,stop_event=None,on_ready=None):
+    import threading
     token=secrets.token_urlsafe(32)
     http=http_server(trial.e,port,token,True,False,trial=trial);http.timeout=.5
-    child=None;old_signal=signal.getsignal(signal.SIGTERM)
+    child=None;main_thread=threading.current_thread() is threading.main_thread();old_signal=signal.getsignal(signal.SIGTERM) if main_thread else None
     def terminate(*_):raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM,terminate)
+    if main_thread:signal.signal(signal.SIGTERM,terminate)
     try:
         if local_only:
             endpoint=f'http://127.0.0.1:{http.server_port}/mcp'
@@ -1478,6 +1479,7 @@ def serve_remote_session(trial,base,port,binary,local_only):
                 child=subprocess.Popen([binary,'tunnel','--config',str(config),'--no-autoupdate','--url',f'http://127.0.0.1:{http.server_port}'],stdout=log,stderr=subprocess.STDOUT,env=env)
                 deadline=time.monotonic()+60
                 while time.monotonic()<deadline:
+                    if stop_event is not None and stop_event.is_set():return
                     if child.poll() is not None:fail('cloudflared exited before creating URL; check package/network')
                     with (base/'tunnel.log').open('rb') as f:raw=f.read(131072).decode('utf-8','replace')
                     match=re.search(r'https://([a-z0-9-]+\.trycloudflare\.com)(?![a-z0-9.\-])',raw)
@@ -1486,12 +1488,14 @@ def serve_remote_session(trial,base,port,binary,local_only):
                     time.sleep(.25)
                 else:fail('Tunnel URL not ready within 60 seconds')
             endpoint='https://'+trial.public_host+'/mcp'
-        print(getattr(trial,'server_name','Qpeo Remote Trial')+' READY',flush=True)
-        print('Connector URL: '+endpoint,flush=True)
-        print('Local access key (private): '+token,flush=True)
-        print('Auth: API key, Authorization: Bearer. Never paste the key into an AI conversation or screenshot.',flush=True)
-        print(getattr(trial,'startup_note','Disposable fixture only; expires within 15 minutes. Ctrl+C stops both runtime and tunnel.'),flush=True)
-        while time.monotonic()<trial.deadline:
+        if on_ready is not None:on_ready(endpoint,token)
+        else:
+            print(getattr(trial,'server_name','Qpeo Remote Trial')+' READY',flush=True)
+            print('Connector URL: '+endpoint,flush=True)
+            print('Local access key (private): '+token,flush=True)
+            print('Auth: API key, Authorization: Bearer. Never paste the key into an AI conversation or screenshot.',flush=True)
+            print(getattr(trial,'startup_note','Disposable fixture only; expires within 15 minutes. Ctrl+C stops both runtime and tunnel.'),flush=True)
+        while time.monotonic()<trial.deadline and (stop_event is None or not stop_event.is_set()):
             if child is not None and child.poll() is not None:fail('Tunnel disconnected')
             if getattr(trial,'finished_at',None) and time.monotonic()-trial.finished_at>60:break
             http.handle_request()
@@ -1502,7 +1506,7 @@ def serve_remote_session(trial,base,port,binary,local_only):
             child.terminate()
             try:child.wait(timeout=5)
             except subprocess.TimeoutExpired:child.kill();child.wait()
-        signal.signal(signal.SIGTERM,old_signal)
+        if main_thread:signal.signal(signal.SIGTERM,old_signal)
         print('Tunnel and remote access stopped.',flush=True)
 
 def remote_trial(port,local_only=False):
@@ -1514,10 +1518,10 @@ def remote_trial(port,local_only=False):
 
 
 REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md','.txt','.json'}
-def remote_project_root(root):
+def remote_project_root(root,require_exists=True):
     """Scope a user-selected ordinary directory without making a repository."""
     root=root.expanduser().resolve();home=Path.home().resolve();base=BASE.resolve();legacy=(BASE/'workspace').resolve()
-    if not root.is_dir() or root==home or root in home.parents:fail('Choose an existing project folder, not HOME or a broad parent')
+    if (require_exists and not root.is_dir()) or root==home or root in home.parents:fail('Choose an existing project folder, not HOME or a broad parent')
     # Runtime state, credentials and broad/system roots are never workspaces.
     if root.is_relative_to(base) and not (root.is_relative_to(legacy) and root!=legacy):
         fail('Choose a project folder outside Qpeo runtime state')
@@ -1757,7 +1761,7 @@ def remote_project(root,share,write_enabled,port,scope_mib=64):
         try:serve_remote_session(project,base,port,binary,False)
         except Fail as ex:print('Remote session stopped: '+str(ex),flush=True)
         project.review()
-def remote_rollback(root,backup):
+def remote_rollback(root,backup,confirmed=False):
     root=remote_project_root(root);original=Engine(root,BASE,False)
     if not re.fullmatch(r'[0-9a-f]{12}',backup):fail('Invalid backup ID')
     base=original.state/'remote-project-backups';folder=base/backup
@@ -1767,8 +1771,9 @@ def remote_rollback(root,backup):
     rows=json.loads(manifest.read_text())
     if not isinstance(rows,list) or not 1<=len(rows)<=10000:fail('Invalid backup records')
     if any(not isinstance(row,dict) or not isinstance(row.get('path'),str) or not isinstance(row.get('file'),str) or not re.fullmatch(r'[0-9]{1,5}',row['file']) for row in rows):fail('Invalid backup entry')
-    print('Restore backup '+backup+': '+', '.join(r['path'] for r in rows),flush=True)
-    if input('Type RESTORE to restore only if current revisions match: ').strip()!='RESTORE':return
+    if not confirmed:
+        print('Restore backup '+backup+': '+', '.join(r['path'] for r in rows),flush=True)
+        if input('Type RESTORE to restore only if current revisions match: ').strip()!='RESTORE':return
     plans=[]
     with original.lock():
         for row in rows:
@@ -1791,7 +1796,9 @@ def remote_rollback(root,backup):
             if digest(original.data(path)[0])!=after:fail('Revision changed during rollback')
             if before is None:path.unlink()
             else:original.save(path,before,True)
-    print(compact({'undone':True,'files':len(plans),'backup':backup}),flush=True)
+    result={'undone':True,'files':len(plans),'backup':backup}
+    if not confirmed:print(compact(result),flush=True)
+    return result
 
 def serve_http(e,port,write_enabled,compact_mode=False):
     token=http_token(e)
@@ -1914,10 +1921,296 @@ def selftest():
         else: execution='SKIPPED (RAM or Bash unavailable)'
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
+# Local control plane; deliberately never part of the public MCP tunnel.
+PANEL_HTML = r"""<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#162b37"><title>Qpeo</title>
+<style>
+:root{color-scheme:dark;--base:#13242e;--surface:#1b303d;--line:#38505c;--text:#eef5f3;--muted:#b0c4c9;--mint:#a8e3cc;--amber:#ffd1a6;--ink:#102a26}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--text);font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:720px;margin:auto;padding:20px 20px 50px}header{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:0 0 18px;margin-bottom:26px}.wordmark{font-size:25px;font-weight:750;letter-spacing:-1.2px}.wordmark span{color:var(--mint)}.status{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:7px}.dot{width:8px;height:8px;background:#83b49d;border-radius:50%}.status[data-active=true] .dot{background:var(--mint)}h1{font-size:clamp(26px,7vw,34px);line-height:1.14;font-weight:720;letter-spacing:-1px;margin:0 0 12px}h2{font-size:19px;line-height:1.3;margin:22px 0 8px}p{margin:0 0 15px;color:var(--muted)}label{display:block;margin:15px 0 6px;font-weight:600;font-size:14px}input,select,button,a.action{font:inherit}input,select{width:100%;background:#10212b;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:12px;min-height:48px}input:focus,select:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--mint);outline-offset:3px}button,a.action{border:1px solid var(--line);border-radius:9px;padding:12px 15px;min-height:48px;background:var(--surface);color:var(--text);font-weight:650;text-decoration:none;cursor:pointer;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:8px}button.primary,a.primary{background:var(--mint);border-color:var(--mint);color:var(--ink)}button.warn{border-color:#b98e74;color:var(--amber)}button:disabled{opacity:.48;cursor:wait}.wide{width:100%}.row{display:flex;gap:9px;flex-wrap:wrap}.row>*{flex:1}.panel{padding:17px 16px;background:var(--surface);border-radius:13px;border:1px solid var(--line);margin:16px 0}.path{color:var(--text);overflow-wrap:anywhere;font-size:14px;font-family:ui-monospace,monospace}.label{font-size:13px;color:var(--muted)}.stagebar{display:flex;gap:4px;margin:20px 0 24px}.stagebar div{flex:1;border-top:3px solid var(--line);padding:7px 0 0;font-size:12px;color:var(--muted)}.stagebar div.on{border-color:var(--mint);color:var(--mint)}.files{max-height:220px;overflow:auto;margin:9px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace}.muted{color:var(--muted)}.alert{padding:12px;border:1px solid #b98e74;color:var(--amber);border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}.secret{font-family:ui-monospace,monospace;font-size:13px}.choices{display:flex;gap:7px;margin:16px 0}.choices button{flex:1}.choices button[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}.check{display:flex;gap:8px;align-items:flex-start;color:var(--text);font-size:14px;font-weight:500}.check input{width:20px;min-height:20px;height:20px;margin-top:2px;accent-color:var(--mint)}details{margin:14px 0}summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 ui-monospace,monospace;background:#10212b;padding:12px;border-radius:8px;max-height:52vh;overflow:auto}.change{display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;margin:7px 0;font-size:14px;overflow-wrap:anywhere}.change span{flex:1;text-align:left}.change em{font-style:normal;color:var(--mint);font-size:12px}.spacer{height:9px}.foot{border-top:1px solid var(--line);padding-top:16px;margin-top:28px;display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--muted);font-size:12px}.foot button{min-height:40px;padding:7px 12px;font-size:13px}.hidden,[hidden]{display:none!important}a{color:var(--mint)}.copyrow{display:grid;grid-template-columns:1fr auto;gap:8px}.copyrow button{min-width:74px}.notice{color:var(--amber);font-size:13px}.result{color:var(--mint);font-weight:650}.metric{font-size:22px;font-weight:680;color:var(--text);margin:2px 0 5px}@media(max-width:350px){main{padding:14px 12px 36px}.row{flex-direction:column}.stagebar div{font-size:10px}}
+</style>
+<main>
+<header><div class="wordmark">Qpeo<span>.</span></div><div class="status" id="status"><span class="dot"></span><span id="statusText">Lokal</span></div></header>
+<div class="stagebar" aria-label="Tahapan proyek"><div id="s1" class="on">Folder</div><div id="s2">Claude</div><div id="s3">Tinjau</div><div id="s4">Simpan</div></div>
+<div id="error" class="alert" role="alert" hidden></div>
+<section id="idle">
+<h1>Kerjakan proyek baru.</h1><p>Pilih folder yang ingin AI kerjakan. File tetap di HP.</p>
+<div class="choices"><button id="newMode" aria-pressed="true">Buat proyek</button><button id="existingMode" aria-pressed="false">Folder yang ada</button></div>
+<form id="prepareForm"><div id="newFields"><label for="name">Nama proyek</label><input id="name" placeholder="contoh: ruang-bermain" autocomplete="off" maxlength="80"><label for="parent">Simpan di</label><input id="parent" value="~/Projects" autocomplete="off" spellcheck="false"></div>
+<div id="existingFields" hidden><label for="folder">Folder proyek</label><input id="folder" placeholder="~/Projects/nama-proyek" autocomplete="off" spellcheck="false"><div id="recent"></div></div>
+<details><summary>Pengaturan lanjutan</summary><label for="scope">Penyimpanan snapshot (MiB)</label><input id="scope" type="number" value="64" min="1" max="512"><label class="check"><input id="readonly" type="checkbox">Hanya baca; jangan izinkan AI membuat atau mengedit file</label><label for="share">File tertentu (opsional, satu path per baris)</label><textarea id="share" rows="3" style="width:100%;padding:10px;border-radius:8px;background:#10212b;border:1px solid var(--line);color:var(--text);font:inherit" placeholder="js/main.js"></textarea></details>
+<button class="primary wide" type="submit" id="prepare">Lanjutkan</button></form>
+</section>
+<section id="prepared" hidden><h1>Siap dihubungkan.</h1><p id="selectedPath" class="path"></p><div class="panel"><div id="scopeCount" class="metric"></div><p id="scopeNote"></p><details><summary>Lihat daftar file</summary><pre id="fileList" class="files"></pre></details></div><p class="notice">Hanya sumber terpilih yang dibagikan saat diminta AI melalui relay HTTPS. Perubahan tidak menyentuh folder asli sebelum lu menyetujuinya.</p><div class="row"><button id="back">Batal</button><button class="primary" id="start">Hubungkan Claude</button></div></section>
+<section id="connecting" hidden><h1>Menghubungkan…</h1><p>Menunggu koneksi sementara. Biarkan Termux berjalan.</p><button id="cancelConnecting" class="wide">Batalkan koneksi</button></section>
+<section id="active" hidden><h1>Claude siap terhubung.</h1><p id="activePath" class="path"></p><div class="panel"><h2 style="margin-top:0">Koneksi proyek</h2><p>Di Claude Web, buka pengaturan connector MCP. Gunakan URL dan kunci di bawah.</p><label for="url">Connector URL</label><div class="copyrow"><input id="url" readonly class="secret"><button id="copyUrl">Salin</button></div><label for="key">Kunci akses (Bearer)</label><div class="copyrow"><input id="key" type="password" readonly class="secret"><button id="copyKey">Salin</button></div><div class="spacer"></div><a class="action primary wide" href="https://claude.ai" target="_blank" rel="noopener noreferrer">Buka Claude Web</a><p class="notice" style="margin-top:10px;margin-bottom:0">Jangan kirim kunci ke percakapan AI atau screenshot. Connector harus mendukung MCP.</p></div><div class="panel"><div id="calls" class="metric">0 panggilan</div><p>Kerjakan proyek langsung di Claude. Kalau sudah, kembali ke sini.</p><button id="stop" class="wide warn">Hentikan dan tinjau perubahan</button></div></section>
+<section id="stopping" hidden><h1>Menutup koneksi…</h1><p>Menunggu panggilan terakhir selesai agar file bisa ditinjau.</p></section>
+<section id="review" hidden><h1>Tinjau hasil AI.</h1><p id="reviewPath" class="path"></p><p id="reviewNote"></p><div id="changes"></div><div id="diffBox" class="panel" hidden><div id="diffName" class="path"></div><pre id="diff"></pre><button id="moreDiff" class="wide" hidden>Lihat bagian berikutnya</button></div><div class="row" style="margin-top:18px"><button id="discard" class="warn">Buang perubahan</button><button id="apply" class="primary">Simpan ke proyek</button></div></section>
+<section id="complete" hidden><h1 id="completeTitle">Proyek tersimpan.</h1><p id="completePath" class="path"></p><div id="completeBody" class="panel"></div><div id="previewArea" hidden style="margin-bottom:12px"><button id="preview" class="wide">Buka hasil web</button><a id="previewLink" class="action wide" target="_blank" rel="noopener noreferrer" hidden>Buka preview lokal</a></div><div class="row"><button id="undo" class="warn" hidden>Rollback</button><button id="next" class="primary">Proyek berikutnya</button></div></section>
+<footer class="foot"><span>Qpeo __VERSION__ · HP lokal</span><button id="exit">Tutup Qpeo</button></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),secret=location.hash.slice(1);
+const panels=['idle','prepared','connecting','active','stopping','review','complete'];
+let mode='new',current=null,locked=false,requestedDiff=null,diffOffset=0,shownPhase='',pollTimer=null;
+function message(text){$('error').textContent=text||'';$('error').hidden=!text;}
+function busy(value){locked=value;for(const button of document.querySelectorAll('button'))button.disabled=value;}
+async function api(action,body={}){const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Local':secret},body:JSON.stringify({action,...body}),cache:'no-store'});const d=await r.json();if(!r.ok||d.error)throw Error(d.error||'Koneksi lokal gagal');return d;}
+function choose(value){mode=value;$('newFields').hidden=mode!=='new';$('existingFields').hidden=mode==='new';$('newMode').setAttribute('aria-pressed',mode==='new');$('existingMode').setAttribute('aria-pressed',mode!=='new');}
+$('newMode').onclick=()=>choose('new');$('existingMode').onclick=()=>choose('existing');
+function text(id,value){$(id).textContent=value||'';}
+function render(d){const phase=d.phase||'idle';current=d;const changed=phase!==shownPhase;shownPhase=phase;for(const id of panels)$(id).hidden=id!==phase;
+const step={idle:1,prepared:1,connecting:2,active:2,stopping:2,review:3,complete:4}[phase]||1;for(let i=1;i<=4;i++)$('s'+i).classList.toggle('on',i<=step);
+text('statusText',phase==='active'?'Claude terhubung':phase==='connecting'?'Menghubungkan':phase==='stopping'?'Menutup':'Lokal');$('status').dataset.active=phase==='active';
+if(d.notice)message(d.notice);
+if(phase==='idle'&&changed){$('recent').replaceChildren();if(d.recent?.length){const label=document.createElement('label');label.textContent='Folder di Projects';$('recent').append(label);for(const f of d.recent){const b=document.createElement('button');b.type='button';b.className='change';b.textContent=f.name;b.onclick=()=>{$('folder').value=f.path};$('recent').append(b)}}}
+if(phase==='prepared'){text('selectedPath',d.folder);text('scopeCount',d.files.length+' file');text('scopeNote',d.files.length?'File yang terpilih untuk dibaca AI.':'Folder kosong. AI bisa membuat source baru.');text('fileList',d.files.join('\n')||'Belum ada file');}
+if(phase==='active'){text('activePath',d.folder);$('url').value=d.url||'';$('key').value=d.key||'';text('calls',(d.calls||0)+' panggilan');}else{$('url').value='';$('key').value='';}
+if(phase==='review'&&changed){text('reviewPath',d.folder);text('reviewNote',d.changes.length?d.changes.length+' file akan berubah. Buka tiap file untuk melihat diff.':'Tidak ada perubahan untuk disimpan.');$('changes').replaceChildren();$('diffBox').hidden=true;for(const item of d.changes){const b=document.createElement('button');b.className='change';const t=document.createElement('span');t.textContent=item.path;const tag=document.createElement('em');tag.textContent=item.new?'Baru':'Edit';b.append(t,tag);b.onclick=()=>showDiff(item.path,0);$('changes').append(b)}$('apply').hidden=!d.changes.length;}
+if(phase==='complete'){$('previewArea').hidden=!d.preview_available;$('previewLink').hidden=!d.preview_url;if(d.preview_url){$('previewLink').href=d.preview_url;$('preview').hidden=true}else $('preview').hidden=false;}
+if(phase==='complete'){text('completeTitle',d.result?.applied?'Proyek tersimpan.':d.result?.undone?'Perubahan dikembalikan.':d.result?.partial?'Sebagian perubahan diterapkan.':'Sesi selesai.');text('completePath',d.folder);$('completeBody').replaceChildren();const p=document.createElement('p');p.className=d.result?.verified?'result':'';p.textContent=d.result?.applied?(d.result.files.length+' file disimpan dan diverifikasi.'):d.result?.partial?'Perubahan sebagian: '+(d.result.error||'periksa backup.'):d.result?.undone?'Rollback selesai.':d.result?.error||'Folder asli tidak diubah.';$('completeBody').append(p);if(d.result?.backup){const b=document.createElement('div');b.className='path';b.textContent='Backup: '+d.result.backup;$('completeBody').append(b)}$('undo').hidden=!d.result?.backup||!!d.result?.undone;}
+if(phase==='active'||phase==='connecting'||phase==='stopping'){if(!pollTimer)pollTimer=setInterval(refresh,1400)}else if(pollTimer){clearInterval(pollTimer);pollTimer=null}
+}
+async function refresh(){if(locked)return;try{render(await api('status'))}catch(e){message(e.message);if(pollTimer){clearInterval(pollTimer);pollTimer=null}}}
+async function act(action,body={}){if(locked)return;message('');busy(true);try{const d=await api(action,body);render(d);return true}catch(e){message(e.message);return false}finally{busy(false)}}
+$('prepareForm').onsubmit=e=>{e.preventDefault();act('prepare',{mode,name:$('name').value,parent:$('parent').value,path:$('folder').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})};
+$('back').onclick=()=>act('discard');$('start').onclick=()=>act('start');$('cancelConnecting').onclick=$('stop').onclick=()=>act('stop');$('discard').onclick=()=>act('discard');$('apply').onclick=()=>{if(confirm('Simpan perubahan yang ditinjau ke folder asli?'))act('apply')};$('next').onclick=()=>act('reset');$('undo').onclick=()=>{if(confirm('Kembalikan perubahan dari backup? File yang sudah berubah setelahnya tidak akan ditimpa.'))act('rollback')};
+$('preview').onclick=async()=>{await act('preview');if(current?.preview_url){$('previewLink').focus();}};
+$('exit').onclick=async()=>{if(!confirm('Tutup Qpeo? Perubahan yang belum disimpan dibuang.'))return;if(!await act('exit'))return;document.body.textContent='Qpeo ditutup. Jalankan qpeo-chat untuk membukanya lagi.'};
+async function showDiff(path,offset){if(locked)return;busy(true);try{const r=await api('diff',{path,offset});$('diffBox').hidden=false;text('diffName',path);if(!offset)text('diff',r.text);else $('diff').textContent+=r.text;requestedDiff=path;diffOffset=r.next_offset;$('moreDiff').hidden=diffOffset===null}catch(e){message(e.message)}finally{busy(false)}}
+$('moreDiff').onclick=()=>showDiff(requestedDiff,diffOffset);
+async function copy(id,button){const el=$(id);try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(el.value);else throw Error('No clipboard');button.textContent='Tersalin';setTimeout(()=>{button.textContent='Salin'},1500)}catch(_){const before=el.type;el.type='text';el.focus();el.select();try{if(document.execCommand('copy')){button.textContent='Tersalin';el.type=before;return}}catch(_){}message('Tekan lama teks yang dipilih untuk menyalin.');}}
+$('copyUrl').onclick=()=>copy('url',$('copyUrl'));$('copyKey').onclick=()=>copy('key',$('copyKey'));
+if(!secret)message('Buka Qpeo dari tautan lokal yang ditampilkan Termux.');else refresh();
+</script></html>"""
+
+class LocalPanel:
+    def __init__(self):
+        import threading
+        self.lock=threading.RLock();self.project=None;self.temp=None;self.thread=None;self.stop_event=None
+        self.phase='idle';self.endpoint=None;self.key=None;self.notice='';self.changes=[];self.result=None;self.folder=None;self.exit_requested=False;self.preview_http=None;self.preview_thread=None;self.preview_paths=[];self.preview_url=None
+    def status(self):
+        with self.lock:
+            d={'phase':self.phase,'folder':str(self.folder) if self.folder else None,'notice':self.notice}
+            if self.phase=='idle':
+                default=Path.home()/'Projects';recent=[]
+                if default.is_dir() and not default.is_symlink():
+                    for p in sorted(default.iterdir())[:80]:
+                        try:
+                            if p.is_dir() and not p.is_symlink():recent.append({'name':p.name,'path':str(remote_project_root(p))})
+                        except (Fail,OSError):continue
+                d['recent']=recent
+            if self.phase=='prepared':d['files']=list(self.project.baseline)
+            if self.phase=='active':d.update(url=self.endpoint,key=self.key,calls=self.project.session.calls)
+            if self.phase=='review':d['changes']=[{'path':label,'new':before is None} for label,before,after in self.changes]
+            if self.phase=='complete':d.update(result=self.result,preview_available='index.html' in self.preview_paths and bool(self.result and self.result.get('verified')),preview_url=self.preview_url)
+            return d
+    def stop_preview(self):
+        if self.preview_http:
+            self.preview_http.shutdown();self.preview_http.server_close();self.preview_http=None
+        self.preview_thread=None;self.preview_url=None;self.preview_paths=[]
+    def clear(self):
+        if self.thread is not None and self.thread.is_alive():fail('Wait for the connection to stop')
+        self.stop_preview()
+        if self.temp:self.temp.cleanup()
+        self.project=None;self.temp=None;self.thread=None;self.stop_event=None;self.endpoint=None;self.key=None;self.changes=[];self.result=None;self.folder=None;self.notice='';self.phase='idle'
+    def prepare(self,a):
+        if self.phase!='idle':fail('Finish the current project first')
+        mode=a.get('mode');scope=integer(a.get('scope',64),1,512);readonly=a.get('readonly',False);share=a.get('share',[])
+        if type(readonly) is not bool or not isinstance(share,list) or len(share)>10000 or any(not isinstance(x,str) for x in share):fail('Invalid scope options')
+        created=False
+        if mode=='new':
+            name=string(a.get('name'),80)
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}',name) or name in ('.','..'):fail('Gunakan nama folder sederhana, tanpa slash')
+            parent=Path(string(a.get('parent'),1024)).expanduser()
+            if not parent.is_absolute():parent=Path.home()/parent
+            root=parent/name
+            if root.exists() or root.is_symlink():fail('Folder sudah ada. Pilih Folder yang ada.')
+            # Validate the proposed path before creating a user-requested directory.
+            root=remote_project_root(root,require_exists=False)
+            root.mkdir(parents=True,exist_ok=False);created=True
+        elif mode=='existing':
+            root=Path(string(a.get('path'),1024)).expanduser()
+            if not root.is_absolute():root=Path.home()/root
+            root=remote_project_root(root)
+        else:fail('Pilih jenis folder')
+        self.temp=tempfile.TemporaryDirectory(prefix='qpeo-panel-')
+        try:
+            selected=share or chat_share(root,scope)
+            self.project=RemoteProject(Engine(root,BASE,False),selected,Path(self.temp.name),not readonly,scope)
+        except BaseException:
+            self.temp.cleanup();self.temp=None;self.project=None
+            if created:
+                try:root.rmdir()
+                except OSError:pass
+            raise
+        self.folder=root;self.phase='prepared';self.notice=''
+    def start(self):
+        import threading
+        if self.phase!='prepared':fail('Pilih folder dulu')
+        # Check dependency in the local control plane, not by an AI tool.
+        binary=tunnel_binary(False);self.stop_event=threading.Event();self.phase='connecting';self.notice=''
+        project=self.project;base=Path(self.temp.name);project.refresh()
+        def ready(endpoint,key):
+            with self.lock:
+                if self.stop_event.is_set():return
+                self.endpoint=endpoint;self.key=key;self.phase='active'
+        def worker():
+            try:serve_remote_session(project,base,0,binary,False,self.stop_event,ready)
+            except (Fail,OSError,ValueError,subprocess.SubprocessError) as ex:
+                with self.lock:self.notice='Koneksi berhenti: '+str(ex)[:200]
+            finally:
+                with self.lock:
+                    self.endpoint=None;self.key=None
+                    try:self.changes=project.changed();self.phase='review'
+                    except (Fail,OSError,ValueError) as ex:self.notice='Tinjauan gagal: '+str(ex)[:200];self.result={'error':self.notice};self.phase='complete'
+        self.thread=threading.Thread(target=worker,daemon=True);self.thread.start()
+    def stop(self):
+        if self.phase not in ('active','connecting','stopping'):fail('Tidak ada koneksi aktif')
+        self.phase='stopping';self.endpoint=None;self.key=None;self.stop_event.set()
+    def diff(self,label,offset):
+        import difflib,itertools
+        if self.phase!='review':fail('Tutup tunnel sebelum melihat perubahan')
+        offset=integer(offset,0,4*MAX_FILE);match=next((row for row in self.changes if row[0]==label),None)
+        if not match:fail('Path tidak ada dalam perubahan')
+        label,before,after=match;raw,txt=self.project.e.data(self.project.e.path(label))
+        if digest(raw)!=after:fail('Staged revision changed')
+        path=remote_project_path(self.project.original,label,create=before is None)
+        current,old=self.project.original.data(path) if before is not None else (None,'')
+        if before is not None and digest(current)!=before:fail('Folder asli berubah; mulai sesi baru')
+        diff='\n'.join(difflib.unified_diff(old.splitlines(),txt.splitlines(),fromfile=label,tofile=label+' (staged)',n=2,lineterm=''))
+        if not diff:diff='(Perubahan whitespace atau newline; checksum berubah.)'
+        segment=diff[offset:offset+20000];end=offset+len(segment)
+        return {'text':segment,'next_offset':end if end<len(diff) else None}
+    def action(self,a):
+        if not isinstance(a,dict) or not isinstance(a.get('action'),str):fail('Invalid request')
+        name=a['action']
+        with self.lock:
+            if name=='status':return self.status()
+            if name=='prepare':self.prepare(a)
+            elif name=='start':self.start()
+            elif name=='stop':self.stop()
+            elif name=='diff':return self.diff(string(a.get('path'),240),a.get('offset',0))
+            elif name=='apply':
+                if self.phase!='review':fail('Tutup koneksi dan tinjau perubahan dulu')
+                self.result=self.project.apply(self.changes);self.preview_paths=list(self.project.baseline) if self.result.get('verified') else [];self.phase='complete';self.temp.cleanup();self.temp=None;self.project=None
+            elif name=='rollback':
+                if self.phase!='complete' or not self.result or not self.result.get('backup') or self.result.get('undone'):fail('Tidak ada backup untuk dipulihkan')
+                self.stop_preview();self.result=remote_rollback(self.folder,self.result['backup'],confirmed=True)
+            elif name=='preview':
+                if self.phase!='complete' or not self.result.get('verified') or 'index.html' not in self.preview_paths:fail('Tidak ada hasil web yang bisa dibuka')
+                if not self.preview_http:self.preview_http,self.preview_thread,self.preview_url=preview_server(self.folder,self.preview_paths)
+            elif name in ('discard','reset'):
+                if self.phase not in ('prepared','review','complete','idle'):fail('Hentikan koneksi dulu')
+                self.clear()
+            elif name=='exit':
+                self.exit_requested=True
+                if self.stop_event:self.stop_event.set()
+            else:fail('Unknown local action')
+            return self.status()
+    def close(self):
+        self.stop_preview()
+        if self.stop_event:self.stop_event.set()
+        if self.thread and self.thread.is_alive():self.thread.join(timeout=18)
+        if self.temp and (not self.thread or not self.thread.is_alive()):self.temp.cleanup()
+
+def preview_server(root,paths):
+    """Read-only static preview of selected source, isolated from panel origin."""
+    from http.server import BaseHTTPRequestHandler,HTTPServer
+    import threading,mimetypes
+    from urllib.parse import urlsplit,unquote
+    token=secrets.token_urlsafe(24);allowed=set(paths);engine=Engine(root,BASE,False)
+    class Handler(BaseHTTPRequestHandler):
+        timeout=5
+        def log_message(self,*args):pass
+        def do_GET(self):
+            try:
+                if self.headers.get('Host')!=host:fail('Local preview only')
+                uri=urlsplit(self.path);prefix='/'+token+'/'
+                if not uri.path.startswith(prefix):fail('Invalid preview path')
+                label=unquote(uri.path[len(prefix):]) or 'index.html'
+                if label not in allowed:fail('File not selected')
+                path=remote_project_path(engine,label);raw,txt=engine.data(path);remote_secret_guard(txt)
+                ctype=mimetypes.guess_type(str(path))[0] or 'text/plain'
+                self.send_response(200);self.send_header('Content-Type',ctype+'; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");self.end_headers();self.wfile.write(raw)
+            except (Fail,OSError,ValueError):self.send_error(404)
+    http=HTTPServer(('127.0.0.1',0),Handler);host='127.0.0.1:'+str(http.server_port)
+    thread=threading.Thread(target=http.serve_forever,kwargs={'poll_interval':.25},daemon=True);thread.start()
+    return http,thread,'http://'+host+'/'+token+'/index.html'
+
+def panel_server(panel,port=0):
+    from http.server import BaseHTTPRequestHandler,HTTPServer
+    import hmac
+    token=secrets.token_urlsafe(32)
+    class Handler(BaseHTTPRequestHandler):
+        timeout=8
+        def log_message(self,*args):pass
+        def reply(self,status,body,ctype='application/json; charset=utf-8'):
+            data=body.encode();self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','DENY');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");self.end_headers();self.wfile.write(data)
+        def do_GET(self):
+            if self.headers.get('Host')!=host or self.path!='/':self.reply(404,'{"error":"Not found"}');return
+            self.reply(200,PANEL_HTML.replace('__VERSION__',VERSION),'text/html; charset=utf-8')
+        def do_POST(self):
+            if self.path!='/control' or self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Local','').encode(),token.encode()):self.reply(403,'{"error":"Akses panel lokal ditolak"}');return
+            try:
+                lengths=self.headers.get_all('Content-Length',[])
+                if len(lengths)!=1 or self.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]{1,6}',lengths[0]) or not 1<=int(lengths[0])<=MAX_REQUEST:fail('Invalid request size')
+                if self.headers.get('Content-Type','').split(';')[0]!='application/json':fail('JSON required')
+                body=json.loads(self.rfile.read(int(lengths[0])));result=panel.action(body);self.reply(200,compact(result))
+            except (Fail,OSError,ValueError,TypeError,subprocess.SubprocessError,RecursionError) as ex:self.reply(400,compact({'error':str(ex)[:250]}))
+    http=HTTPServer(('127.0.0.1',port),Handler);http.timeout=.5;host='127.0.0.1:'+str(http.server_port);origin='http://'+host
+    return http,origin+'/#'+token
+
+def open_local_panel(url):
+    print('Qpeo panel siap: '+url,flush=True)
+    print('Biarkan Termux berjalan. Jangan bagikan URL panel pribadi.',flush=True)
+    opener=shutil.which('termux-open-url')
+    if opener:
+        try:subprocess.Popen([opener,url],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError:pass
+
+def launch_app():
+    # One local panel instance per Termux home; a second launch reopens it.
+    BASE.mkdir(parents=True,exist_ok=True)
+    if BASE.is_symlink():fail('Unsafe runtime directory')
+    lockpath=BASE/'panel.lock';sessionpath=BASE/'panel-session.json'
+    fd=os.open(lockpath,os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'w') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            for _ in range(12):
+                try:
+                    if sessionpath.is_symlink() or sessionpath.stat().st_size>1024:fail('Unsafe panel session file')
+                    url=json.loads(sessionpath.read_text())['url']
+                    if re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}/#[A-Za-z0-9_-]{40,60}',url):
+                        open_local_panel(url);return
+                except (OSError,ValueError,KeyError):pass
+                time.sleep(.1)
+            print('Panel Qpeo sedang berjalan. Buka tab sebelumnya.',flush=True);return
+        panel=LocalPanel();http,url=panel_server(panel)
+        fd,tmp=tempfile.mkstemp(prefix='.panel-',dir=BASE)
+        try:
+            with os.fdopen(fd,'w') as f:f.write(compact({'url':url}))
+            os.replace(tmp,sessionpath);open_local_panel(url)
+            old_signal=signal.getsignal(signal.SIGTERM)
+            def terminate(*_):raise KeyboardInterrupt
+            signal.signal(signal.SIGTERM,terminate)
+            try:
+                while not panel.exit_requested:http.handle_request()
+            except KeyboardInterrupt:pass
+            finally:signal.signal(signal.SIGTERM,old_signal)
+        finally:
+            panel.close();http.server_close();sessionpath.unlink(missing_ok=True);Path(tmp).unlink(missing_ok=True);print('Qpeo ditutup.',flush=True)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=None); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--chat',action='store_true',help='Use the current ordinary folder or --workspace PATH; no git required'); p.add_argument('--cleanup-trial',action='store_true',help='Locally remove only known echo-drift trial folder after confirmation'); p.add_argument('--scope-mib',type=int,default=64,help='Snapshot disk budget in MiB (default 64, max 512)'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
-    if Path(sys.argv[0]).name=='qpeo-chat' and not any(x in args for x in ('--chat','--cleanup-trial','--remote-project','--remote-rollback','--version','--help','-h')):args=['--chat',*args]
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=None); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--app',action='store_true',help='Launch the local project panel in your browser'); p.add_argument('--chat',action='store_true',help='Use the current ordinary folder or --workspace PATH; no git required'); p.add_argument('--cleanup-trial',action='store_true',help='Locally remove only known echo-drift trial folder after confirmation'); p.add_argument('--scope-mib',type=int,default=64,help='Snapshot disk budget in MiB (default 64, max 512)'); p.add_argument('--read-only',action='store_true',help='Disable staging edits in --chat'); p.add_argument('--remote-project',action='store_true',help='Remote selected-file snapshots with local review'); p.add_argument('--share',action='append',default=[],help='Explicit source file relative to selected project'); p.add_argument('--stage-edits',action='store_true',help='Allow edits to temporary snapshots, requires local approval to apply'); p.add_argument('--remote-rollback',help='Local restore of remote project backup ID'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); args=sys.argv[1:]
+    if Path(sys.argv[0]).name=='qpeo-chat' and not args:args=['--app']
+    if Path(sys.argv[0]).name=='qpeo-chat' and not any(x in args for x in ('--app','--chat','--cleanup-trial','--remote-project','--remote-rollback','--version','--help','-h')):args=['--chat',*args]
     a=p.parse_args(args)
+    if a.app:
+        if any(x not in ('--app',) for x in args):p.error('--app is a standalone local panel')
+        launch_app();return
     if a.cleanup_trial:
         if len(args)!=1:p.error('--cleanup-trial is a standalone local operation')
         try:cleanup_trial()

@@ -22,6 +22,8 @@ checks = [
     ["devtools/test_remote_project.py"],
     ["devtools/test_chat_launcher.py"],
     ["devtools/test_large_project.py"],
+    ["devtools/test_panel.py"],
+    ["devtools/test_panel_ui.py"],
     ["devtools/test_web.py"],
     ["devtools/test_approval.py"],
     ["devtools/test_context.py"],
