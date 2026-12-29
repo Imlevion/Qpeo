@@ -33,6 +33,6 @@ def copyRuntime = tasks.register('copyQpeoRuntime', Copy) {
     into layout.buildDirectory.dir('generated/qpeoPython')
 }
 tasks.configureEach {
-    if (name.startsWith('generate') && name.contains('Python')) dependsOn copyRuntime
+    if (name.contains('Python') && name != 'copyQpeoRuntime') dependsOn copyRuntime
     if (name == 'preBuild') dependsOn copyRuntime
 }
