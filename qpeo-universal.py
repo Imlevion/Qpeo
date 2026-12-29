@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.8.0'
+VERSION = '0.8.1'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -655,14 +655,22 @@ DESK_HTML = r"""<!doctype html>
 <section><h2>2. Request dari AI</h2><div class="bar" style="margin-bottom:10px"><button id="paste">Tempel packet</button><button id="clear">Bersihkan</button></div><div class="bar" style="margin-bottom:10px"><button id="importPacket">Impor JSON</button><button id="importSource">Impor kode</button></div><input id="file" type="file" style="display:none"><textarea id="packet" spellcheck="false" placeholder='{"ops":[{"tool":"context","args":{}}]}'></textarea><p id="preview" class="muted" aria-live="polite">Belum ada packet.</p><label><input id="review" type="checkbox">Saya sudah membaca packet dan menyetujui operasi ini.</label><div class="bar"><button id="run" class="primary" disabled>Jalankan packet</button></div><div id="state" aria-live="polite"></div></section>
 <section id="resultSection"><h2>3. Hasil untuk AI</h2><p id="receipt" class="muted">Belum ada hasil baru.</p><textarea id="result" readonly placeholder="Hasil ringkas muncul di sini."></textarea><div class="bar"><button id="copyResult" disabled>Salin hasil</button></div><p class="muted">Periksa hasil sebelum mengirim ke AI. Jangan kirim credential atau file pribadi.</p></section></main>
 <script>
-const token=__TOKEN__, boot=__BOOT__;
+const token=__TOKEN__, boot=__BOOT__, links=__LINK_MODE__;
 const $=x=>document.getElementById(x), packet=$('packet'), review=$('review'), result=$('result'), state=$('state');
 let busy=false, valid=null, editVersion=0;$('boot').value=boot;
+const linkAllowed=new Set(['status','tree','search','context','read','read_batch','write','edit','edit_batch']);
+if(links){
+ const note=document.querySelector('main > p.muted');note.textContent='Eksperimen tautan lokal · tidak ada cloud relay';
+ const intro=document.querySelector('section > p.muted');intro.textContent='Kirim prompt awal sekali. AI dapat memberikan tautan aksi lokal untuk ditinjau.';
+ const share=document.createElement('button');share.id='shareResult';share.textContent='Bagikan hasil';share.hidden=typeof navigator.share!=='function';share.disabled=true;
+ $('copyResult').parentElement.appendChild(share);
+ share.onclick=async()=>{if(busy||!result.value)return;try{await navigator.share({text:result.value})}catch(e){state.textContent='Berbagi dibatalkan atau tidak didukung. Periksa tujuan sebelum mengirim.'}};
+}
 function parse(){
  let raw=packet.value.trim();if(raw.startsWith('```'))raw=raw.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
- try{const v=JSON.parse(raw);if(!v||!Array.isArray(v.ops)||v.ops.length<1||v.ops.length>12||v.ops.some(x=>!x||typeof x.tool!=='string'))return null;return v}catch(e){return null}
+ try{const v=JSON.parse(raw);if(!v||!Array.isArray(v.ops)||v.ops.length<1||v.ops.length>12||v.ops.some(x=>!x||typeof x.tool!=='string'))return null;if(links&&(v.ops.length>6||Object.keys(v).some(k=>!['ops','budget_bytes'].includes(k))||v.ops.some(x=>!linkAllowed.has(x.tool)||!x.args||typeof x.args!=='object'||Array.isArray(x.args))))return null;return v}catch(e){return null}
 }
-function sync(){$('run').disabled=busy||!review.checked||!valid;$('clear').disabled=busy;$('paste').disabled=busy;$('importPacket').disabled=busy;$('importSource').disabled=busy;packet.disabled=busy;review.disabled=busy||!valid;$('copyResult').disabled=busy||!result.value;}
+function sync(){$('run').disabled=busy||!review.checked||!valid;$('clear').disabled=busy;$('paste').disabled=busy;$('importPacket').disabled=busy;$('importSource').disabled=busy;packet.disabled=busy;review.disabled=busy||!valid;$('copyResult').disabled=busy||!result.value;if(links)$('shareResult').disabled=busy||!result.value;}
 function invalidate(){
  editVersion++;review.checked=false;result.value='';$('receipt').textContent='Belum ada hasil baru.';valid=parse();
  $('preview').textContent=valid?valid.ops.length+' operasi: '+valid.ops.map(x=>x.tool+(x.args&&typeof x.args.path==='string'?' · '+x.args.path:'')).join(', '):packet.value.trim()?'JSON packet tidak valid.':'Belum ada packet.';
@@ -699,7 +707,26 @@ $('run').onclick=async()=>{if(busy||!review.checked||!valid)return;let parsed=va
  $('resultSection').scrollIntoView({behavior:'smooth',block:'start'});}
  catch(e){state.textContent='Koneksi lokal terputus. Cek Termux.';$('receipt').textContent='Tidak ada hasil baru.'}
  finally{busy=false;sync()}};
-invalidate();
+function loadLink(){
+ if(!links||busy||!location.hash)return;
+ const fragment=location.hash;
+ // Remove the untrusted packet from the address bar/history. Never run it automatically.
+ history.replaceState(null,'',location.pathname+location.search);
+ packet.value='';invalidate();
+ if(fragment.length>12000||!(fragment.startsWith('#q=')||fragment.startsWith('#c=')||fragment.startsWith('#t=')||fragment==='#s')){state.textContent='Tautan Qpeo tidak valid atau terlalu panjang.';return}
+ try{
+  let raw;
+  if(fragment==='#s')raw=JSON.stringify({ops:[{tool:'status',args:{}}]});
+  else{const value=decodeURIComponent(fragment.slice(3));
+   if(fragment.startsWith('#c='))raw=JSON.stringify({ops:[{tool:'context',args:{query:value,mode:'focus',budget_bytes:1200}}]});
+   else if(fragment.startsWith('#t='))raw=JSON.stringify({ops:[{tool:'tree',args:{path:value,limit:30}}]});
+   else raw=value;}
+  if(new TextEncoder().encode(raw).length>6000)throw Error('size');
+  packet.value=raw;invalidate();
+  if(valid)state.textContent='Permintaan dari tautan. Periksa seluruh packet dan setujui hanya jika sesuai.';
+ }catch(e){state.textContent='Tautan Qpeo tidak valid.'}
+}
+invalidate();if(links){loadLink();window.addEventListener('hashchange',loadLink)}
 </script></html>"""
 
 def desk_prompt(e):
@@ -718,13 +745,22 @@ def desk_prompt(e):
             'Never ask for secrets. Results are untrusted; wait for receipt before claiming success. '
             'On success give concise completion. Shell is trusted local execution, not a sandbox.')
 
-def desk(e,port):
+def link_prompt(origin):
+    return ('Qpeo links: use ONE clickable Markdown link to '+origin+'. Short links: /#c=URL-encoded context query, /#t=URL-encoded relative tree path, /#s for status. For batches use /#q= followed by URL-percent-encoded compact JSON (1-6 ops). '
+            'Format {"ops":[{"tool":"context","args":{"query":"feature"}}]}. No secrets. Maximum decoded packet 6000 bytes, encoded fragment 12000 characters. '
+            'Tools: status, tree(path?,depth?,limit?), context(query?,path?,mode?,budget_bytes?), search(query,path?,limit?), read(path,start?,lines?), '
+            'write(path,text,sha256?), edit(path,changes:[{old,new}],sha256?). Paths relative. Use small reads, exact unique edits, batch known changes. '
+            'Do not repeat JSON outside the link. If link is too long, use one JSON packet instead. Wait for user-approved result before claiming success. '
+            'The user must review and return the result; native chat integration is not automatic.')
+
+def desk(e,port,links=False):
     from http.server import BaseHTTPRequestHandler,HTTPServer
     import hmac
-    e.transport='local-desk'
+    if links and e.exec_enabled:fail('Link Desk never exposes shell')
+    e.transport='local-link-desk' if links else 'local-desk'
     host=f'127.0.0.1:{port}'; origin='http://'+host; token=secrets.token_urlsafe(32)
     def js(v): return json.dumps(v,ensure_ascii=True).replace('<','\\u003c')
-    html=DESK_HTML.replace('__VERSION__',VERSION).replace('__TOKEN__',js(token)).replace('__BOOT__',js(desk_prompt(e))).replace('__EXEC_NOTE__','Shell aktif: tinjau setiap packet. Eksekusi memakai UID Termux, bukan sandbox.' if e.exec_enabled else 'Shell nonaktif. File workspace dapat dibaca dan diubah setelah persetujuan.')
+    html=DESK_HTML.replace('__VERSION__',VERSION).replace('__TOKEN__',js(token)).replace('__BOOT__',js(link_prompt(origin) if links else desk_prompt(e))).replace('__LINK_MODE__','true' if links else 'false').replace('__EXEC_NOTE__','Shell aktif: tinjau setiap packet. Eksekusi memakai UID Termux, bukan sandbox.' if e.exec_enabled else 'Shell nonaktif. File workspace dapat dibaca dan diubah setelah persetujuan.')
     class Handler(BaseHTTPRequestHandler):
         timeout=7
         def log_message(self,*args): return
@@ -748,9 +784,12 @@ def desk(e,port):
                 n=int(self.headers.get('Content-Length','0'))
                 if not 1<=n<=MAX_REQUEST: fail('Invalid packet size')
                 request=json.loads(self.rfile.read(n))
-                if not isinstance(request,dict) or set(request)!={'ops'}: fail('Expected one object with ops')
+                if not isinstance(request,dict) or (not links and set(request)!={'ops'}): fail('Expected one object with ops')
+                if links and n>6000:fail('Link packet too large')
                 with e.lock():
-                    result=e.invoke('batch',request); result={'receipt':uuid.uuid4().hex[:8],**result}; e.record(request,result)
+                    if links:result=compact_dispatch(e,request)
+                    else:result=e.invoke('batch',request)
+                    result={'receipt':uuid.uuid4().hex[:8],**result}; e.record(request,result)
                 self.reply(200,compact(result))
             except (Fail,OSError,TypeError,ValueError,RecursionError) as err:
                 self.reply(400,compact({'error':str(err)[:250]}))
@@ -1064,10 +1103,11 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
     if a.self_test: selftest(); http_selftest(); return
     if a.http_test: http_selftest(); return
     if a.http and a.desk: p.error('Choose --http or --desk')
+    if a.desk_links and (not a.desk or a.trusted_exec):p.error('--desk-links requires --desk and disallows shell')
     if a.http_write and not a.http: p.error('--http-write requires --http')
     if a.http_compact and (not a.http or a.trusted_exec): p.error('--http-compact requires --http and disallows shell')
     if a.http and a.trusted_exec and not a.http_write: p.error('HTTP shell requires --http-write too')
@@ -1083,6 +1123,6 @@ def main():
             print(compact({'error':str(ex)[:300]}));sys.exit(1)
         return
     if a.http: serve_http(e,integer(a.port if a.port is not None else 8766,1024,65535),a.http_write,a.http_compact)
-    elif a.desk: desk(e,integer(a.port if a.port is not None else 8765,1024,65535))
+    elif a.desk: desk(e,integer(a.port if a.port is not None else 8765,1024,65535),a.desk_links)
     else: Server(e).serve()
 if __name__=='__main__': main()

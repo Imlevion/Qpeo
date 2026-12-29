@@ -2,7 +2,7 @@
 
 An experimental, lightweight local runtime for AI-assisted development on Android/Termux.
 
-**Development snapshot:** Qpeo Universal 0.8.0 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
+**Development snapshot:** Qpeo Universal 0.8.1 / Workbench 0.4.0. This is not an automatically deployed release. The earlier installed versions were tested on Android; this snapshot has offline Linux fixture tests, not a live Android or model integration test.
 
 ## Purpose
 
@@ -41,7 +41,7 @@ The repository stores source code only, not private workspace files, production 
 
 ## Direct chat compatibility
 
-See [Direct chat connection status](DIRECT_CHAT.md). The optional single-tool HTTP profile reduces catalogue overhead for clients that can actually reach local MCP, without changing the existing Workbench or publishing the phone endpoint.
+See [Direct chat connection status](DIRECT_CHAT.md). The optional single-tool HTTP profile reduces catalogue overhead for clients that can actually reach local MCP, without changing the existing Workbench or publishing the phone endpoint. An optional experimental action-link mode (`--desk --desk-links`) removes manual request pasting for chat interfaces that allow loopback links; result return remains user-mediated and app compatibility remains unverified.
 
 ## Roadmap
 

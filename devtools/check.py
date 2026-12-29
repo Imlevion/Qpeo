@@ -14,6 +14,7 @@ checks = [
     ["devtools/test_batch.py"],
     ["devtools/test_updater.py"],
     ["devtools/test_direct_http.py"],
+    ["devtools/test_link_desk.py"],
     ["devtools/test_web.py"],
     ["devtools/test_approval.py"],
     ["devtools/test_context.py"],

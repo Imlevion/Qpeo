@@ -30,3 +30,20 @@ Offline loopback fixture test with the read-only profile: standard advertised to
 ## Next decision
 
 To connect native cloud-hosted chat services directly to the phone, an authorized provider tunnel or a suitably authenticated remote gateway would be necessary where the provider requires cloud-side access. That is a change from the current no-relay requirement, not an automatic step. Do not use a public tunnel or deploy a bridge without the user's approval. Keep the existing cloud connector separate from the phone runtime until its supported local transport and ownership/permissions have been verified.
+
+## Experimental action links (0.8.1)
+
+This is a **partial local handoff**, not a native MCP connection from ChatGPT or Claude. It is optional and does not replace the existing HTTP profile or Workbench. No new account, browser extension, provider API key, public endpoint or relay is involved.
+
+Development command: `python3 qpeo-universal.py --desk --desk-links` (same loopback Desk port, 8765). The local page supplies a short introductory prompt. A compatible chat UI can display an action link; opening it fills the local review form, not an execution endpoint. Examples of fragment forms:
+
+- `/#s` — status
+- `/#c=high%20score` — focused context (1200-byte budget)
+- `/#t=echo-drift` — bounded tree
+- `/#q=` followed by percent-encoded compact JSON for up to six file operations, e.g. a targeted edit. The raw request must be at most 6000 bytes, fragment at most 12000 characters. Long writes are not suitable for URLs and may need the original packet workflow. URL encoding can increase payload size; no model token saving is claimed.
+
+The fragment is removed from browser history/address after decoding and never sent in the HTTP request. A user must inspect the entire packet and explicitly approve it; loading a link never invokes a tool. Treat links as untrusted. Only local-origin, authenticated POST requests can invoke the engine, and the optional profile rejects shell operations even if requested together with a valid edit. File edits still require review. Results are bounded (2400 bytes by default, excluding a small receipt); a user can share the result through the native share sheet if supported or copy it manually. Nothing automatically transmits project data to a provider. A second review is needed before sharing file contents.
+
+Tested: actual local HTTP requests and fixture edits; authentication, origin/host checks, prohibited operations and path traversal. When Node is available, a simulated DOM checks link decoding, explicit confirmation, and no automatic execution or sharing. **Not tested in a real browser or on Android:** the test host lacks a working browser executable. AI apps may suppress loopback links or not accept shared text in the current conversation. This workflow still requires returning results to the model and cannot be advertised as autonomous, provider-universal, or a token savings result. It is not deployed automatically.
+
+A two-way fully automatic browser bridge requires a supported, cooperating browser-side integration. A webpage cannot generally access another origin's chat DOM, and browser CSP, Local Network Access, and Cross-Origin-Opener-Policy further constrain direct requests and popup messaging. Do not disable these protections. See [Chrome Local Network Access](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) and [MDN COOP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy). The native cloud connectors still have the network restrictions documented above. This experiment does not remove those restrictions.
