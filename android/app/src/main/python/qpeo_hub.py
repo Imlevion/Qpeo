@@ -70,7 +70,7 @@ class Backend:
         self.http.shutdown();self.http.server_close();self.thread.join(timeout=2)
 
 class Hub:
-    def __init__(self,runtime,local_only=False,probe=None,attempt_seconds=35):
+    def __init__(self,runtime,local_only=False,probe=None,attempt_seconds=90):
         self.runtime=runtime;self.local_only=local_only;self.probe=probe or self.request_public;self.attempt_seconds=attempt_seconds
         self.lock=threading.RLock()
         self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
@@ -135,7 +135,7 @@ class Hub:
                         last="Proses tunnel berhenti ("+protocol+")";break
                     with (root/"tunnel.log").open("rb") as f:
                         raw=f.read(131072)
-                    match=re.search(rb"https://([a-z0-9-]+\.trycloudflare\.com)(?![a-z0-9.\-])",raw)
+                    match=re.search(rb"(?:^|[\s|])https://([a-z0-9]+(?:-[a-z0-9]+){2,}\.trycloudflare\.com)(?![a-z0-9.\-])",raw)
                     if match:
                         with self.lock:self.public_host=match.group(1).decode();self.origin="https://"+self.public_host
                         self.progress="Memeriksa MCP publik ("+protocol.upper()+")…"
@@ -149,7 +149,9 @@ class Hub:
                         except Exception as ex:
                             # Never display potentially sensitive raw URL/headers.
                             last=str(ex)[:125] if isinstance(ex,RuntimeError) else type(ex).__name__
-                    self.stop_event.wait(1.0)
+                            if "UnknownHost" in last:
+                                last="DNS domain publik belum tersedia";self.progress="Menunggu registrasi DNS "+protocol.upper()+"…"
+                    self.stop_event.wait(2.0)
             self.terminate_child()
             with self.lock:self.origin=None;self.public_host=None
         if not self.stop_event.is_set():raise RuntimeError("MCP publik belum bisa dijangkau: "+last+". Coba jaringan lain atau siapkan koneksi lagi.")

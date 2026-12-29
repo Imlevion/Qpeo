@@ -1,4 +1,4 @@
-name: Android candidate
+name: Android release build
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-candidate-${{ github.ref }}
+  group: android-release-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
@@ -41,20 +41,52 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - name: Build ARM64 tunnel on runner
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash android/build-tunnel.sh
-      - name: Assemble Android candidate
+      - name: Assemble release APK (unsigned, private signing offline)
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Verify APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify and prepare release signing input
         run: |
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -l "$apk" | grep 'lib/arm64-v8a/libcloudflared.so'
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" Qpeo-Android-candidate.apk
-          sha256sum Qpeo-Android-candidate.apk > SHA256SUMS
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > APKINFO.txt
+          grep "package: name='id.qpeo.app'" APKINFO.txt
+          if grep -q 'application-debuggable' APKINFO.txt; then exit 1; fi
+          "$tools/zipalign" -P 16 -f 4 "$apk" Qpeo-Android-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 Qpeo-Android-release-unsigned.apk
+          cp "$tools/lib/apksigner.jar" apksigner.jar
+          sha256sum Qpeo-Android-release-unsigned.apk apksigner.jar > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Qpeo-Android-candidate
+          name: Qpeo-Android-release-signing-input
           path: |
-            Qpeo-Android-candidate.apk
+            Qpeo-Android-release-unsigned.apk
+            apksigner.jar
+            APKINFO.txt
             SHA256SUMS
           if-no-files-found: error
+  public-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build pinned Linux tunnel for disposable network smoke
+        run: |
+          tmp=$(mktemp -d)
+          curl --fail --location --retry 3 --proto '=https' https://github.com/cloudflare/cloudflared/archive/refs/tags/2026.12.2.tar.gz -o "$tmp/source.tar.gz"
+          echo "e3d378cd68010c3f911b9ca33b3b3ea434de21ad5b0863ed5ceecaa311247a4a  $tmp/source.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/source.tar.gz" -C "$tmp"
+          mkdir -p "$RUNNER_TEMP/qpeo-smoke"
+          cd "$tmp/cloudflared-2026.12.2"
+          go build -trimpath -ldflags="-s -w -X main.Version=2026.12.2" -o "$RUNNER_TEMP/qpeo-smoke/cloudflared" ./cmd/cloudflared
+          echo "$RUNNER_TEMP/qpeo-smoke" >> "$GITHUB_PATH"
+      - name: Live public MCP round trip (no project and no AI)
+        run: python devtools/test_public_tunnel.py

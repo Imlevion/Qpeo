@@ -181,7 +181,7 @@ def make_panel(runtime):
             def work():
                 attached=False
                 try:
-                    until=__import__("time").monotonic()+120
+                    until=__import__("time").monotonic()+240
                     while not stop.is_set() and not self.hub.ready:
                         if self.hub.error:raise runtime.Fail(self.hub.error)
                         if __import__("time").monotonic()>until:raise runtime.Fail("Koneksi belum siap")

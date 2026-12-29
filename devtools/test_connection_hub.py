@@ -135,8 +135,8 @@ class FakeTunnel:
         self.dead=False
         self.protocol=args[args.index("--protocol")+1]
         attempts.append(self.protocol)
-        self.host=self.protocol+"-probe.trycloudflare.com"
-        stdout.write(("https://"+self.host+"\n").encode());stdout.flush()
+        self.host=self.protocol+"-probe-test-host.trycloudflare.com"
+        stdout.write(("https://api.trycloudflare.com\nhttps://"+self.host+"\n").encode());stdout.flush()
     def poll(self):return 0 if self.dead else None
     def terminate(self):self.dead=True
     def wait(self,timeout=None):return 0
@@ -162,7 +162,7 @@ def public_probe(address,method,token,body):
     finally:conn.close()
 
 with patch.object(qpeo_hub.subprocess,"Popen",FakeTunnel),patch.object(runtime,"tunnel_binary",lambda _: "fake"):
-    hub=qpeo_hub.Hub(runtime,probe=public_probe,attempt_seconds=1.4)
+    hub=qpeo_hub.Hub(runtime,probe=public_probe,attempt_seconds=2.4)
     hub.start()
     try:
         assert probe_entered.wait(3)
@@ -182,7 +182,7 @@ with patch.object(qpeo_hub.subprocess,"Popen",FakeTunnel),patch.object(runtime,"
     assert not hub.thread.is_alive()
     # A URL alone must never trigger ready or be shown after both failures.
     hub=qpeo_hub.Hub(runtime,probe=lambda *args:(503,{},"unreachable"),attempt_seconds=.65)
-    hub.start();hub.thread.join(6)
+    hub.start();hub.thread.join(8)
     assert not hub.thread.is_alive() and not hub.status("chatgpt")["ready"]
     assert hub.status("chatgpt")["url"] is None and "503" in hub.error
 print("Public tunnel readiness: PASS (unreachable assigned URL hidden, protocol fallback, real local MCP forwarding, all providers, failure cleanup)")
