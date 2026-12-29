@@ -1,0 +1,122 @@
+"""Deterministic real loopback HTTP/OAuth test, never uses remote AI or tunnel."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import http.client
+from urllib.parse import urlencode,urlsplit,parse_qs
+
+repo=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(repo/"android/app/src/main/python"))
+import qpeo_hub
+spec=importlib.util.spec_from_file_location("qpeo_runtime",repo/"qpeo-universal.py")
+runtime=importlib.util.module_from_spec(spec);sys.modules["qpeo_runtime"]=runtime;spec.loader.exec_module(runtime)
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    hub=qpeo_hub.Hub(runtime,local_only=True)
+    hub.start()
+    try:
+        end=time.monotonic()+5
+        while not hub.origin and time.monotonic()<end:time.sleep(.025)
+        assert hub.origin
+        port=urlsplit(hub.origin).port
+        def req(method,path,body=None,token=None,headers=None):
+            c=http.client.HTTPConnection("127.0.0.1",port,timeout=5)
+            h=dict(headers or {})
+            if token:h["Authorization"]="Bearer "+token
+            if isinstance(body,dict):
+                if h.get("Content-Type")=="application/x-www-form-urlencoded":body=urlencode(body)
+                else:h["Content-Type"]="application/json";body=json.dumps(body)
+            try:
+                c.request(method,path,body=body,headers=h)
+                r=c.getresponse();raw=r.read()
+                return r.status,dict(r.getheaders()),json.loads(raw) if raw and "application/json" in r.getheader("Content-Type","") else raw
+            finally:c.close()
+        def rpc(p,token,method,params=None,sid=None):
+            h={"Mcp-Session-Id":sid,"MCP-Protocol-Version":"2025-06-18"} if sid else {}
+            return req("POST","/mcp/"+p,{"jsonrpc":"2.0","id":1,"method":method,"params":params or {}},token,h)
+        def init(p,token):
+            st,h,body=rpc(p,token,"initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}})
+            assert st==200 and "result" in body,(st,body)
+            return h["Mcp-Session-Id"]
+        def tool(p,token,sid,ops):
+            return rpc(p,token,"tools/call",{"name":"qpeo","arguments":{"ops":ops}},sid)
+        assert req("POST","/mcp/claude",{})[0]==401
+        assert req("GET","/.well-known/oauth-protected-resource/mcp/chatgpt")[2]["resource"]==hub.resource("chatgpt")
+        assert req("GET","/.well-known/oauth-authorization-server/auth/chatgpt")[2]["code_challenge_methods_supported"]==["S256"]
+        def oauth(p,redirect,method):
+            prefix="/auth/"+p
+            form={"Content-Type":"application/x-www-form-urlencoded"}
+            # DCR not enabled until the user opens setup.
+            data={"redirect_uris":[redirect],"token_endpoint_auth_method":method}
+            assert req("POST",prefix+"/register",data)[0]==400
+            hub.allow_pairing(p)
+            assert req("POST",prefix+"/register",{"redirect_uris":["https://evil.example/oauth"]})[0]==400
+            st,_,client=req("POST",prefix+"/register",data);assert st==201,client
+            verifier="A"*43
+            args={"client_id":client["client_id"],"response_type":"code","redirect_uri":redirect,"state":"client-state","code_challenge":qpeo_hub.challenge(verifier),"code_challenge_method":"S256","resource":hub.resource(p)}
+            st,_,page=req("GET",prefix+"/authorize?"+urlencode(args));assert st==200
+            pending=hub.status(p)["pending"][0]
+            assert pending["code"].encode() in page
+            wait=prefix+"/wait?"+urlencode({"id":pending["id"]})
+            assert req("GET",wait)[0]==200
+            hub.approve(p,pending["id"],True)
+            st,h,_=req("GET",wait);assert st==303
+            q=parse_qs(urlsplit(h["Location"]).query);assert q["state"]==["client-state"]
+            tokenargs={"grant_type":"authorization_code","code":q["code"][0],"code_verifier":"B"*43,"redirect_uri":redirect,"client_id":client["client_id"],"resource":hub.resource(p)}
+            auth={}
+            if method=="client_secret_post":tokenargs["client_secret"]=client["client_secret"]
+            elif method=="client_secret_basic":
+                import base64
+                auth={"Authorization":"Basic "+base64.b64encode((client["client_id"]+":"+client["client_secret"]).encode()).decode()}
+            form={**form,**auth}
+            assert req("POST",prefix+"/token",tokenargs,headers=form)[0]==400
+            tokenargs["code_verifier"]=verifier
+            st,_,tokens=req("POST",prefix+"/token",tokenargs,headers=form);assert st==200,tokens
+            assert req("POST",prefix+"/token",tokenargs,headers=form)[0]==400
+            return client,tokens,form
+        chat,tokens,form=oauth("chatgpt","https://chatgpt.com/connector_platform_oauth_redirect","none")
+        gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/abcd","client_secret_post")
+        ckey=hub.keys["claude"];akey=tokens["access_token"];gkey=gtokens["access_token"]
+        assert rpc("claude",akey,"initialize")[0]==401
+        assert rpc("chatgpt",gkey,"initialize")[0]==401
+        idle=init("chatgpt",akey)
+        assert tool("chatgpt",akey,idle,[{"tool":"tree","args":{}}])[2]["result"]["isError"]
+        project1=root/"one";project1.mkdir();(project1/"main.js").write_text("let score=1;")
+        state=root/"state1";state.mkdir()
+        p1=runtime.RemoteProject(runtime.Engine(project1,root/"base",False),["main.js"],state,True)
+        url=hub.resource("chatgpt")
+        hub.attach("chatgpt",p1)
+        assert tool("chatgpt",akey,idle,[{"tool":"tree","args":{}}])[0]==404
+        active=init("chatgpt",akey)
+        st,_,r=tool("chatgpt",akey,active,[{"tool":"read","args":{"path":"main.js"}}]);assert st==200 and not r["result"]["isError"]
+        rev=json.loads(r["result"]["content"][0]["text"])["results"][0]["result"]["sha256"]
+        st,_,r=tool("chatgpt",akey,active,[{"tool":"edit","args":{"path":"main.js","sha256":rev,"changes":[{"old":"score=1","new":"score=2"}]}}]);assert st==200 and not r["result"]["isError"]
+        assert (project1/"main.js").read_text()=="let score=1;"
+        other=init("gemini",gkey)
+        assert tool("gemini",gkey,other,[{"tool":"read","args":{"path":"main.js"}}])[2]["result"]["isError"]
+        hub.detach()
+        assert p1.apply(p1.changed())["verified"] and (project1/"main.js").read_text()=="let score=2;"
+        project2=root/"two";project2.mkdir();state2=root/"state2";state2.mkdir()
+        p2=runtime.RemoteProject(runtime.Engine(project2,root/"base",False),[],state2,True)
+        hub.attach("chatgpt",p2)
+        assert hub.resource("chatgpt")==url
+        assert tool("chatgpt",akey,active,[{"tool":"tree","args":{}}])[0]==404
+        active2=init("chatgpt",akey)
+        assert tool("chatgpt",akey,active2,[{"tool":"write","args":{"path":"index.html","text":"<h1>second</h1>"}}])[2]["result"]["isError"] is False
+        hub.detach();assert p2.apply(p2.changed())["verified"]
+        assert (project2/"index.html").exists() and not (project1/"index.html").exists()
+        st,_,ref=req("POST","/auth/chatgpt/token",{"grant_type":"refresh_token","client_id":chat["client_id"],"refresh_token":tokens["refresh_token"]},headers=form)
+        assert st==200 and rpc("chatgpt",akey,"initialize")[0]==401
+        assert init("chatgpt",ref["access_token"])
+        assert req("POST","/auth/chatgpt/revoke",{"client_id":chat["client_id"],"token":ref["access_token"]},headers=form)[0]==200
+        assert rpc("chatgpt",ref["access_token"],"initialize")[0]==401
+        assert req("POST","/auth/chatgpt/token",{"grant_type":"refresh_token","client_id":chat["client_id"],"refresh_token":ref["refresh_token"]},headers=form)[0]==400
+        assert init("claude",ckey)
+        hub.revoke("claude");assert rpc("claude",ckey,"initialize")[0]==401
+        assert init("claude",hub.keys["claude"])
+        print("Connection Hub: PASS (OAuth DCR/PKCE/local consent, provider isolation, reuse, verified apply, revocation; no model)")
+    finally:hub.close()

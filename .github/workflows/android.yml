@@ -2,7 +2,7 @@ name: Android candidate
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'qpeo-universal.py', 'devtools/test_android_adapter.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'qpeo-universal.py', 'devtools/test_android_adapter.py', 'devtools/test_connection_hub.py', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +33,7 @@ jobs:
         run: |
           python devtools/check.py
           python devtools/test_android_adapter.py
+          python devtools/test_connection_hub.py
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'

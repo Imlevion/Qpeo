@@ -137,13 +137,16 @@ def refresh_mirror(runtime, root, bridge, scope):
 
 
 def make_panel(runtime):
+    from qpeo_hub import Hub, PROVIDERS
     class AndroidPanel(runtime.LocalPanel):
         def __init__(self):
             super().__init__()
             self.bridge=None
             self.external_rows=[]
+            self.hub=Hub(runtime);self.selected_provider="claude"
         def status(self):
             d=super().status()
+            d["hub"]=self.hub.status(self.selected_provider)
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             for row in d.get("recent",[]):
                 if row["path"] in _links:row["name"]=_links[row["path"]]["label"]
@@ -166,9 +169,57 @@ def make_panel(runtime):
                     self.bridge=None
                     raise runtime.Fail("Folder HP tidak dapat dibaca: "+str(ex)[:150]) from ex
             super().prepare(a)
+        def start(self):
+            if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
+            self.hub.start()
+            self.stop_event=threading.Event();self.phase="connecting";self.notice=""
+            project=self.project;provider=self.selected_provider;stop=self.stop_event
+            def work():
+                attached=False
+                try:
+                    until=__import__("time").monotonic()+70
+                    while not stop.is_set() and not self.hub.origin:
+                        if self.hub.error:raise runtime.Fail(self.hub.error)
+                        if __import__("time").monotonic()>until:raise runtime.Fail("Koneksi belum siap")
+                        stop.wait(.2)
+                    if not stop.is_set():
+                        self.hub.attach(provider,project);attached=True
+                        with self.lock:
+                            if not stop.is_set():
+                                self.endpoint=self.hub.resource(provider);self.key=self.hub.keys[provider];self.phase="active"
+                        while not stop.wait(.25):
+                            if not self.hub.origin or __import__("time").monotonic()>project.deadline:break
+                except Exception as ex:
+                    with self.lock:self.notice="Koneksi berhenti: "+str(ex)[:160]
+                finally:
+                    if attached:self.hub.detach()
+                    project.session.stop()
+                    with self.lock:
+                        self.endpoint=None;self.key=None
+                        try:self.changes=project.changed();self.phase="review"
+                        except Exception as ex:self.notice="Tinjauan gagal: "+str(ex)[:120];self.result={"error":self.notice};self.phase="complete"
+            self.thread=threading.Thread(target=work,daemon=True,name="qpeo-project-session");self.thread.start()
+        def close(self):
+            super().close();self.hub.close()
         def action(self,a):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
+                name=a.get("action")
+                if name=="hub_select":
+                    p=a.get("provider")
+                    if p not in PROVIDERS or self.phase in ("active","connecting","stopping"):raise runtime.Fail("Selesaikan proyek aktif sebelum mengganti AI")
+                    self.selected_provider=p;return self.status()
+                if name=="hub_connect":
+                    self.hub.start();self.hub.allow_pairing(self.selected_provider);return self.status()
+                if name=="hub_approve":
+                    decision=a.get("approve")
+                    if type(decision) is not bool:raise runtime.Fail("Persetujuan diperlukan")
+                    self.hub.approve(self.selected_provider,runtime.string(a.get("id"),100),decision);return self.status()
+                if name=="hub_revoke":
+                    self.hub.revoke(self.selected_provider);return self.status()
+                if name=="hub_stop":
+                    if self.phase in ("active","connecting","stopping"):raise runtime.Fail("Hentikan akses proyek dahulu")
+                    self.hub.stop_event.set();return self.status()
                 if self.bridge and a.get("action")=="apply" and self.phase=="review":
                     try:
                         for label,before,after in self.changes:
@@ -257,3 +308,10 @@ def export_project():
             except BaseException:
                 Path(path).unlink(missing_ok=True)
                 raise
+
+def connection_value(kind):
+    if not _panel:raise RuntimeError("Koneksi belum siap")
+    with _panel.lock:
+        status=_panel.hub.status(_panel.selected_provider)
+        if kind not in ("url","key") or not status.get("ready"):raise RuntimeError("Koneksi belum siap")
+        return status[kind]

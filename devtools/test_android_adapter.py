@@ -100,6 +100,28 @@ with tempfile.TemporaryDirectory() as d:
     except urllib.error.HTTPError as ex:assert ex.code==400
     assert (existing/"new.js").read_text()=="external"
     call("discard")
+    # A single tunnel/credential can be reused across separate project sessions.
+    app._panel.hub.local_only=True
+    def wait_for(predicate):
+        end=time.monotonic()+8
+        while time.monotonic()<end:
+            result=call("status")
+            if predicate(result):return result
+            time.sleep(.1)
+        raise AssertionError("Panel state did not settle")
+    call("hub_connect")
+    first=wait_for(lambda d:d["hub"]["ready"])["hub"]
+    for name in ("Hub First","Hub Second"):
+        call("prepare",mode="new",name=name,parent="~/Projects")
+        call("start")
+        active=wait_for(lambda d:d["phase"]=="active")
+        assert active["hub"]["url"]==first["url"] and active["hub"]["key"]==first["key"]
+        call("stop")
+        wait_for(lambda d:d["phase"]=="review")
+        call("discard")
+    other=call("hub_select",provider="gemini")["hub"]
+    assert other["url"].rsplit("/",1)[0]==first["url"].rsplit("/",1)[0]
+    assert other["key"]!=first["key"]
     app.stop()
     app._thread.join(3)
     assert not app._thread.is_alive()

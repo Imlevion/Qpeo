@@ -78,15 +78,28 @@ public class MainActivity extends Activity {
     }
     private boolean navigate(Uri u) {
         if (loaded != null && u.toString().equals(loaded)) return false;
+        if (("qpeo://copy-url".equals(u.toString()) || "qpeo://copy-key".equals(u.toString())) && loaded != null) {
+            boolean key="qpeo://copy-key".equals(u.toString());
+            try{
+                String value=Python.getInstance().getModule("qpeo_android").callAttr("connection_value",key?"key":"url").toString();
+                ClipData clip=ClipData.newPlainText(key?"Qpeo access key":"Qpeo MCP URL",value);
+                if(key && Build.VERSION.SDK_INT>=33){
+                    PersistableBundle extra=new PersistableBundle();extra.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);clip.getDescription().setExtras(extra);
+                }
+                ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(clip);
+                Toast.makeText(this,key?"Kunci disalin. Gunakan hanya di pengaturan connector.":"URL MCP disalin.",Toast.LENGTH_SHORT).show();
+            }catch(Exception ex){Toast.makeText(this,"Koneksi belum siap.",Toast.LENGTH_SHORT).show();}
+            return true;
+        }
         if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
         if ("qpeo://export".equals(u.toString()) && loaded != null) {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"qpeo-project.zip");
             startActivityForResult(i, EXPORT); return true;
         }
-        boolean claude = "https".equals(u.getScheme()) && "claude.ai".equals(u.getHost()) && u.getPort() == -1;
+        boolean ai = "https".equals(u.getScheme()) && ("claude.ai".equals(u.getHost())||"chatgpt.com".equals(u.getHost())||"gemini.google.com".equals(u.getHost())) && u.getPort() == -1 && u.getUserInfo()==null;
         boolean preview = "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) &&
             u.getPort() > 0 && u.getPath()!=null && u.getPath().matches("/[A-Za-z0-9_-]{30,80}/index\\.html") && u.getFragment()==null;
-        if (claude || preview) {
+        if (ai || preview) {
             try { startActivity(new Intent(Intent.ACTION_VIEW,u).addCategory(Intent.CATEGORY_BROWSABLE)); }
             catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser tidak tersedia",Toast.LENGTH_LONG).show(); }
         }
@@ -98,8 +111,8 @@ public class MainActivity extends Activity {
         try { startActivityForResult(i,PICK_FOLDER); }
         catch(ActivityNotFoundException ex){Toast.makeText(this,"Pemilih folder Android tidak tersedia.",Toast.LENGTH_LONG).show();}
     }
-    @Override protected void onResume() { super.onResume(); ui.removeCallbacks(refresh); ui.post(refresh); }
-    @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
+    @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
     @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
