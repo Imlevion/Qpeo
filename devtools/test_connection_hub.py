@@ -104,6 +104,29 @@ with tempfile.TemporaryDirectory() as tmp:
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/manual123","client_secret_post",manual=True,omit_state=True)
         hub.revoke("gemini")
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/manual123","client_secret_post",manual=True,state_value="opaque+%/=_-"+"x"*8192)
+        # Actual OAuth token, chunked MCP initializer and generic content type:
+        # emulate HTTPS relay framing without touching any external account.
+        packet=json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Gemini transport fixture","version":"1"}}}).encode()
+        def framed(data,headers,token=gtokens["access_token"],provider="gemini"):
+            return req("POST",qpeo_hub.ROUTES[provider],data,token,headers)
+        for mime in ("application/json","application/octet-stream","application/json-rpc",""):
+            headers={"Content-Type":mime} if mime else {}
+            chunks=[packet[:19],packet[19:]]
+            wire=b"".join(("%x\r\n"%len(c)).encode()+c+b"\r\n" for c in chunks)+b"0\r\n\r\n"
+            # Explicit TE avoids automatic Content-Length.
+            st,h,r=framed(wire,{**headers,"Transfer-Encoding":"chunked"})
+            assert st==200 and r["result"]["protocolVersion"]=="2025-11-25",(st,r)
+            sid=h["Mcp-Session-Id"]
+            st,h,r=req("POST",qpeo_hub.ROUTES["gemini"],{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}},gtokens["access_token"],{"Mcp-Session-Id":sid,"MCP-Protocol-Version":"2025-11-25"})
+            assert st==200 and r["result"]["tools"][0]["name"]=="qpeo"
+        assert framed(packet,{"Content-Type":"application/octet-stream"})[0]==200
+        assert framed(wire,{"Content-Type":"application/json","Transfer-Encoding":"chunked","Content-Length":str(len(wire))})[0]==400
+        assert framed(b"40001\r\n",{"Content-Type":"application/json","Transfer-Encoding":"chunked"})[0]==400
+        assert framed(b"not-hex\r\n",{"Content-Type":"application/json","Transfer-Encoding":"chunked"})[0]==400
+        assert framed(packet,{"Content-Type":"text/html"})[0]==400
+        assert hub.status("gemini")["mcp_diagnostic"]=="MCP POST: HTTP 400 — Invalid content type"
+        assert framed(packet,{"Content-Type":"application/octet-stream"},ctokens["access_token"],"claude")[0]==400
+        assert framed(wire,{"Content-Type":"application/json","Transfer-Encoding":"chunked"},"wrong-token")[0]==401
         # Client secret only available locally; check both standard authentication methods.
         import base64
         secret=gem["client_secret"];cid=gem["client_id"]

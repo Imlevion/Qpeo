@@ -77,7 +77,7 @@ class Hub:
         self.manual={};self.clients={};self.pending={};self.codes={};self.access={};self.refresh={};self.windows={}
         self.provider=None;self.backend=None;self.project=None;self.idle=None
         self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
-        self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set()
+        self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set();self.diagnostics={}
     def start(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
@@ -85,7 +85,7 @@ class Hub:
                 return
             self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None;self.ready=False;self.progress="Menyiapkan server lokal…";self.transport=None;self.probe_token=secrets.token_urlsafe(32)
             self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
-            self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear()
+            self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear();self.diagnostics.clear()
             self.thread=threading.Thread(target=self.serve,daemon=True,name="qpeo-connection-hub");self.thread.start()
     def request_public(self,url,method,token=None,body=None):
         u=urlsplit(url)
@@ -239,7 +239,7 @@ class Hub:
         with self.lock:
             self.purge()
             rows=[{"id":k,"code":v["display"],"provider":PROVIDERS[p]} for k,v in self.pending.items() if v["provider"]==p and v["decision"] is None]
-            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic(),"manual_registered":p in self.manual,"credential_warning":getattr(self,"storage_error",None)}
+            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic(),"manual_registered":p in self.manual,"credential_warning":getattr(self,"storage_error",None),"mcp_diagnostic":self.diagnostics.get(p)}
     def persist_oauth(self):
         if not hasattr(self,"save_oauth") or not self.origin:return
         try:
@@ -380,10 +380,38 @@ class Hub:
                     if self.command!="HEAD":self.wfile.write(body)
                 except OSError:pass
                 self.close_connection=True
-            def body(self,typ,limit):
+            def body(self,typ,limit,gemini_json=False):
                 lengths=self.headers.get_all("Content-Length",[])
-                if len(lengths)!=1 or self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,8}",lengths[0]) or not 0<int(lengths[0])<=limit:raise ValueError("Invalid request size")
-                if self.headers.get("Content-Type","").split(";")[0].strip().lower()!=typ:raise ValueError("Invalid content type")
+                encodings=self.headers.get_all("Transfer-Encoding",[])
+                types=self.headers.get_all("Content-Type",[])
+                if len(types)>1:raise ValueError("Invalid content type")
+                mime=(types[0] if types else "").split(";")[0].strip().lower()
+                # Some authenticated MCP clients send JSON with a generic MIME
+                # type. The local JSON-RPC parser still validates the entire body.
+                if mime!=typ and not (gemini_json and mime in ("","application/octet-stream","application/json-rpc","application/jsonrequest")):
+                    raise ValueError("Invalid content type")
+                if encodings:
+                    # Reverse proxies may legitimately reframe HTTP bodies as
+                    # chunked. Reject ambiguous CL+TE, trailers and unbounded
+                    # chunks. The connection is never reused.
+                    if lengths or len(encodings)!=1 or encodings[0].strip().lower()!="chunked":
+                        raise ValueError("Invalid request size")
+                    data=bytearray()
+                    deadline=time.monotonic()+8
+                    for _ in range(4096):
+                        if time.monotonic()>deadline:raise ValueError("Request body timeout")
+                        line=self.rfile.readline(128)
+                        if not re.fullmatch(rb"[0-9a-fA-F]{1,8}\r\n",line):raise ValueError("Invalid chunk framing")
+                        n=int(line[:-2],16)
+                        if n==0:
+                            if self.rfile.readline(128)!=b"\r\n" or not data:raise ValueError("Invalid chunk framing")
+                            return bytes(data)
+                        if len(data)+n>limit:raise ValueError("Invalid request size")
+                        chunk=self.rfile.read(n)
+                        if len(chunk)!=n or self.rfile.read(2)!=b"\r\n":raise ValueError("Invalid chunk framing")
+                        data.extend(chunk)
+                    raise ValueError("Too many chunks")
+                if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,8}",lengths[0]) or not 0<int(lengths[0])<=limit:raise ValueError("Invalid request size")
                 b=self.rfile.read(int(lengths[0]))
                 if len(b)!=int(lengths[0]):raise ValueError("Incomplete request")
                 return b
@@ -425,7 +453,8 @@ class Hub:
                         backend=hub.backend if not probe and hub.provider==p and hub.project and hub.project.deadline>time.monotonic() else hub.idle
                         if not backend:self.reply(503,{"error":"No local backend"});return
                         if self.command not in ("POST","GET","DELETE"):self.reply(405,headers={"Allow":"POST, GET, DELETE"});return
-                        b=self.body("application/json",hub.runtime.MAX_REQUEST) if self.command=="POST" else None
+                        if self.command=="POST" and not probe:self.diag_provider=p
+                        b=self.body("application/json",hub.runtime.MAX_REQUEST,gemini_json=p=="gemini" and not probe) if self.command=="POST" else None
                         if probe:
                             packet=json.loads(b)
                             if not isinstance(packet,dict) or packet.get("method")!="initialize":self.reply(403,{"error":"Probe only"});return
@@ -434,13 +463,25 @@ class Hub:
                             values=self.headers.get_all(name,[])
                             if len(values)>1:raise ValueError("Duplicate header")
                             if values:forwarded[name]=values[0]
+                        if b is not None:forwarded["Content-Type"]="application/json"
                         c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=12)
                         try:
                             c.request(self.command,"/mcp",body=b,headers=forwarded)
                             r=c.getresponse();data=r.read(65537)
                             if len(data)>65536:raise ValueError("Response too large")
                             headers={k:v for k,v in r.getheaders() if k.lower() in ("mcp-session-id","allow")}
-                            if not probe and r.status in (200,202) and self.command=="POST":hub.checked.add(p)
+                            if not probe and self.command=="POST":
+                                # Never store request strings, IDs, headers or tool data.
+                                reason=""
+                                if r.status==400:
+                                    try:
+                                        err=json.loads(data).get("error",{})
+                                        msg=err.get("message","") if isinstance(err,dict) else ""
+                                        safe={"Parse error","Invalid request","Protocol version required","New initialization requires no session","Unsupported protocol version","Initialize first; session required","Protocol version mismatch","Request required","HeaderMismatch","Client capabilities required"}
+                                        if msg in safe:reason=" — "+msg
+                                    except (ValueError,TypeError,AttributeError):pass
+                                hub.diagnostics[p]="MCP POST: HTTP "+str(r.status)+reason
+                                if r.status in (200,202):hub.checked.add(p)
                             self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
                         finally:c.close()
                         return
@@ -478,6 +519,12 @@ class Hub:
                     self.reply(404,{"error":"Not found"})
             def handle_safe(self):
                 try:self.dispatch()
-                except (ValueError,TypeError,UnicodeError,OSError,http.client.HTTPException,RecursionError) as ex:self.reply(400,{"error":"invalid_request","error_description":str(ex)[:120]})
+                except (ValueError,TypeError,UnicodeError,OSError,http.client.HTTPException,RecursionError) as ex:
+                    p=getattr(self,"diag_provider",None)
+                    if p:
+                        reason=str(ex)
+                        safe={"Invalid request size","Invalid content type","Incomplete request","Invalid chunk framing","Request body timeout","Too many chunks","Duplicate header","Response too large"}
+                        with hub.lock:hub.diagnostics[p]="MCP POST: HTTP 400 — "+(reason if reason in safe else "Transport error")
+                    self.reply(400,{"error":"invalid_request","error_description":str(ex)[:120]})
             do_GET=do_POST=do_DELETE=do_OPTIONS=do_HEAD=handle_safe
         return Handler

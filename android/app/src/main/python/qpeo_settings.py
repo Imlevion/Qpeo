@@ -18,7 +18,7 @@ MANUAL="""<details id="manualOAuth" hidden style="margin-top:14px"><summary>Manu
 <button id="createOAuth" class="wide" type="button">Create OAuth credentials</button>
 <div id="manualCredentials" hidden><p id="manualReady">Credentials ready. Use the buttons below.</p>
 <div class="row"><button id="copyClientID" type="button">Copy Client ID</button><button id="copyClientSecret" type="button">Copy Client Secret</button></div></div>
-<p id="oauthWarning" class="notice" hidden></p></details>"""
+<p id="oauthWarning" class="notice" hidden></p><p id="mcpDiagnostic" class="notice" hidden></p></details>"""
 SCRIPT=r"""
 let firstSettings=true,launchAI=false,awaitingLogin=false,lastOAuthProvider=null;
 function drawSettings(d){
@@ -34,6 +34,7 @@ function drawSettings(d){
  if(lastOAuthProvider!==h.provider){$('manualRedirect').value='';$('manualOAuth').open=false;lastOAuthProvider=h.provider;}
  $('manualCredentials').hidden=!h.manual_registered;
  $('oauthWarning').hidden=!h.credential_warning;text('oauthWarning',h.credential_warning);
+ $('mcpDiagnostic').hidden=!h.mcp_diagnostic;text('mcpDiagnostic',h.mcp_diagnostic);
  if(!showManual)$('manualOAuth').open=false;
  text('accountState',m.configured?'Authtoken saved on this phone':'No account connected');
  $('token').disabled=d.hub.running;
