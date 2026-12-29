@@ -18,7 +18,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-PROVIDERS = {"claude":"Claude", "chatgpt":"ChatGPT", "gemini":"Gemini", "custom":"MCP lain"}
+PROVIDERS = {"claude":"Claude", "chatgpt":"ChatGPT", "gemini":"Gemini", "custom":"Other MCP"}
 OAUTH = {"claude", "chatgpt", "gemini"}
 ROUTES = {"claude":"/mcp", "chatgpt":"/chatgpt/mcp", "gemini":"/gemini/mcp", "custom":"/custom/mcp"}
 ORIGINS = {"claude":"https://claude.ai","chatgpt":"https://chatgpt.com","gemini":"https://gemini.google.com"}
@@ -155,6 +155,39 @@ class Hub:
             self.terminate_child()
             with self.lock:self.origin=None;self.public_host=None
         if not self.stop_event.is_set():raise RuntimeError("MCP publik belum bisa dijangkau: "+last+". Coba jaringan lain atau siapkan koneksi lagi.")
+    def connect_account(self,root):
+        import selectors
+        token=self.credential()
+        if not token:raise RuntimeError("Sign in to ngrok in Settings first.")
+        binary=os.environ["QPEO_ANDROID_TUNNEL_BINARY"]
+        if Path(binary).name!="libqpeorelay.so" or not Path(binary).is_absolute():raise RuntimeError("Missing relay")
+        self.transport="ngrok"
+        self.progress="Connecting to ngrok…"
+        self.child=subprocess.Popen([binary,str(self.http.server_port)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        self.child.stdin.write(token.encode()+b"\n");self.child.stdin.close()
+        del token
+        deadline=time.monotonic()+25
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.child.stdout,selectors.EVENT_READ)
+            while not self.stop_event.is_set():
+                if time.monotonic()>deadline:raise RuntimeError("ngrok connection timed out. Check network access.")
+                if not selector.select(.25):continue
+                host=self.child.stdout.readline(256).decode("ascii").strip()
+                if not re.fullmatch(r"[a-z0-9-]+\.ngrok(?:-free)?\.(?:dev|app|io)",host):
+                    code=host if re.fullmatch("ERR_NGROK_[0-9]+",host) else ""
+                    raise RuntimeError("ngrok unavailable. Check your authtoken and active endpoints. "+code)
+                with self.lock:self.public_host=host;self.origin="https://"+host
+                self.progress="Checking public MCP…"
+                for attempt in range(2):
+                    if self.stop_event.is_set():return
+                    try:
+                        self.probe_mcp(self.target)
+                        with self.lock:
+                            self.ready=True;self.progress="Public MCP verified";self.probe_token=secrets.token_urlsafe(32)
+                        return
+                    except Exception as ex:
+                        if attempt:raise RuntimeError("MCP check failed. "+(str(ex)[:100] if isinstance(ex,RuntimeError) else type(ex).__name__)) from None
+                        self.stop_event.wait(1)
     def serve(self):
         try:
             self.temp=tempfile.TemporaryDirectory(prefix="qpeo-hub-")
@@ -163,9 +196,10 @@ class Hub:
             self.http_thread=threading.Thread(target=self.http.serve_forever,kwargs={"poll_interval":.2},daemon=True);self.http_thread.start()
             if self.local_only:
                 with self.lock:self.origin=f"http://127.0.0.1:{self.http.server_port}";self.ready=True;self.progress="MCP lokal siap"
+            elif hasattr(self,"credential"):self.connect_account(root)
             else:self.connect_public(root,self.runtime.tunnel_binary(False))
             while not self.stop_event.wait(.25):
-                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel terputus. Siapkan koneksi lagi.")
+                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel disconnected. Reconnect in Settings.")
         except Exception as ex:self.error=str(ex)[:180]
         finally:
             with self.lock:

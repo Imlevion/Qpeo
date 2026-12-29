@@ -47,7 +47,7 @@ jobs:
       - name: Verify and prepare release signing input
         run: |
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          unzip -l "$apk" | grep 'lib/arm64-v8a/libcloudflared.so'
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libqpeorelay.so'
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > APKINFO.txt
           grep "package: name='id.qpeo.app'" APKINFO.txt
@@ -65,28 +65,3 @@ jobs:
             APKINFO.txt
             SHA256SUMS
           if-no-files-found: error
-  public-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Build pinned Linux tunnel for disposable network smoke
-        run: |
-          tmp=$(mktemp -d)
-          curl --fail --location --retry 3 --proto '=https' https://github.com/cloudflare/cloudflared/archive/refs/tags/2026.12.2.tar.gz -o "$tmp/source.tar.gz"
-          echo "e3d378cd68010c3f911b9ca33b3b3ea434de21ad5b0863ed5ceecaa311247a4a  $tmp/source.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/source.tar.gz" -C "$tmp"
-          mkdir -p "$RUNNER_TEMP/qpeo-smoke"
-          cd "$tmp/cloudflared-2026.12.2"
-          go build -trimpath -ldflags="-s -w -X main.Version=2026.12.2" -o "$RUNNER_TEMP/qpeo-smoke/cloudflared" ./cmd/cloudflared
-          echo "$RUNNER_TEMP/qpeo-smoke" >> "$GITHUB_PATH"
-      - name: Live public MCP round trip (no project and no AI)
-        run: python devtools/test_public_tunnel.py

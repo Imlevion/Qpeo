@@ -56,7 +56,7 @@ public final class PublicProbe {
         .callTimeout(20,TimeUnit.SECONDS).build();
     public static String request(String address, String method, String token, String body) throws Exception {
         HttpUrl url=HttpUrl.get(address);
-        if(!"https".equals(url.scheme()) || !url.host().matches(HOST)
+        if(!"https".equals(url.scheme()) || !url.host().matches(HOST) && !url.host().matches("[a-z0-9-]+[.]ngrok(-free)?[.](dev|app|io)")
                 || url.port()!=443 || !url.username().isEmpty() || !url.password().isEmpty()
                 || url.fragment()!=null || url.query()!=null
                 || !("GET".equals(method)||"POST".equals(method)))throw new IllegalArgumentException("Invalid MCP probe");

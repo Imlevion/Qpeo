@@ -26,26 +26,26 @@ public class QpeoService extends Service {
         if (started) return START_NOT_STICKY;
         started = true; url = null; error = null;
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("runtime", "Qpeo lokal", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("runtime", "Qpeo local", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, QpeoService.class).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(this, "runtime")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Qpeo berjalan")
-                .setContentText("Akses proyek lokal • ketuk untuk membuka")
+                .setContentTitle("Qpeo is running")
+                .setContentText("Local workspace • tap to open")
                 .setContentIntent(open).setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, "Hentikan", stop).build()).build();
+                .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build();
         startForeground(NOTICE, notification);
         worker.execute(() -> {
             try {
                 if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
                 adapter = Python.getInstance().getModule("qpeo_android");
                 if (stopping) return;
-                String tunnel = new File(getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath();
+                String tunnel = new File(getApplicationInfo().nativeLibraryDir, "libqpeorelay.so").getAbsolutePath();
                 url = adapter.callAttr("start", getFilesDir()+"/home", getCacheDir().getAbsolutePath(), tunnel, getApplicationContext()).toString();
                 while (!stopping && adapter.callAttr("running").toBoolean()) Thread.sleep(500);
             } catch (Exception ex) {
-                error = "Runtime Qpeo tidak dapat dimulai. " + ex.getClass().getSimpleName();
+                error = "Qpeo could not start. " + ex.getClass().getSimpleName();
             } finally {
                 if (adapter != null) try { adapter.callAttr("stop_and_wait"); } catch (Exception ignored) {}
                 url = null;

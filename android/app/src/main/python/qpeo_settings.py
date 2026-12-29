@@ -1,0 +1,200 @@
+"""Android-specific panel controls. Credentials only enter through native UI."""
+_original=None
+SETTINGS="""<details id="settings" class="panel" style="margin:0 0 16px">
+<summary style="font-size:17px;font-weight:600">Settings &amp; device</summary>
+<h2>ngrok account</h2><p id="accountState"></p>
+<p>Sign in, copy your authtoken, then return here. Only paste it into the secure Android dialog. ngrok handles HTTPS traffic and can see shared data.</p>
+<div class="row"><button type="button" id="login">Sign in</button><button type="button" id="token">Manage token</button></div>
+<label for="lang">Language</label><select id="lang"><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>
+<label class="check"><input type="checkbox" id="auto">Open AI setup after connecting</label>
+<label class="check"><input type="checkbox" id="safe">Start projects read-only</label>
+<button id="savePrefs" class="wide">Save settings</button>
+<h2>This device</h2><div id="deviceInfo" style="white-space:pre-line;line-height:1.7"></div>
+<p>Files and tools run on this phone. Your AI provider runs the model.</p>
+</details>"""
+SCRIPT=r"""
+let firstSettings=true,launchAI=false,awaitingLogin=false;
+function drawSettings(d){
+ const m=d.device,p=d.prefs;
+ if(!m||!p)return;
+ if(firstSettings){
+  firstSettings=false;$('lang').value=p.language;$('auto').checked=p.auto;$('safe').checked=p.readOnly;
+  $('readonly').checked=p.readOnly;
+ }
+ text('s2',d.hub.label);
+ text('accountState',m.configured?'Authtoken saved on this phone':'No account connected');
+ $('token').disabled=d.hub.running;
+ text('deviceInfo',m.model+' · Android '+m.android+'\n'+m.cores+' CPU cores available\n'+m.available+' / '+m.total+' MiB RAM available\n'+(m.free/1024).toFixed(1)+' GiB free in app storage');
+ if(d.hub.error)launchAI=false;
+ if(d.hub.ready&&launchAI){
+  launchAI=false;
+  if(p.auto&&d.hub.provider!=='custom'){
+   location.href='qpeo://copy-url';
+   const destination=$('hubOpen').href;
+   setTimeout(()=>{location.href=destination},400);
+  }
+ }
+}
+$('login').onclick=()=>{awaitingLogin=true;location.href='qpeo://account'};
+$('token').onclick=()=>{if(!current.hub.running)location.href='qpeo://token'};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&awaitingLogin){awaitingLogin=false;$('settings').open=true;$('token').focus()}});
+async function accountSaved(saved){await refresh();if(saved){$('settings').open=false;connectAI()}}
+function connectAI(){
+ if(!current?.device?.configured){$('settings').open=true;$('login').click();return}
+ launchAI=true;act('hub_connect').then(ok=>{if(!ok)launchAI=false});
+}
+$('savePrefs').onclick=async()=>{
+ const language=$('lang').value,changed=language!==current.prefs.language;
+ if(await act('settings',{language,auto:$('auto').checked,readOnly:$('safe').checked})){
+  $('readonly').checked=$('safe').checked;$('settings').open=false;
+  if(changed)location.reload()
+ }
+};
+setInterval(()=>{if($('settings').open&&!document.hidden&&!pollTimer)refresh()},2500);
+"""
+EN="""Tahapan proyek|Project steps
+Tinjau hasil AI.|Review changes
+Tinjau|Review
+Simpan ke proyek|Save to project
+Simpan perubahan yang ditinjau ke folder asli?|Save these changes to the original folder?
+Simpan|Save
+Koneksi AI|AI connection
+Pilih AI, lalu siapkan koneksi.|Connect your ngrok account to set up MCP.
+Pilih AI|Choose AI
+MCP lain|Other MCP
+Siapkan koneksi|Connect
+Siapkan OAuth|Pair again
+URL MCP|MCP URL
+Kunci akses lokal (Bearer)|Local access key (Bearer)
+Buka chat|Open chat
+Opsi koneksi|Connection options
+URL tetap selama tunnel berjalan. Hanya AI yang dipilih mendapat proyek aktif. Chat lama yang memakai koneksi sama dapat mengakses proyek aktif jika tool diizinkan.|Only the selected AI gets project access. Older chats with permission on the same connector may also access the active project.
+Cabut izin AI ini? Connector perlu dihubungkan ulang.|Revoke access and require pairing again?
+Cabut izin AI|Revoke access
+Tutup tunnel? URL konektor akan berubah saat dibuka lagi.|Close the tunnel? You may need to authorize your connector again.
+Tutup tunnel|Disconnect
+Kerjakan proyek baru.|Your workspace
+Pilih folder yang ingin AI kerjakan. File tetap di HP.|Choose a local folder for your project.
+Buat proyek|New project
+Folder yang ada|Existing folder
+Nama proyek|Project name
+contoh: ruang-bermain|Example: night-market
+Lokasi penyimpanan|Save location
+Projects (disarankan)|Projects (recommended)
+Ubah|Change
+Folder proyek dibuat otomatis di sini.|A new project folder will be created here.
+Folder proyek|Project folder
+Pilih folder proyek terlebih dahulu.|Select a project folder first.
+Pilih folder dari daftar, tanpa mengetik path.|Choose a folder below.
+Pilih folder proyek yang sudah ada.|Choose an existing project folder.
+Pilih folder ini|Use this folder
+Pilih folder|Choose folder
+Jelajahi|Browse
+Pengaturan lanjutan|Advanced options
+Path manual (opsional)|Custom path (optional)
+Gunakan|Use
+Penyimpanan snapshot (MiB)|Snapshot budget (MiB)
+Hanya baca; jangan izinkan AI membuat atau mengedit file|Read only · block AI edits and new files
+File tertentu (opsional, satu path per baris)|Selected files (optional, one path per line)
+Lanjutkan|Continue
+Pilih lokasi ini|Use this location
+Pilih lokasi.|Choose location
+Pilih tempat menyimpan proyek baru.|Choose where to save your project.
+Naik|Up
+Folder ini kosong.|This folder is empty.
+Lihat folder berikutnya|More folders
+Kembali|Back
+Siap dihubungkan.|Ready to connect
+Lihat daftar file|View files
+Hanya sumber terpilih yang dibagikan saat diminta AI melalui relay HTTPS. Perubahan tidak menyentuh folder asli sebelum lu menyetujuinya.|Selected content is shared with the AI through ngrok on request. Review edits before saving to the original folder.
+Batalkan koneksi|Cancel connection
+Batal|Cancel
+Hubungkan Claude|Connect AI
+Menghubungkan|Connecting
+Menunggu koneksi sementara. Biarkan Termux berjalan.|Waiting for the secure connection. Qpeo runs in the background.
+Kerjakan proyek langsung di Claude. Kalau sudah, kembali ke sini.|Continue in your AI chat. Return here to review edits.
+Hentikan dan tinjau perubahan|Stop and review
+Menutup koneksi|Disconnecting
+Menutup|Closing
+Menunggu panggilan terakhir selesai agar file bisa ditinjau.|Finishing the last tool call.
+Lihat bagian berikutnya|Show more
+Buang perubahan|Discard changes
+Proyek tersimpan.|Project saved
+Buka hasil web|Preview website
+Buka preview lokal|Open preview
+Proyek berikutnya|Next project
+HP lokal|On device
+Tutup Qpeo? Perubahan yang belum disimpan dibuang.|Close Qpeo and discard unsaved changes?
+Tutup Qpeo|Close Qpeo
+Koneksi lokal gagal|Local connection failed
+Menyiapkan tunnel lokal|Starting tunnel
+MCP terverifikasi oleh panggilan masuk.|AI connected successfully.
+MCP publik sudah merespons. Tambahkan connector pada AI pilihan.|Public MCP verified. Add the connector in your AI settings.
+Tambahkan URL MCP. Pilih OAuth otomatis (DCR) atau API key / Authorization: Bearer. Jika OAuth, cocokkan kode dan setujui di Qpeo.|Add the MCP URL. Use automatic OAuth or Bearer authentication. For OAuth, match the code in Qpeo.
+Tambahkan URL MCP sebagai custom connector (OAuth). Setelah AI membuka halaman izin, cocokkan kode dan setujui di Qpeo.|Add the MCP URL using OAuth. Match the code and approve in Qpeo.
+Tambahkan URL MCP sebagai custom connector. Pilih API key / Authorization: Bearer, lalu gunakan kunci Qpeo. Ini bukan API key model.|Add the MCP URL with the Qpeo Bearer key. Keep your ngrok token private.
+Permintaan |Request from 
+ · kode | · code 
+Izinkan|Allow
+Cocokkan kode |Match code 
+ dengan halaman OAuth.| with the OAuth page.
+Tolak|Deny
+proyek aktif|active project
+Aktifkan proyek|Activate project
+ · aktif| · active
+Lokal|Local
+Folder terakhir dan Projects|Recent folders
+File yang terpilih untuk dibaca AI.|Files selected for AI access.
+Folder kosong. AI bisa membuat source baru.|Empty folder. AI can create new files if editing is enabled.
+Belum ada file|No files yet
+ panggilan| calls
+ file akan berubah. Buka tiap file untuk melihat diff.| files changed. Tap a file to review.
+Tidak ada perubahan untuk disimpan.|No changes to save.
+Baru|New
+Perubahan dikembalikan.|Changes restored.
+Sebagian perubahan diterapkan.|Partially saved.
+Sesi selesai.|Session ended
+ file disimpan dan diverifikasi.| files saved and verified.
+Perubahan sebagian: |Partial changes: 
+periksa backup.|check backup.
+Rollback selesai.|Rollback complete.
+Folder asli tidak diubah.|Original folder unchanged.
+Proyek baru akan dibuat di lokasi ini.|Your project will be created here.
+Kembalikan perubahan dari backup? File yang sudah berubah setelahnya tidak akan ditimpa.|Restore backup? Files edited later will be preserved.
+Salin|Copy
+Buka|Open"""
+ID="""Settings &amp; device|Pengaturan &amp; perangkat
+ngrok account|Akun ngrok
+Sign in, copy your authtoken, then return here. Only paste it into the secure Android dialog. ngrok handles HTTPS traffic and can see shared data.|Masuk, salin authtoken, lalu kembali. Tempel hanya di dialog Android. ngrok menangani HTTPS dan dapat melihat data yang dibagikan.
+Sign in|Masuk
+Manage token|Kelola token
+Language|Bahasa
+Open AI setup after connecting|Buka pengaturan AI setelah tersambung
+Start projects read-only|Mulai proyek dalam mode baca saja
+Save settings|Simpan pengaturan
+This device|Perangkat ini
+Files and tools run on this phone. Your AI provider runs the model.|File dan alat diproses di HP ini. Model berjalan di penyedia AI.
+Authtoken saved on this phone|Authtoken tersimpan di HP
+No account connected|Akun belum terhubung
+CPU cores available|inti CPU tersedia
+MiB RAM available|MiB RAM tersedia
+GiB free in app storage|GiB kosong di penyimpanan aplikasi"""
+def translate(s,table):
+    for row in sorted(table.splitlines(),key=lambda line:-len(line.split('|')[0])):
+        a,b=row.split('|');s=s.replace(a,b)
+    return s
+
+def panel_html(original,language):
+    global _original
+    if _original is None:_original=original
+    s=_original.replace('>Claude</div>','>AI</div>').replace('target="_blank"','target="_self"')
+    s=s.replace('https://chatgpt.com/plugins','https://chatgpt.com').replace('https://gemini.google.com/apps','https://gemini.google.com')
+    s=s.replace("if(d.notice)message(d.notice);","if(d.notice)message(d.notice);")
+    s=s.replace("if(phase==='idle'&&changed)", "drawSettings(d);if(phase==='idle'&&changed)")
+    s=s.replace("()=>act('hub_connect')","connectAI")
+    s=s.replace("if(!secret)message",SCRIPT+"\nif(!secret)message")
+    s=s.replace('<div class="stagebar"',SETTINGS+'<div class="stagebar"')
+    s=s.replace('Tutup tunnel? URL konektor akan berubah saat dibuka lagi.','Tutup tunnel? URL konektor akan berubah saat dibuka lagi.' if language=='en' else 'Tutup tunnel? Koneksi mungkin perlu izin ulang.')
+    if language=='en':s=translate(s,EN).replace('lang="id"','lang="en"')
+    else:s=translate(s,ID)
+    return s

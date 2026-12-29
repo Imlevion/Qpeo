@@ -49,6 +49,9 @@ def start(home, cache, tunnel, context=None):
             value=json.loads((runtime.BASE/"android-folders.json").read_text())
             if isinstance(value,dict):_links=value
         except (OSError,ValueError):pass
+        if context is not None:
+            from qpeo_settings import panel_html
+            runtime.PANEL_HTML=panel_html(runtime.PANEL_HTML,preferences()["language"])
         _panel = panel = make_panel(runtime)
         _http, _url = runtime.panel_server(panel)
         http = _http
@@ -136,6 +139,24 @@ def refresh_mirror(runtime, root, bridge, scope):
         if stage.exists():shutil.rmtree(stage)
 
 
+def preferences():
+    default={"language":"en","auto":True,"readOnly":False,"provider":"claude"}
+    try:
+        data=json.loads((_home/".qpeo-local"/"preferences.json").read_text())
+        if isinstance(data,dict):default.update(data)
+    except (OSError,ValueError):pass
+    return default
+
+def device():
+    if _context is None:return {}
+    from java import jclass
+    return json.loads(str(jclass("id.qpeo.local.Device").stats(_context)))
+
+def credential():
+    from java import jclass
+    try:return str(jclass("id.qpeo.local.Device").read(_context))
+    except Exception:raise RuntimeError("Unlock your phone or replace your ngrok token.") from None
+
 def make_panel(runtime):
     from qpeo_hub import Hub, PROVIDERS
     class AndroidPanel(runtime.LocalPanel):
@@ -147,9 +168,18 @@ def make_panel(runtime):
                 from java import jclass
                 result=json.loads(str(jclass("id.qpeo.local.PublicProbe").request(url,method,token or "",body or "")))
                 return result["status"],result["headers"],result["body"]
-            self.hub=Hub(runtime,probe=probe if _context is not None else None);self.selected_provider="claude"
+            self.hub=Hub(runtime,probe=probe if _context is not None else None);self.prefs=preferences();self.selected_provider=self.prefs["provider"]
+            if _context is not None:
+                self.hub.credential=credential
+                self.hub.target=self.selected_provider
+        def persist(self):
+            self.prefs["provider"]=self.selected_provider
+            path=runtime.BASE/"preferences.json"
+            tmp=path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.prefs));tmp.replace(path)
         def status(self):
             d=super().status()
+            d["device"]=device();d["prefs"]=self.prefs
             d["hub"]=self.hub.status(self.selected_provider)
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             for row in d.get("recent",[]):
@@ -157,6 +187,11 @@ def make_panel(runtime):
             return d
         def prepare(self,a):
             if self.phase!="idle":raise runtime.Fail("Selesaikan proyek dahulu")
+            stats=device()
+            if stats:
+                if stats["low"] or stats["free"]<64:raise runtime.Fail("Low memory or storage. Free resources before opening a project.")
+                budget=max(1,min(512,stats["available"]//8,stats["free"]//4))
+                a=dict(a,scope=min(runtime.integer(a.get("scope",64),1,512),budget))
             mode=a.get("mode")
             raw=a.get("path") if mode=="existing" else a.get("parent")
             given=Path(str(raw or "~/Projects")).expanduser().resolve()
@@ -175,6 +210,8 @@ def make_panel(runtime):
             super().prepare(a)
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
+            if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in Settings first.")
+            self.hub.target=self.selected_provider
             self.hub.start()
             self.stop_event=threading.Event();self.phase="connecting";self.notice=""
             project=self.project;provider=self.selected_provider;stop=self.stop_event
@@ -209,11 +246,19 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="settings":
+                    lang=a.get("language")
+                    if lang not in ("en","id") or any(type(a.get(k)) is not bool for k in ("auto","readOnly")):raise runtime.Fail("Invalid settings")
+                    self.prefs.update(language=lang,auto=a["auto"],readOnly=a["readOnly"]);self.persist()
+                    from qpeo_settings import panel_html
+                    runtime.PANEL_HTML=panel_html(runtime.PANEL_HTML,lang)
+                    return self.status()
                 if name=="hub_select":
                     p=a.get("provider")
                     if p not in PROVIDERS or self.phase in ("active","connecting","stopping"):raise runtime.Fail("Selesaikan proyek aktif sebelum mengganti AI")
-                    self.selected_provider=p;return self.status()
+                    self.selected_provider=p;self.hub.target=p;self.persist();return self.status()
                 if name=="hub_connect":
+                    self.hub.target=self.selected_provider
                     self.hub.start();self.hub.allow_pairing(self.selected_provider);return self.status()
                 if name=="hub_approve":
                     decision=a.get("approve")

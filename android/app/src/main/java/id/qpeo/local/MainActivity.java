@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
             } else if (endpoint == null && !QpeoService.started) {
                 loaded = null; view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
                 launch.setVisibility(android.view.View.VISIBLE);
-                status.setText(QpeoService.error == null ? "Qpeo lokal siap dibuka." : QpeoService.error);
+                status.setText(QpeoService.error == null ? "Qpeo is ready." : QpeoService.error);
             }
             ui.postDelayed(this, 500);
         }
@@ -53,8 +53,8 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
-        status = new TextView(this); status.setTextColor(Color.WHITE); status.setPadding(24,24,24,24); status.setText("Membuka Qpeo lokal…"); root.addView(status);
-        launch = new Button(this); launch.setText("Buka Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
+        status = new TextView(this); status.setTextColor(Color.WHITE); status.setPadding(24,24,24,24); status.setText("Opening Qpeo…"); root.addView(status);
+        launch = new Button(this); launch.setText("Open Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false); settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
     }
     private void startRuntime() {
         if (QpeoService.started) return;
-        status.setText("Membuka Qpeo lokal…"); launch.setVisibility(android.view.View.GONE);
+        status.setText("Opening Qpeo…"); launch.setVisibility(android.view.View.GONE);
         startForegroundService(new Intent(this,QpeoService.class));
     }
     private boolean navigate(Uri u) {
@@ -87,8 +87,32 @@ public class MainActivity extends Activity {
                     PersistableBundle extra=new PersistableBundle();extra.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);clip.getDescription().setExtras(extra);
                 }
                 ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(clip);
-                Toast.makeText(this,key?"Kunci disalin. Gunakan hanya di pengaturan connector.":"URL MCP disalin.",Toast.LENGTH_SHORT).show();
-            }catch(Exception ex){Toast.makeText(this,"Koneksi belum siap.",Toast.LENGTH_SHORT).show();}
+                Toast.makeText(this,key?"Key copied. Only paste in connector settings.":"MCP URL copied.",Toast.LENGTH_SHORT).show();
+            }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
+            return true;
+        }
+        if ("qpeo://account".equals(u.toString()) && loaded!=null) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://dashboard.ngrok.com/get-started/your-authtoken"))); }
+            catch(ActivityNotFoundException ex){Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show();}
+            return true;
+        }
+        if ("qpeo://token".equals(u.toString()) && loaded!=null) {
+            EditText input=new EditText(this);
+            input.setHint("ngrok authtoken");
+            input.setInputType(129);input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            input.setSaveEnabled(false);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ngrok account")
+                .setMessage("Paste your ngrok authtoken here. It stays encrypted on this device. Close your tunnel before changing accounts.")
+                .setView(input).setPositiveButton("Save",null).setNegativeButton("Cancel",null)
+                .setNeutralButton("Forget",null).create();
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+            dialog.getButton(-1).setOnClickListener(v->{
+                String value=input.getText().toString().trim();
+                if(!value.matches("[A-Za-z0-9._~-]{20,512}")){input.setError("Paste only the authtoken");return;}
+                saveToken(value,dialog);
+            });
+            dialog.getButton(-3).setOnClickListener(v->saveToken("",dialog));
             return true;
         }
         if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
@@ -101,15 +125,21 @@ public class MainActivity extends Activity {
             u.getPort() > 0 && u.getPath()!=null && u.getPath().matches("/[A-Za-z0-9_-]{30,80}/index\\.html") && u.getFragment()==null;
         if (ai || preview) {
             try { startActivity(new Intent(Intent.ACTION_VIEW,u).addCategory(Intent.CATEGORY_BROWSABLE)); }
-            catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser tidak tersedia",Toast.LENGTH_LONG).show(); }
+            catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show(); }
         }
         return true;
+    }
+    private void saveToken(String value,AlertDialog dialog){
+        try{
+            Device.save(this,value);dialog.dismiss();
+            view.evaluateJavascript("accountSaved(" + (!value.isEmpty()) + ")",null);
+        }catch(Exception e){Toast.makeText(this,"Could not update Android Keystore",Toast.LENGTH_LONG).show();}
     }
     private void requestStorage() {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try { startActivityForResult(i,PICK_FOLDER); }
-        catch(ActivityNotFoundException ex){Toast.makeText(this,"Pemilih folder Android tidak tersedia.",Toast.LENGTH_LONG).show();}
+        catch(ActivityNotFoundException ex){Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
     }
     @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
@@ -131,9 +161,9 @@ public class MainActivity extends Activity {
                         JSONObject selected=new JSONObject(json);
                         String js="androidStorageReady("+JSONObject.quote(selected.getString("path"))+","+JSONObject.quote(selected.getString("label"))+")";
                         runOnUiThread(()->{if(loaded!=null)view.evaluateJavascript(js,null);});
-                    }catch(Exception ex){runOnUiThread(()->Toast.makeText(this,"Folder tidak dapat dipilih. Pilih folder proyek lokal.",Toast.LENGTH_LONG).show());}
+                    }catch(Exception ex){runOnUiThread(()->Toast.makeText(this,"Choose a local project folder.",Toast.LENGTH_LONG).show());}
                 });
-            }catch(Exception ex){Toast.makeText(this,"Pilih folder lokal dengan izin baca dan tulis.",Toast.LENGTH_LONG).show();}
+            }catch(Exception ex){Toast.makeText(this,"Choose a local folder with read and write access.",Toast.LENGTH_LONG).show();}
             return;
         }
         if (request!=EXPORT || result!=RESULT_OK || data==null || data.getData()==null) return;
@@ -147,9 +177,9 @@ public class MainActivity extends Activity {
                     byte[] buffer=new byte[65536]; int count;
                     while ((count=input.read(buffer))!=-1) output.write(buffer,0,count);
                 }
-                runOnUiThread(() -> Toast.makeText(this,"Proyek diekspor",Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> Toast.makeText(this,"Project exported",Toast.LENGTH_LONG).show());
             } catch (Exception ex) {
-                runOnUiThread(() -> Toast.makeText(this,"Simpan proyek terlebih dahulu atau pilih lokasi lain.",Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> Toast.makeText(this,"Save the project first or choose another location.",Toast.LENGTH_LONG).show());
             } finally { if (zip!=null) zip.delete(); }
         });
     }
