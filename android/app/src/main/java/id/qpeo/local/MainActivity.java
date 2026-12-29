@@ -78,11 +78,12 @@ public class MainActivity extends Activity {
     }
     private boolean navigate(Uri u) {
         if (loaded != null && u.toString().equals(loaded)) return false;
-        if (("qpeo://copy-url".equals(u.toString()) || "qpeo://copy-key".equals(u.toString())) && loaded != null) {
-            boolean key="qpeo://copy-key".equals(u.toString());
+        if (("qpeo://copy-url".equals(u.toString()) || "qpeo://copy-key".equals(u.toString()) || "qpeo://copy-client-id".equals(u.toString()) || "qpeo://copy-client-secret".equals(u.toString())) && loaded != null) {
+            boolean key=!"qpeo://copy-url".equals(u.toString());
+            String kind="qpeo://copy-client-id".equals(u.toString())?"client_id":"qpeo://copy-client-secret".equals(u.toString())?"client_secret":key?"key":"url";
             try{
-                String value=Python.getInstance().getModule("qpeo_android").callAttr("connection_value",key?"key":"url").toString();
-                ClipData clip=ClipData.newPlainText(key?"Qpeo access key":"Qpeo MCP URL",value);
+                String value=Python.getInstance().getModule("qpeo_android").callAttr("connection_value",kind).toString();
+                ClipData clip=ClipData.newPlainText("Qpeo "+kind,value);
                 if(key && Build.VERSION.SDK_INT>=33){
                     PersistableBundle extra=new PersistableBundle();extra.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);clip.getDescription().setExtras(extra);
                 }

@@ -74,7 +74,7 @@ class Hub:
         self.runtime=runtime;self.local_only=local_only;self.probe=probe or self.request_public;self.attempt_seconds=attempt_seconds
         self.lock=threading.RLock()
         self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
-        self.clients={};self.pending={};self.codes={};self.access={};self.refresh={};self.windows={}
+        self.manual={};self.clients={};self.pending={};self.codes={};self.access={};self.refresh={};self.windows={}
         self.provider=None;self.backend=None;self.project=None;self.idle=None
         self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
         self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set()
@@ -85,7 +85,7 @@ class Hub:
                 return
             self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None;self.ready=False;self.progress="Menyiapkan server lokal…";self.transport=None;self.probe_token=secrets.token_urlsafe(32)
             self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
-            self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear()
+            self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear()
             self.thread=threading.Thread(target=self.serve,daemon=True,name="qpeo-connection-hub");self.thread.start()
     def request_public(self,url,method,token=None,body=None):
         u=urlsplit(url)
@@ -183,7 +183,7 @@ class Hub:
                     try:
                         self.probe_mcp(self.target)
                         with self.lock:
-                            self.ready=True;self.progress="Public MCP verified";self.probe_token=secrets.token_urlsafe(32)
+                            self.restore_oauth();self.ready=True;self.progress="Public MCP verified";self.probe_token=secrets.token_urlsafe(32)
                         return
                     except Exception as ex:
                         if attempt:raise RuntimeError("MCP check failed. "+(str(ex)[:100] if isinstance(ex,RuntimeError) else type(ex).__name__)) from None
@@ -239,7 +239,49 @@ class Hub:
         with self.lock:
             self.purge()
             rows=[{"id":k,"code":v["display"],"provider":PROVIDERS[p]} for k,v in self.pending.items() if v["provider"]==p and v["decision"] is None]
-            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic()}
+            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic(),"manual_registered":p in self.manual,"credential_warning":getattr(self,"storage_error",None)}
+    def persist_oauth(self):
+        if not hasattr(self,"save_oauth") or not self.origin:return
+        try:
+            now=time.monotonic();wall=time.time()
+            tables={name:{k:{**v,"until":wall+v["until"]-now} for k,v in getattr(self,name).items() if v["until"]>now} for name in ("access","refresh")}
+            self.save_oauth(json.dumps({"origin":self.origin,"keys":self.keys,"clients":self.clients,"manual":self.manual,**tables},separators=(",",":")))
+        except Exception as ex:
+            self.storage_error="Could not save OAuth credentials securely. Pair again after restarting."
+    def restore_oauth(self):
+        self.storage_error=None
+        if not hasattr(self,"load_oauth"):return
+        try:
+            saved=json.loads(self.load_oauth() or "{}")
+            if saved.get("origin")!=self.origin:return
+            self.keys.update(saved["keys"]);self.clients.update(saved["clients"]);self.manual.update(saved.get("manual",{}))
+            now=time.monotonic();wall=time.time()
+            for name in ("access","refresh"):
+                for k,v in saved[name].items():
+                    if v["until"]>wall and v["client"] in self.clients:
+                        getattr(self,name)[k]={**v,"until":now+min(v["until"]-wall,30*86400)}
+        except Exception:
+            self.storage_error="Saved OAuth credentials could not be loaded. Pair again if necessary."
+    def manual_client(self,p,redirect):
+        with self.lock:
+            if p not in ("gemini","chatgpt") or not self.ready or self.stop_event.is_set():raise ValueError("Connect the selected AI first")
+            if not callback_allowed(p,redirect):raise ValueError("Paste the exact redirect URI from your AI connector settings")
+            self.allow_pairing(p)
+            cid=self.manual.get(p)
+            if cid and self.clients.get(cid,{}).get("redirect")==[redirect]:return
+            if cid and self.clients.get(cid,{}).get("redirect")== (redirect,):return
+            if cid:raise ValueError("Revoke this AI before replacing its manual OAuth client")
+            if sum(c["provider"]==p for c in self.clients.values())>=16:raise ValueError("Revoke old connector first")
+            cid=secrets.token_urlsafe(24)
+            self.clients[cid]={"provider":p,"redirect":[redirect],"method":"manual_secret","secret":secrets.token_urlsafe(32)}
+            self.manual[p]=cid
+            self.persist_oauth()
+    def manual_value(self,p,kind):
+        with self.lock:
+            if not self.ready or self.stop_event.is_set():raise ValueError("Connect the selected AI first")
+            cid=self.manual.get(p)
+            if not cid or cid not in self.clients:raise ValueError("Create OAuth credentials first")
+            return cid if kind=="client_id" else self.clients[cid]["secret"]
     def approve(self,p,ident,approve):
         with self.lock:
             self.purge();rec=self.pending.get(ident)
@@ -247,10 +289,11 @@ class Hub:
             rec["decision"]=bool(approve)
     def revoke(self,p):
         with self.lock:
-            self.keys[p]=secrets.token_urlsafe(32);self.checked.discard(p);self.windows.pop(p,None)
+            self.keys[p]=secrets.token_urlsafe(32);self.checked.discard(p);self.windows.pop(p,None);self.manual.pop(p,None)
             for table in (self.pending,self.codes,self.access,self.refresh,self.clients):
                 for k,v in list(table.items()):
                     if v["provider"]==p:table.pop(k,None)
+            self.persist_oauth()
     def auth(self,provider,token):
         if hmac.compare_digest(token,self.keys[provider]):return True
         record=self.access.get(hash_token(token))
@@ -266,6 +309,7 @@ class Hub:
         self.clients[ident]={"provider":p,"redirect":tuple(redir),"method":method,"secret":secret}
         response={"client_id":ident,"redirect_uris":redir,"token_endpoint_auth_method":method,"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":SCOPE}
         if secret:response.update(client_secret=secret,client_secret_expires_at=0)
+        self.persist_oauth()
         return response
     def start_auth(self,p,v):
         if self.windows.get(p,0)<=time.monotonic():raise ValueError("Open setup in Qpeo first")
@@ -292,7 +336,7 @@ class Hub:
         if not client or client["provider"]!=p:raise ValueError("Unknown OAuth client")
         if client["method"]=="none":
             if secret is not None:raise ValueError("Unexpected client secret")
-        elif (client["method"]=="client_secret_basic")!=bool(header) or not secret or not hmac.compare_digest(client["secret"],secret):raise ValueError("Invalid client secret")
+        elif (client["method"]!="manual_secret" and (client["method"]=="client_secret_basic")!=bool(header)) or not secret or not hmac.compare_digest(client["secret"],secret):raise ValueError("Invalid client secret")
         return cid
     def exchange(self,p,v,header):
         self.purge();cid=self.client_auth(p,v,header)
@@ -313,7 +357,8 @@ class Hub:
                 if r["provider"]==p and r["client"]==cid:table.pop(k,None)
         access=secrets.token_urlsafe(32);refresh=secrets.token_urlsafe(32)
         self.access[hash_token(access)]={"provider":p,"client":cid,"until":time.monotonic()+3600}
-        self.refresh[hash_token(refresh)]={"provider":p,"client":cid,"until":time.monotonic()+8*3600}
+        self.refresh[hash_token(refresh)]={"provider":p,"client":cid,"until":time.monotonic()+30*86400}
+        self.persist_oauth()
         return {"access_token":access,"refresh_token":refresh,"token_type":"Bearer","expires_in":3600,"scope":SCOPE}
     def handler(self):
         hub=self
@@ -421,7 +466,7 @@ class Hub:
                                 for table in (hub.access,hub.refresh):
                                     for k,row in list(table.items()):
                                         if row["provider"]==p and row["client"]==cid:table.pop(k,None)
-                            self.reply(200);return
+                            hub.persist_oauth();self.reply(200);return
                     self.reply(404,{"error":"Not found"})
             def handle_safe(self):
                 try:self.dispatch()

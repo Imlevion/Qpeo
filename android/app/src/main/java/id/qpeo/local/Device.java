@@ -21,7 +21,12 @@ public final class Device {
         return g.generateKey();
     }
     public static synchronized void save(Context c,String token) throws Exception {
-        android.content.SharedPreferences.Editor e=c.getSharedPreferences("relay",0).edit().clear();
+        savePrivate(c,"relay",token);
+        if(!c.getSharedPreferences("oauth",0).edit().clear().commit())throw new java.io.IOException();
+    }
+    public static synchronized void saveOAuth(Context c,String token) throws Exception { savePrivate(c,"oauth",token); }
+    private static void savePrivate(Context c,String name,String token) throws Exception {
+        android.content.SharedPreferences.Editor e=c.getSharedPreferences(name,0).edit().clear();
         if(!token.isEmpty()){
             Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE,key());
@@ -31,7 +36,11 @@ public final class Device {
         if(!e.commit())throw new java.io.IOException();
     }
     public static synchronized String read(Context c) throws Exception {
-        android.content.SharedPreferences p=c.getSharedPreferences("relay",0);
+        return readPrivate(c,"relay");
+    }
+    public static synchronized String readOAuth(Context c) throws Exception { return readPrivate(c,"oauth"); }
+    private static String readPrivate(Context c,String name) throws Exception {
+        android.content.SharedPreferences p=c.getSharedPreferences(name,0);
         if(!p.contains("value"))return "";
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(p.getString("iv",""),2)));

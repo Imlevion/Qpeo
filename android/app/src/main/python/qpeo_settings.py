@@ -12,8 +12,15 @@ SETTINGS="""<details id="settings" class="panel" style="margin:0 0 16px">
 <h2>This device</h2><div id="deviceInfo" style="white-space:pre-line;line-height:1.7"></div>
 <p>Files and tools run on this phone. Your AI provider runs the model.</p>
 </details>"""
+MANUAL="""<details id="manualOAuth" hidden style="margin-top:14px"><summary>Manual OAuth setup</summary>
+<p>In your AI connector dialog, copy the redirect URI and paste it here. Create credentials, then copy each value into the matching OAuth field. Never paste them into a chat.</p>
+<label for="manualRedirect">Redirect URI</label><input id="manualRedirect" type="url" autocomplete="off" spellcheck="false" placeholder="https://...">
+<button id="createOAuth" class="wide" type="button">Create OAuth credentials</button>
+<div id="manualCredentials" hidden><p id="manualReady">Credentials ready. Use the buttons below.</p>
+<div class="row"><button id="copyClientID" type="button">Copy Client ID</button><button id="copyClientSecret" type="button">Copy Client Secret</button></div></div>
+<p id="oauthWarning" class="notice" hidden></p></details>"""
 SCRIPT=r"""
-let firstSettings=true,launchAI=false,awaitingLogin=false;
+let firstSettings=true,launchAI=false,awaitingLogin=false,lastOAuthProvider=null;
 function drawSettings(d){
  const m=d.device,p=d.prefs;
  if(!m||!p)return;
@@ -22,6 +29,12 @@ function drawSettings(d){
   $('readonly').checked=p.readOnly;
  }
  text('s2',d.hub.label);
+ const h=d.hub,showManual=h.ready&&['gemini','chatgpt'].includes(h.provider);
+ $('manualOAuth').hidden=!showManual;
+ if(lastOAuthProvider!==h.provider){$('manualRedirect').value='';$('manualOAuth').open=false;lastOAuthProvider=h.provider;}
+ $('manualCredentials').hidden=!h.manual_registered;
+ $('oauthWarning').hidden=!h.credential_warning;text('oauthWarning',h.credential_warning);
+ if(!showManual)$('manualOAuth').open=false;
  text('accountState',m.configured?'Authtoken saved on this phone':'No account connected');
  $('token').disabled=d.hub.running;
  text('deviceInfo',m.model+' · Android '+m.android+'\n'+m.cores+' CPU cores available\n'+m.available+' / '+m.total+' MiB RAM available\n'+(m.free/1024).toFixed(1)+' GiB free in app storage');
@@ -35,6 +48,13 @@ function drawSettings(d){
   }
  }
 }
+$('createOAuth').onclick=async()=>{
+ const redirect=$('manualRedirect').value.trim();
+ if(!redirect){message('Paste the redirect URI from the AI setup dialog.');return;}
+ await act('hub_manual',{redirect});
+};
+$('copyClientID').onclick=()=>{location.href='qpeo://copy-client-id'};
+$('copyClientSecret').onclick=()=>{location.href='qpeo://copy-client-secret'};
 $('login').onclick=()=>{awaitingLogin=true;location.href='qpeo://account'};
 $('token').onclick=()=>{if(!current.hub.running)location.href='qpeo://token'};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&awaitingLogin){awaitingLogin=false;$('settings').open=true;$('token').focus()}});
@@ -163,7 +183,15 @@ Proyek baru akan dibuat di lokasi ini.|Your project will be created here.
 Kembalikan perubahan dari backup? File yang sudah berubah setelahnya tidak akan ditimpa.|Restore backup? Files edited later will be preserved.
 Salin|Copy
 Buka|Open"""
-ID="""Settings &amp; device|Pengaturan &amp; perangkat
+ID="""Manual OAuth setup|Pengaturan OAuth manual
+In your AI connector dialog, copy the redirect URI and paste it here. Create credentials, then copy each value into the matching OAuth field. Never paste them into a chat.|Salin URI pengalihan dari dialog konektor AI, lalu tempel di sini. Buat kredensial dan salin ke kolom OAuth yang sesuai. Jangan kirim ke chat.
+Redirect URI|URI pengalihan
+Create OAuth credentials|Buat kredensial OAuth
+Credentials ready. Use the buttons below.|Kredensial siap disalin.
+Copy Client ID|Salin Client ID
+Copy Client Secret|Salin Client Secret
+Paste the redirect URI from the AI setup dialog.|Tempel URI pengalihan dari dialog AI.
+Settings &amp; device|Pengaturan &amp; perangkat
 ngrok account|Akun ngrok
 Sign in, copy your authtoken, then return here. Only paste it into the secure Android dialog. ngrok handles HTTPS traffic and can see shared data.|Masuk, salin authtoken, lalu kembali. Tempel hanya di dialog Android. ngrok menangani HTTPS dan dapat melihat data yang dibagikan.
 Sign in|Masuk
@@ -193,6 +221,7 @@ def panel_html(original,language):
     s=s.replace("if(phase==='idle'&&changed)", "drawSettings(d);if(phase==='idle'&&changed)")
     s=s.replace("()=>act('hub_connect')","connectAI")
     s=s.replace("if(!secret)message",SCRIPT+"\nif(!secret)message")
+    s=s.replace('<div id="hubPending"></div>', '<div id="hubPending"></div>'+MANUAL)
     s=s.replace('<div class="stagebar"',SETTINGS+'<div class="stagebar"')
     s=s.replace('Tutup tunnel? URL konektor akan berubah saat dibuka lagi.','Tutup tunnel? URL konektor akan berubah saat dibuka lagi.' if language=='en' else 'Tutup tunnel? Koneksi mungkin perlu izin ulang.')
     if language=='en':s=translate(s,EN).replace('lang="id"','lang="en"')

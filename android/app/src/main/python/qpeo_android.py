@@ -171,6 +171,10 @@ def make_panel(runtime):
             self.hub=Hub(runtime,probe=probe if _context is not None else None);self.prefs=preferences();self.selected_provider=self.prefs["provider"]
             if _context is not None:
                 self.hub.credential=credential
+                from java import jclass
+                device_class=jclass("id.qpeo.local.Device")
+                self.hub.save_oauth=lambda payload:device_class.saveOAuth(_context,payload)
+                self.hub.load_oauth=lambda:str(device_class.readOAuth(_context))
                 self.hub.target=self.selected_provider
         def persist(self):
             self.prefs["provider"]=self.selected_provider
@@ -260,6 +264,11 @@ def make_panel(runtime):
                 if name=="hub_connect":
                     self.hub.target=self.selected_provider
                     self.hub.start();self.hub.allow_pairing(self.selected_provider);return self.status()
+                if name=="hub_manual":
+                    if self.phase in ("active","connecting","stopping"):raise runtime.Fail("Finish the active project first")
+                    try:self.hub.manual_client(self.selected_provider,runtime.string(a.get("redirect"),1500))
+                    except ValueError as ex:raise runtime.Fail(str(ex)) from None
+                    return self.status()
                 if name=="hub_approve":
                     decision=a.get("approve")
                     if type(decision) is not bool:raise runtime.Fail("Persetujuan diperlukan")
@@ -361,6 +370,8 @@ def export_project():
 def connection_value(kind):
     if not _panel:raise RuntimeError("Koneksi belum siap")
     with _panel.lock:
+        if kind in ("client_id","client_secret"):
+            return _panel.hub.manual_value(_panel.selected_provider,kind)
         status=_panel.hub.status(_panel.selected_provider)
         if kind not in ("url","key") or not status.get("ready"):raise RuntimeError("Koneksi belum siap")
         return status[kind]

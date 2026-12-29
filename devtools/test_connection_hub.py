@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not hub.checked
         assert req("GET","/.well-known/oauth-protected-resource/chatgpt/mcp")[2]["resource"]==hub.resource("chatgpt")
         assert req("GET","/.well-known/oauth-authorization-server/auth/chatgpt")[2]["code_challenge_methods_supported"]==["S256"]
-        def oauth(p,redirect,method):
+        def oauth(p,redirect,method,manual=False):
             prefix="/auth/"+p
             form={"Content-Type":"application/x-www-form-urlencoded"}
             # DCR not enabled until the user opens setup.
@@ -58,7 +58,16 @@ with tempfile.TemporaryDirectory() as tmp:
             assert req("POST",prefix+"/register",data)[0]==400
             hub.allow_pairing(p)
             assert req("POST",prefix+"/register",{"redirect_uris":["https://evil.example/oauth"]})[0]==400
-            st,_,client=req("POST",prefix+"/register",data);assert st==201,client
+            if manual:
+                try:hub.manual_client(p,"https://evil.example/oauth");raise AssertionError("wrong redirect accepted")
+                except ValueError:pass
+                hub.manual_client(p,redirect)
+                client={k:hub.manual_value(p,k) for k in ("client_id","client_secret")}
+                assert hub.status(p)["manual_registered"] and "client_secret" not in hub.status(p)
+                hub.manual_client(p,redirect)
+                assert hub.manual_value(p,"client_id")==client["client_id"]
+            else:
+                st,_,client=req("POST",prefix+"/register",data);assert st==201,client
             verifier="A"*43
             args={"client_id":client["client_id"],"response_type":"code","redirect_uri":redirect,"state":"client-state","code_challenge":qpeo_hub.challenge(verifier),"code_challenge_method":"S256","resource":hub.resource(p)}
             st,_,page=req("GET",prefix+"/authorize?"+urlencode(args));assert st==200
@@ -84,6 +93,25 @@ with tempfile.TemporaryDirectory() as tmp:
         claude,ctokens,cform=oauth("claude","https://claude.ai/api/mcp/auth_callback","none")
         chat,tokens,form=oauth("chatgpt","https://chatgpt.com/connector_platform_oauth_redirect","none")
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/abcd","client_secret_post")
+        hub.revoke("gemini")
+        gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/manual123","client_secret_post",manual=True)
+        # Client secret only available locally; check both standard authentication methods.
+        import base64
+        secret=gem["client_secret"];cid=gem["client_id"]
+        basic="Basic "+base64.b64encode((cid+":"+secret).encode()).decode()
+        assert hub.client_auth("gemini",{"client_id":cid},basic)==cid
+        try:hub.client_auth("chatgpt",{"client_id":cid},basic);raise AssertionError("cross-provider OAuth")
+        except ValueError:pass
+        saved=[]
+        hub.save_oauth=saved.append
+        hub.persist_oauth()
+        clone=qpeo_hub.Hub(runtime)
+        clone.origin=hub.origin;clone.load_oauth=lambda:saved[-1];clone.restore_oauth()
+        assert clone.auth("gemini",gtokens["access_token"])
+        assert clone.manual["gemini"]==cid and clone.keys["claude"]==hub.keys["claude"]
+        other_origin=qpeo_hub.Hub(runtime)
+        other_origin.origin="https://other.invalid";other_origin.load_oauth=lambda:saved[-1];other_origin.restore_oauth()
+        assert not other_origin.auth("gemini",gtokens["access_token"])
         ckey=hub.keys["claude"];akey=tokens["access_token"];gkey=gtokens["access_token"]
         assert rpc("claude",akey,"initialize")[0]==401
         assert rpc("chatgpt",gkey,"initialize")[0]==401
