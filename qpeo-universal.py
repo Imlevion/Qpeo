@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.8.4'
+VERSION = '0.9.0'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -136,7 +136,7 @@ class Engine:
             try:
                 with os.scandir(d) as it:
                     for e in it:
-                        if e.name in SKIP or blocked(e.name) or e.is_symlink(): continue
+                        if e.name in SKIP or blocked(e.name) or e.is_symlink() or (self.transport=='webmcp-workspace' and e.name.startswith('.')): continue
                         p=Path(e.path)
                         if e.is_dir(follow_symlinks=False):
                             yield p,True,level
@@ -944,6 +944,131 @@ def webmcp_trial(port):
         except KeyboardInterrupt:pass
         finally:http.server_close()
 
+# Production-candidate WebMCP workspace. Explicitly scoped to a project;
+# no arbitrary shell, creation, deletion, package install, or full overwrite.
+WEBMCP_WORKSPACE_HTML=r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Qpeo Local Workspace</title>
+<style>body{font:16px system-ui,sans-serif;background:#142029;color:#edf5f5;max-width:650px;margin:24px auto;padding:16px}button{font:600 16px system-ui;padding:12px;border:0;border-radius:8px;background:#a8dec8;color:#142029;margin:6px 4px 6px 0}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#c5ded5}p{line-height:1.5}label{display:block;padding:12px 0}small{color:#b2c5cd}</style>
+<h1>Qpeo Local Workspace</h1><p id="project"></p><p>AI penyedia model dapat menerima potongan kode yang diminta. Jangan izinkan project berisi rahasia. Akses berlaku 10 menit atau 20 panggilan. Shell, buat/hapus file, dan akses di luar project ditolak.</p><label><input type="checkbox" id="write"> Izinkan edit file yang sudah ada (backup otomatis)</label><button id="arm" disabled>Izinkan akses project</button><button id="stop" disabled>Hentikan akses</button><button id="undo" disabled>Batalkan edit terakhir</button><p id="state" role="status">Memeriksa WebMCP…</p><pre id="receipt"></pre><script>
+(()=>{'use strict';const token=__TOKEN__,project=__PROJECT__,api=document.modelContext||navigator.modelContext;
+const $=id=>document.getElementById(id),arm=$('arm'),stop=$('stop'),undo=$('undo'),write=$('write'),state=$('state'),receipt=$('receipt');$('project').textContent='Project: '+project;
+let active=false,registered=false,busy=false;
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Session':token},body:JSON.stringify(body)});const d=await r.json();return d;}
+if(!api||typeof api.registerTool!=='function'){state.textContent='WebMCP tidak tersedia.';return;}arm.disabled=false;state.textContent='Tentukan izin project.';
+const schema={type:'object',properties:{ops:{type:'array',minItems:1,maxItems:4,items:{type:'object',properties:{tool:{type:'string',enum:['tree','context','search','read','edit']},args:{type:'object',properties:{path:{type:'string'},query:{type:'string'},depth:{type:'integer'},limit:{type:'integer'},start:{type:'integer'},lines:{type:'integer'},mode:{type:'string'},budget_bytes:{type:'integer'},if_sha256:{type:'string'},if_context:{type:'string'},ignore_case:{type:'boolean'},sha256:{type:'string'},changes:{type:'array',items:{type:'object',properties:{old:{type:'string'},new:{type:'string'}},required:['old','new'],additionalProperties:false}}},additionalProperties:false}},required:['tool','args'],additionalProperties:false}},budget_bytes:{type:'integer',minimum:1200,maximum:2400}},required:['ops'],additionalProperties:false};
+arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;write.disabled=true;try{const d=await post('/arm',{write:write.checked});if(!d.armed)throw Error(d.error||'Izin ditolak');if(!registered){await api.registerTool({name:'qpeo',description:'Bounded local project. Batch up to 4 ops. tree {path?,depth?,limit?}; context {query?,path?,mode?,budget_bytes?}; search {query,path?,limit?}; read {path,start?,lines?,if_sha256?}; edit {path,changes:[{old,new}],sha256?}. Use context then targeted read and exact unique edits. No shell or file creation. Report concise results, do not repeat code.',inputSchema:schema,annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(args)=>{try{if(!active)return JSON.stringify({error:'Project access is off'});const d=await post('/tool',args);receipt.textContent=JSON.stringify(d,null,2);if(d.backup)undo.disabled=false;if(d.expired){active=false;arm.disabled=false;write.disabled=false;stop.disabled=true;}return JSON.stringify(d)}catch(e){return JSON.stringify({error:String(e.message||e).slice(0,160)})}}});registered=true;}
+active=true;stop.disabled=false;state.textContent=write.checked?'Tool tersedia: baca dan edit terarah':'Tool tersedia: hanya baca';}catch(e){active=false;state.textContent=String(e.message||e).slice(0,160);arm.disabled=false;write.disabled=false;try{await post('/stop',{})}catch(_){} }finally{busy=false;}};
+stop.onclick=async()=>{active=false;stop.disabled=true;try{await post('/stop',{})}finally{arm.disabled=false;write.disabled=false;state.textContent='Akses dihentikan.'}};
+undo.onclick=async()=>{if(!confirm('Batalkan perubahan pada backup terakhir? File yang telah berubah di luar Qpeo tidak akan ditimpa.'))return;try{const d=await post('/undo',{});receipt.textContent=JSON.stringify(d,null,2);if(d.undone){undo.disabled=true;active=false;stop.disabled=true;arm.disabled=false;write.disabled=false;state.textContent='Perubahan dibatalkan; akses dihentikan.'}}catch(e){state.textContent=String(e.message||e).slice(0,120)}};
+})();</script></html>"""
+
+class WorkspaceSession:
+    def __init__(self,e,backup_root):
+        self.e=e;self.backup_root=backup_root;self.armed_until=0;self.write=False;self.calls=0;self.last=None;self.receipts=[]
+    def arm(self,write):
+        if type(write) is not bool:fail('Invalid grant')
+        self.write=write;self.calls=0;self.armed_until=time.monotonic()+600
+        return {'armed':True,'write':write,'expires_seconds':600,'max_calls':20}
+    def stop(self):self.armed_until=0;return {'stopped':True}
+    def safe_path(self,value):
+        if not isinstance(value,str):fail('Invalid path')
+        p=Path(value)
+        if any(x.startswith('.') or x in SKIP for x in p.parts if x!='.'):fail('Hidden or dependency path blocked')
+        return self.e.path(value)
+    def run(self,request):
+        if self.armed_until<=time.monotonic() or self.calls>=20:return {'error':'Access expired or stopped; user must rearm','expired':True}
+        if not isinstance(request,dict) or set(request)-{'ops','budget_bytes'}:fail('Invalid packet')
+        ops=request.get('ops');budget=integer(request.get('budget_bytes',1400),1200,2400)
+        if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
+        planned=[];prepared=[];seen=set()
+        with self.e.lock():
+            for op in ops:
+                if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['tool'],str) or op['tool'] not in ('tree','context','search','read','edit') or not isinstance(op['args'],dict):fail('Unknown or disabled workspace operation')
+                name=op['tool'];args=dict(op['args']);sc=self.e.catalog[name]['inputSchema']
+                if set(args)-set(sc['properties']) or set(sc['required'])-set(args):fail('Invalid operation arguments')
+                if 'path' in args:self.safe_path(args['path'])
+                if name=='edit':
+                    if not self.write:fail('Read-only grant; edit is disabled')
+                    p,rev,updated=self.e.plan_edit(**args)
+                    if p in seen:fail('Combine edits to one file into one operation')
+                    seen.add(p);raw,_=self.e.data(p)
+                    if digest(raw)!=rev:fail('Revision changed while preparing backup')
+                    check=self.e.check_text(p,updated)
+                    if check['status']=='failed':fail('Syntax check failed: '+check.get('reason','')[:100])
+                    args['sha256']=rev;planned.append((p,raw,digest(updated.encode()),check['status']))
+                prepared.append({'tool':name,'args':args})
+            backup=None
+            if planned:
+                if sum(len(x[1]) for x in planned)>2*MAX_FILE:fail('Backup batch exceeds 2 MiB')
+                if self.backup_root.is_symlink():fail('Unsafe backup directory')
+                existing=sum(p.stat().st_size for p in self.backup_root.glob('*/*') if p.is_file() and not p.is_symlink())
+                if existing+sum(len(x[1]) for x in planned)>32*MAX_FILE:fail('Backup limit reached (32 MiB); review existing backups')
+                backup=uuid.uuid4().hex[:12];folder=self.backup_root/backup;folder.mkdir(parents=True,mode=0o700)
+                rows=[]
+                for i,(path,raw,after,check) in enumerate(planned):
+                    (folder/str(i)).write_bytes(raw)
+                    rows.append({'path':self.e.label(path),'file':str(i),'before':digest(raw),'after':after,'check':check})
+                (folder/'manifest.json').write_text(compact(rows),encoding='utf-8');self.last=(backup,rows)
+            self.calls+=1
+            result=compact_dispatch(self.e,{'ops':prepared,'budget_bytes':budget});self.e.record(request,result)
+            if backup:result.update(backup=backup,checks=[{'path':r['path'],'status':r['check']} for r in rows])
+            result['receipt']=uuid.uuid4().hex[:8]
+            result['call']=self.calls
+            return result
+    def undo(self):
+        if not self.last:fail('No edit backup in this session')
+        backup,rows=self.last;folder=self.backup_root/backup;plans=[]
+        with self.e.lock():
+            for row in rows:
+                path=self.safe_path(row['path']);raw,_=self.e.data(path);rev=digest(raw);before=(folder/row['file']).read_bytes()
+                if digest(before)!=row['before']:fail('Backup integrity check failed')
+                if rev==row['before']:continue
+                if rev!=row['after']:fail('File changed after Qpeo edit; undo refused: '+row['path'])
+                plans.append((path,before,rev))
+            for path,before,rev in plans:
+                if digest(self.e.data(path)[0])!=rev:fail('Revision changed during undo')
+                self.e.save(path,before,True)
+            self.last=None;self.stop()
+            return {'undone':True,'files':len(plans),'backup':backup}
+
+def webmcp_workspace(root,port):
+    from http.server import BaseHTTPRequestHandler,HTTPServer
+    import hmac
+    root=root.expanduser().resolve();allowed=(BASE/'workspace').resolve()
+    if not root.is_dir() or root==allowed or not root.is_relative_to(allowed) or any(x.startswith('.') or x in SKIP for x in root.relative_to(allowed).parts):fail('Choose an existing project folder inside ~/.qpeo-local/workspace, not the entire workspace')
+    e=Engine(root,BASE,False);e.transport='webmcp-workspace'
+    host=f'127.0.0.1:{port}';origin='http://'+host;token=secrets.token_urlsafe(32)
+    session=WorkspaceSession(e,e.state/'webmcp-backups')
+    html=WEBMCP_WORKSPACE_HTML.replace('__TOKEN__',json.dumps(token)).replace('__PROJECT__',json.dumps(root.name,ensure_ascii=True).replace('<','\\u003c'))
+    class Handler(BaseHTTPRequestHandler):
+        timeout=8
+        def log_message(self,*args):pass
+        def reply(self,status,body,ctype='application/json; charset=utf-8'):
+            data=body.encode();self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','DENY');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");self.end_headers();self.wfile.write(data)
+        def do_GET(self):
+            if self.headers.get('Host')!=host or self.path!='/':self.reply(404,'{"error":"Not found"}');return
+            self.reply(200,html,'text/html; charset=utf-8')
+        def do_POST(self):
+            if self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Session','').encode(),token.encode()):self.reply(403,'{"error":"Local session required"}');return
+            try:
+                if self.headers.get('Content-Type','').split(';')[0]!='application/json':fail('JSON required')
+                lengths=self.headers.get_all('Content-Length',[])
+                if len(lengths)!=1 or self.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]{1,5}',lengths[0]):fail('Invalid request length')
+                n=int(lengths[0]);
+                if not 1<=n<=16000:fail('Request exceeds 16 KB')
+                data=json.loads(self.rfile.read(n))
+                if not isinstance(data,dict):fail('Expected object')
+                if self.path=='/arm' and set(data)=={'write'}:r=session.arm(data['write'])
+                elif self.path=='/stop' and not data:r=session.stop()
+                elif self.path=='/undo' and not data:r=session.undo()
+                elif self.path=='/tool':r=session.run(data)
+                else:fail('Unknown route')
+                self.reply(200,compact(r))
+            except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:self.reply(400,compact({'error':str(ex)[:180]}))
+    http=HTTPServer(('127.0.0.1',port),Handler);print('Qpeo WebMCP Workspace READY: '+origin,flush=True);print('Project: '+root.name+' — read-only until explicitly enabled. Ctrl+C stops.',flush=True)
+    try:http.serve_forever(poll_interval=.5)
+    except KeyboardInterrupt:pass
+    finally:session.stop();http.server_close()
+
 # HTTP uses a single synchronous listener: no idle SSE connection, worker pool,
 # polling task, cloud dependency or extra Python package.
 HTTP_PROTOCOLS = {'2025-03-26','2025-06-18','2025-11-25'}
@@ -1247,7 +1372,10 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    if a.webmcp_workspace:
+        if any((a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--webmcp-workspace is standalone')
+        webmcp_workspace(a.workspace,integer(a.port if a.port is not None else 8770,1024,65535));return
     if a.webmcp_trial:
         if any((a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--webmcp-trial is standalone')
         webmcp_trial(integer(a.port if a.port is not None else 8770,1024,65535));return
