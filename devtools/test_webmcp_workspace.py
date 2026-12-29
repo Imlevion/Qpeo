@@ -1,5 +1,5 @@
 """Real scoped workspace HTTP: read grant, edit grant, backups and guarded undo."""
-import os,json,re,socket,subprocess,sys,tempfile,time,signal
+import os,json,re,socket,subprocess,sys,tempfile,time,signal,hashlib,shutil
 from pathlib import Path
 from http.client import HTTPConnection
 with tempfile.TemporaryDirectory() as tmp:
@@ -48,6 +48,36 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call('/undo',{})[0]==400 and src.read_text()=='changed externally\n'
         assert call('/stop',{})[1]['stopped'] and tool(read)[1]['expired']
         assert (sibling/'private.txt').read_text()=='sibling'
+        hud=project/'hud.js'
+        original='/* '+('x'*3600)+' */\nconst hud = "COMBO";\n'
+        hud.write_text(original);before=hashlib.sha256(original.encode()).hexdigest()
+        call('/arm',{'write':False})
+        st,data=tool(op('read',path='hud.js'),op('tree',path='.'))
+        assert st==200 and len(data['results'])==2 and data['results'][0]['result']['partial']
+        assert data['results'][0]['result']['text'] and data['results'][0]['result']['partial_line']
+        focus=op('read',path='hud.js',query='COMBO')
+        st,data=tool(focus);f=data['results'][0]['result']
+        assert st==200 and f['text']=='const hud = "COMBO";' and f['sha256']==before and f['line']==2
+        focus_bytes=len(json.dumps(data,separators=(',',':')).encode());assert focus_bytes<700
+        st,data=tool(op('read',path='hud.js',query='COMBO',if_sha256=before));assert data['results'][0]['result']['unchanged']
+        st,data=tool(op('context',query='hud',mode='focus',budget_bytes=900));ctx=data['results'][0]['result']['context_id']
+        st,data=tool(op('context',query='hud',mode='focus',budget_bytes=900,if_context=ctx));assert data['results'][0]['result']['unchanged']
+        call('/arm',{'write':True})
+        count=len(list((home/'.qpeo-local/universal-state').glob('*/webmcp-backups/*/manifest.json')))
+        st,data=tool(op('edit',path='hud.js',changes=[{'old':'COMBO','new':'COMBO'}],sha256=before))
+        assert st==400 and 'No-op' in data['error'] and hud.read_text()==original
+        assert len(list((home/'.qpeo-local/universal-state').glob('*/webmcp-backups/*/manifest.json')))==count
+        st,data=tool(op('edit',path='hud.js',changes=[{'old':'COMBO','new':'STREAK'}],sha256=before));r=data['results'][0]['result']
+        assert st==200 and r['changed'] and r['verified'] and r['before_sha256']==before and r['sha256']!=before
+        assert r['saved_vs_full_write_bytes']>3000
+        assert r['sha256']==hashlib.sha256(hud.read_bytes()).hexdigest() and r['bytes']==len(original.encode())+1 and 'STREAK' in hud.read_text()
+        assert call('/undo',{})[1]['undone'] and hud.read_text()==original
+        if shutil.which('node'):
+            js=re.search(r'<script>(.*?)</script>',html,re.S).group(1)
+            harness=r'''const vm=require('vm'),assert=require('assert');const input=JSON.parse(require('fs').readFileSync(0,'utf8'));const nodes={};let tool;const get=id=>nodes[id]??={disabled:false,textContent:'',checked:false};const ctx={document:{modelContext:{registerTool(t){tool=t;}},getElementById:get},navigator:{},AbortController,TextEncoder,setTimeout,clearTimeout,fetch:(path,args)=>fetch(input.origin+path,{...args,headers:{...args.headers,Origin:input.origin}})};vm.runInNewContext(input.js,ctx);(async()=>{get('write').checked=true;await get('arm').onclick();const read=JSON.parse(await tool.execute({ops:[{tool:'read',args:{path:'hud.js',query:'COMBO'}}]}));assert(read.results[0].result.text.includes('COMBO'));assert(!get('receipt').textContent.includes('COMBO'));const edit=JSON.parse(await tool.execute({ops:[{tool:'edit',args:{path:'hud.js',changes:[{old:'COMBO',new:'STREAK'}],sha256:read.results[0].result.sha256}}]}));assert(edit.results[0].result.verified&&edit.backup);assert(JSON.parse(get('receipt').textContent).results[0].verified);await get('stop').onclick();assert(!get('write').checked);})().catch(e=>{console.error(e);process.exitCode=1});'''
+            subprocess.run(['node','-e',harness],input=json.dumps({'js':js,'origin':origin}),text=True,check=True,timeout=15)
+            assert hud.read_text()==original.replace('COMBO','STREAK')
+        print(json.dumps({'focus_response_bytes':focus_bytes,'fixture_source_bytes':len(original.encode()),'verified_edit':True,'no_op_rejected':True,'conditional_reuse':True,'batch_continuation':True,'model_turns':0}))
         print(json.dumps({'webmcp_workspace':'PASS','read_only':True,'scoped_edit':True,'backup':True,'undo':True,'conflict_protection':True,'actual_browser':'UNVERIFIED','model_turns':0}))
     finally:
         p.send_signal(signal.SIGINT);out,err=p.communicate(timeout=10);assert p.returncode==0,(out,err)

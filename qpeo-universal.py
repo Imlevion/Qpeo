@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.9.1'
+VERSION = '0.9.2'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -954,9 +954,9 @@ const $=id=>document.getElementById(id),arm=$('arm'),stop=$('stop'),undo=$('undo
 let active=false,registered=false,busy=false;write.checked=false;
 async function post(path,body){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Qpeo-Session':token},body:JSON.stringify(body),signal:controller.signal});return await r.json();}catch(e){if(controller.signal.aborted)throw Error('Local response timed out; check Termux. Do not retry edits blindly.');throw e;}finally{clearTimeout(timer);}}
 if(!api||typeof api.registerTool!=='function'){state.textContent='WebMCP tidak tersedia.';return;}arm.disabled=false;state.textContent='Tentukan izin project.';
-const schema={type:'object',properties:{ops:{type:'array',minItems:1,maxItems:4,items:{type:'object',properties:{tool:{type:'string',enum:['tree','context','search','read','edit']},args:{type:'object',properties:{path:{type:'string'},query:{type:'string'},depth:{type:'integer'},limit:{type:'integer'},start:{type:'integer'},lines:{type:'integer'},mode:{type:'string'},budget_bytes:{type:'integer'},if_sha256:{type:'string'},if_context:{type:'string'},ignore_case:{type:'boolean'},sha256:{type:'string'},changes:{type:'array',items:{type:'object',properties:{old:{type:'string'},new:{type:'string'}},required:['old','new'],additionalProperties:false}}},additionalProperties:false}},required:['tool','args'],additionalProperties:false}},budget_bytes:{type:'integer',minimum:1200,maximum:2400}},required:['ops'],additionalProperties:false};
-arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;write.disabled=true;try{const d=await post('/arm',{write:write.checked});if(!d.armed)throw Error(d.error||'Izin ditolak');if(!registered){await api.registerTool({name:'qpeo',description:'Bounded local project; the selected project is already the root. Use path "." for its root, not the project name. Paths are relative to it. Search uses literal strings; use separate search ops for separate terms. Batch up to 4 ops. tree {path?,depth?,limit?}; context {query?,path?,mode?,budget_bytes?}; search {query,path?,limit?}; read {path,start?,lines?,if_sha256?}; edit {path,changes:[{old,new}],sha256?}. Use context then targeted read and exact unique edits. No shell or file creation. Report concise results, do not repeat code.',inputSchema:schema,annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(args)=>{try{if(!active)return JSON.stringify({error:'Project access is off'});receipt.textContent='Panggilan diterima browser; menunggu runtime lokal…';const d=await post('/tool',args);receipt.textContent=JSON.stringify(d,null,2);if(d.backup)undo.disabled=false;if(d.expired){active=false;arm.disabled=false;write.disabled=false;stop.disabled=true;}return JSON.stringify(d)}catch(e){const error={error:String(e.message||e).slice(0,160)};receipt.textContent=JSON.stringify(error,null,2);return JSON.stringify(error)}}});registered=true;}
-active=true;stop.disabled=false;state.textContent=write.checked?'Tool tersedia: baca dan edit terarah':'Tool tersedia: hanya baca';}catch(e){active=false;state.textContent=String(e.message||e).slice(0,160);arm.disabled=false;write.disabled=false;try{await post('/stop',{})}catch(_){} }finally{busy=false;}};
+const schema={type:'object',properties:{ops:{type:'array',minItems:1,maxItems:4,items:{type:'object',properties:{tool:{type:'string',enum:['tree','context','search','read','edit']},args:{type:'object',properties:{path:{type:'string'},query:{type:'string'},depth:{type:'integer'},limit:{type:'integer'},start:{type:'integer'},lines:{type:'integer'},mode:{type:'string'},budget_bytes:{type:'integer'},if_sha256:{type:'string'},if_context:{type:'string'},ignore_case:{type:'boolean'},sha256:{type:'string'},changes:{type:'array',items:{type:'object',properties:{old:{type:'string'},new:{type:'string'}},required:['old','new'],additionalProperties:false}}},additionalProperties:false}},required:['tool','args'],additionalProperties:false}},budget_bytes:{type:'integer',minimum:1200,maximum:6000}},required:['ops'],additionalProperties:false};
+arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;write.disabled=true;try{const d=await post('/arm',{write:write.checked});if(!d.armed)throw Error(d.error||'Izin ditolak');if(!registered){await api.registerTool({name:'qpeo',description:'Bounded local project; the selected project is already the root. Use path "." for its root, not the project name. Paths are relative to it. Search uses literal strings; use separate search ops for separate terms. Batch up to 4 ops. tree {path?,depth?,limit?}; context {query?,path?,mode?,budget_bytes?}; search {query,path?,limit?}; read {path,query?,start?,lines?,if_sha256?} (query: exact known text, returns exact surrounding slice); edit {path,changes:[{old,new}],sha256?}. For known file/text, use focused read then exact delta edit with returned sha256; otherwise context focus first. Reuse if_context or if_sha256 only for same previously seen query/range. A verified edit needs no reread; trust changed/verified and syntax fields, not task UI. If read is partial, use query or next_line. No shell or file creation. Report concise results.',inputSchema:schema,annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(args)=>{try{if(!active)return JSON.stringify({error:'Project access is off'});receipt.textContent='Panggilan diterima browser; menunggu runtime lokal…';const d=await post('/tool',args);const local={receipt:d.receipt,call:d.call,backup:d.backup,error:d.error,stopped_at:d.stopped_at,reason:d.reason,checks:d.checks,request_bytes:new TextEncoder().encode(JSON.stringify(args)).length,response_bytes:new TextEncoder().encode(JSON.stringify(d)).length,results:d.results?.map(x=>({tool:x.tool,...(x.tool==='edit'?x.result:{path:x.result?.path,unchanged:x.result?.unchanged,partial:x.result?.partial,items:x.result?.paths?.length??x.result?.hits?.length??x.result?.files?.length,error:x.result?.error})}))};receipt.textContent=JSON.stringify(local,null,2);if(d.backup)undo.disabled=false;if(d.expired){active=false;arm.disabled=false;write.disabled=false;stop.disabled=true;}return JSON.stringify(d)}catch(e){const error={error:String(e.message||e).slice(0,160)};receipt.textContent=JSON.stringify(error,null,2);return JSON.stringify(error)}}});registered=true;}
+active=true;receipt.textContent='Belum ada panggilan pada izin baru ini.';stop.disabled=false;state.textContent=write.checked?'Tool tersedia: baca dan edit terarah':'Tool tersedia: hanya baca';}catch(e){active=false;state.textContent=String(e.message||e).slice(0,160);arm.disabled=false;write.disabled=false;try{await post('/stop',{})}catch(_){} }finally{busy=false;}};
 stop.onclick=async()=>{active=false;stop.disabled=true;try{await post('/stop',{})}finally{arm.disabled=false;write.disabled=false;write.checked=false;state.textContent='Akses dihentikan.'}};
 undo.onclick=async()=>{if(!confirm('Batalkan perubahan pada backup terakhir? File yang telah berubah di luar Qpeo tidak akan ditimpa.'))return;try{const d=await post('/undo',{});receipt.textContent=JSON.stringify(d,null,2);if(d.undone){undo.disabled=true;active=false;stop.disabled=true;arm.disabled=false;write.disabled=false;write.checked=false;state.textContent='Perubahan dibatalkan; akses dihentikan.'}}catch(e){state.textContent=String(e.message||e).slice(0,120)}};
 })();</script></html>"""
@@ -977,14 +977,14 @@ class WorkspaceSession:
     def run(self,request):
         if self.armed_until<=time.monotonic() or self.calls>=20:return {'error':'Access expired or stopped; user must rearm','expired':True}
         if not isinstance(request,dict) or set(request)-{'ops','budget_bytes'}:fail('Invalid packet')
-        ops=request.get('ops');budget=integer(request.get('budget_bytes',1400),1200,2400)
+        ops=request.get('ops');budget=integer(request.get('budget_bytes',2400),1200,6000)
         if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
         planned=[];prepared=[];seen=set()
         with self.e.lock():
             for op in ops:
                 if not isinstance(op,dict) or set(op)!={'tool','args'} or not isinstance(op['tool'],str) or op['tool'] not in ('tree','context','search','read','edit') or not isinstance(op['args'],dict):fail('Unknown or disabled workspace operation')
                 name=op['tool'];args=dict(op['args']);sc=self.e.catalog[name]['inputSchema']
-                if set(args)-set(sc['properties']) or set(sc['required'])-set(args):fail('Invalid operation arguments')
+                if set(args)-(set(sc['properties'])|({'query'} if name=='read' else set())) or set(sc['required'])-set(args):fail('Invalid operation arguments')
                 if name in ('tree','context','search') and args.get('path')==self.e.root.name and not (self.e.root/self.e.root.name).exists():
                     args['path']='.'
                 if 'path' in args:self.safe_path(args['path'])
@@ -994,9 +994,11 @@ class WorkspaceSession:
                     if p in seen:fail('Combine edits to one file into one operation')
                     seen.add(p);raw,_=self.e.data(p)
                     if digest(raw)!=rev:fail('Revision changed while preparing backup')
+                    after=digest(updated.encode())
+                    if after==rev:fail('No-op edit: source would be identical; no backup or write performed')
                     check=self.e.check_text(p,updated)
                     if check['status']=='failed':fail('Syntax check failed: '+check.get('reason','')[:100])
-                    args['sha256']=rev;planned.append((p,raw,digest(updated.encode()),check['status']))
+                    args['sha256']=rev;planned.append((p,raw,after,check))
                 prepared.append({'tool':name,'args':args})
             backup=None
             if planned:
@@ -1008,14 +1010,96 @@ class WorkspaceSession:
                 rows=[]
                 for i,(path,raw,after,check) in enumerate(planned):
                     (folder/str(i)).write_bytes(raw)
-                    rows.append({'path':self.e.label(path),'file':str(i),'before':digest(raw),'after':after,'check':check})
+                    rows.append({'path':self.e.label(path),'file':str(i),'before':digest(raw),'after':after,'check':check['status'],'check_reason':check.get('reason')})
                 (folder/'manifest.json').write_text(compact(rows),encoding='utf-8');self.last=(backup,rows)
             self.calls+=1
-            result=compact_dispatch(self.e,{'ops':prepared,'budget_bytes':budget});self.e.record(request,result)
-            if backup:result.update(backup=backup,checks=[{'path':r['path'],'status':r['check']} for r in rows])
+            result=self.dispatch(prepared,budget,rows if backup else [])
+            if backup:result.update(backup=backup,checks=[{'path':r['path'],'status':r['check'],'reason':r['check_reason'],'phase':'preflight'} for r in rows])
             result['receipt']=uuid.uuid4().hex[:8]
             result['call']=self.calls
+            self.e.record(request,result)
             return result
+    def read_adaptive(self,args,share):
+        query=args.get('query')
+        if query is not None:
+            query=string(query,240)
+            if '\n' in query or '\r' in query:fail('Focused read requires a literal single-line query')
+            p=self.safe_path(args['path']);raw,source=self.e.data(p);rev=digest(raw)
+            start=integer(args.get('start',1),1,1000000)
+            lines=integer(args.get('lines',150),1,150) if 'lines' in args else None
+            if 'if_sha256' in args and not re.fullmatch('[0-9a-f]{64}',string(args['if_sha256'],64)):fail('Invalid SHA-256')
+            if args.get('if_sha256')==rev:
+                self.e.stats['operations']+=1;self.e.stats['unchanged_reads']+=1
+                return {'path':args['path'],'sha256':rev,'unchanged':True,'query':query,'start':start}
+            seq=source.splitlines(keepends=True)
+            matches=0;first=None
+            for i,line in enumerate(seq[start-1: start-1+lines if lines else None],start):
+                at=line.find(query)
+                if at>=0:
+                    matches+=line.count(query)
+                    if first is None:first=(i,line,at)
+            self.e.stats['operations']+=1
+            if first is None:return {'path':args['path'],'sha256':rev,'matches':0,'query':query}
+            line_no,line,at=first
+            line=line.rstrip('\r\n')
+            # Return an exact source window. No decorative ellipsis in editable text.
+            r={'path':args['path'],'sha256':rev,'matches':matches,'line':line_no,'start_column':at+1,'text':query,'partial':True}
+            for radius in (240,120,60,20,0):
+                lo=max(0,at-radius);hi=min(len(line),at+len(query)+radius)
+                r.update(start_column=lo+1,text=line[lo:hi],partial=lo>0 or hi<len(line))
+                if len(compact(r).encode())<=share:return r
+            return r # exact match is never silently omitted; bounded query length
+        r=self.e.invoke('read',args)
+        if 'text' not in r or len(compact(r).encode())<=share:return r
+        seq=r['text'].split('\n');start=r['start']
+        r.update(text='',next_line=start,partial=True)
+        out=[]
+        for line in seq:
+            out.append(line);r.update(text='\n'.join(out),next_line=start+len(out))
+            if len(compact(r).encode())>share:
+                out.pop();r.update(text='\n'.join(out),next_line=start+len(out))
+                break
+        if not out and seq:
+            r.update(partial_line=True,next_line=start)
+            lo,hi=0,len(seq[0])
+            while lo<hi:
+                mid=(lo+hi+1)//2;r['text']=seq[0][:mid]
+                if len(compact(r).encode())<=share:lo=mid
+                else:hi=mid-1
+            r['text']=seq[0][:lo]
+        return r
+    def dispatch(self,ops,budget,rows):
+        result={'results':[],'stopped_at':None}
+        plans={r['path']:r for r in rows}
+        for i,op in enumerate(ops):
+            name,args=op['tool'],dict(op['args'])
+            share=max(450,(budget-len(compact(result).encode()))//(len(ops)-i)-55)
+            try:
+                if name=='edit':
+                    path=self.safe_path(args['path']);plan=plans[self.e.label(path)]
+                    saved_before=self.e.stats['edit_net_saved_bytes'];r=self.e.invoke(name,args);actual,_=self.e.data(path);actual_hash=digest(actual)
+                    verified=actual_hash==plan['after'] and actual_hash!=plan['before']
+                    r.update(sha256=actual_hash,bytes=len(actual),before_sha256=plan['before'],changed=actual_hash!=plan['before'],verified=verified,syntax=plan['check'],saved_vs_full_write_bytes=self.e.stats['edit_net_saved_bytes']-saved_before)
+                    result['results'].append({'tool':name,'result':r})
+                    if not verified:
+                        result.update(stopped_at=i+1,reason='Edit post-write verification failed');break
+                    continue
+                if name=='read':r=self.read_adaptive(args,share)
+                else:
+                    if name=='context':
+                        args['budget_bytes']=min(integer(args.get('budget_bytes',2000),600,6000),max(600,share))
+                    r=self.e.invoke(name,args)
+                    key={'tree':'paths','search':'hits','context':'files'}[name]
+                    if isinstance(r.get(key),list):
+                        while r[key] and len(compact(r).encode())>share:
+                            r[key].pop()
+                            if name=='tree':r['more']=True
+                            else:r['limited']=True
+                            if name=='context':r.pop('context_id',None)
+                result['results'].append({'tool':name,'result':r})
+            except (Fail,OSError,ValueError,TypeError) as ex:
+                result.update(stopped_at=i,reason=str(ex)[:180]);break
+        return result
     def undo(self):
         if not self.last:fail('No edit backup in this session')
         backup,rows=self.last;folder=self.backup_root/backup;plans=[]
