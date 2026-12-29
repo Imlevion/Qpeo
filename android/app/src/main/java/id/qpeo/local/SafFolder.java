@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
 import org.json.*;
 import java.io.*;
 import java.util.*;
@@ -108,9 +109,17 @@ public final class SafFolder {
             int cut=path.lastIndexOf('/');String id=directory(cut<0?"":path.substring(0,cut),true);
             String name=path.substring(cut+1);
             if(child(id,name)!=null)throw new IOException("File baru sudah ada");
-            Uri made=DocumentsContract.createDocument(resolver,doc(id),"application/octet-stream",name);
+            int dot=name.lastIndexOf('.');
+            String mime=dot<0?null:MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot+1).toLowerCase(Locale.ROOT));
+            Uri made=DocumentsContract.createDocument(resolver,doc(id),mime==null?"application/octet-stream":mime,name);
             if(made==null)throw new IOException("File baru tidak dapat dibuat");
             e=child(id,name);
+            if(e==null){
+                // Some providers append a MIME-derived extension. Only rename the newly created document.
+                Uri renamed=DocumentsContract.renameDocument(resolver,made,name);
+                if(renamed!=null)made=renamed;
+                e=child(id,name);
+            }
             if(e==null||!e.id.equals(DocumentsContract.getDocumentId(made)))throw new IOException("Nama file berubah");
         }
         try(OutputStream out=resolver.openOutputStream(doc(e.id),"rwt")){
