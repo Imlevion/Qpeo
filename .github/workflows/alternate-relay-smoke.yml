@@ -1,0 +1,16 @@
+name: Alternate relay live smoke
+on:
+  push:
+    paths:
+      - 'devtools/test_alternate_relays.py'
+      - '.github/workflows/alternate-relay-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disposable-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 devtools/test_alternate_relays.py
