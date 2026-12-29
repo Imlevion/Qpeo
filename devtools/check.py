@@ -7,11 +7,12 @@ import tempfile
 import os
 
 ROOT = Path(__file__).resolve().parent.parent
-for path in (ROOT/"qpeo-universal.py", ROOT/"qpeo-web.py", *sorted((ROOT/"devtools").glob("*.py"))):
+for path in (ROOT/"qpeo-universal.py", ROOT/"qpeo-web.py", ROOT/"qpeo-updater.py", *sorted((ROOT/"devtools").glob("*.py"))):
     ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 checks = [
     ["qpeo-universal.py", "--self-test"],
     ["devtools/test_batch.py"],
+    ["devtools/test_updater.py"],
     ["devtools/test_web.py"],
     ["devtools/test_approval.py"],
     ["devtools/test_context.py"],

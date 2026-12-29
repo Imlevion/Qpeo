@@ -44,3 +44,13 @@ The repository stores source code only, not private workspace files, production 
 1. Reproducible offline checks and approval-based updates.
 2. Measured token/context improvements and lower tool-call overhead.
 3. Provider-agnostic integration only where a supported client interface exists; avoid forcing users into complex account or extension setups.
+
+## On-demand phone updater
+
+Run the reviewed updater with Python 3; no Git client or extra packages are required. It checks the current public repository commit, downloads only the two runtime scripts, verifies their Git blob hashes and Python syntax, then requests consent before running tests. `--live` additionally runs one authenticated Codex turn on a temporary calculator bugfix fixture, restricts approvals to the expected read and exact edit, verifies the actual file, and runs three unit tests. This consumes model quota. No private project files are included. Only after successful checks and a separate installation confirmation are the two runtime files backed up and replaced. `--rollback` restores the most recent backup with approval. It does not kill or restart a running service, or install automatically in the background.
+
+```sh
+python3 qpeo-updater.py --live
+```
+
+The updater is a development utility; real device compatibility and model routing need verification on the actual phone.
