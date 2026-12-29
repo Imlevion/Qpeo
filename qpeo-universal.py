@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.9.2'
+VERSION = '0.9.3'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -1186,7 +1186,7 @@ def http_token(e):
     if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token): fail('Invalid HTTP token file')
     return token
 
-def http_server(e,port,token,write_enabled=False,compact_mode=False):
+def http_server(e,port,token,write_enabled=False,compact_mode=False,trial=None):
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import hmac
     import base64
@@ -1200,6 +1200,7 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
         e.catalog={t['name']:t for t in e.tools}
         e.exec_enabled=False
     sessions={}
+    def new_server():return RemoteTrialServer(trial) if trial is not None else Server(e)
     # Deliberately expire old/inactive legacy sessions; no state beyond a
     # handful of tiny JSON-RPC dispatchers. Modern calls are stateless.
     def cleanup():
@@ -1236,9 +1237,12 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
             # No permissive CORS, no public host, no auth in URLs.
             actual=self.server.server_port
             hosts={f'127.0.0.1:{actual}',f'localhost:{actual}'}
+            origins={'http://'+x for x in hosts}
+            if trial is not None and trial.public_host:
+                hosts.add(trial.public_host);origins.update({'https://'+trial.public_host,'https://claude.ai'})
             host=self.headers.get_all('Host',[])
             origin=self.headers.get_all('Origin',[])
-            if len(host)!=1 or host[0] not in hosts or len(origin)>1 or (origin and origin[0] not in {'http://'+x for x in hosts}):
+            if len(host)!=1 or host[0] not in hosts or len(origin)>1 or (origin and origin[0] not in origins):
                 self.reply(403,{'error':'Local origin required'}); return False
             if self.path!='/mcp':
                 self.reply(404,{'error':'Use /mcp'}); return False
@@ -1267,8 +1271,8 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
             if len(lengths)!=1 or self.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]{1,8}',lengths[0]):
                 self.reply(400,{'error':'Valid Content-Length required'}); return
             n=int(lengths[0])
-            if not 1<=n<=MAX_REQUEST:
-                self.reply(413,{'error':'Packet exceeds 256 KiB'}); return
+            if not 1<=n<=(16000 if trial is not None else MAX_REQUEST):
+                self.reply(413,{'error':'Packet exceeds 16 KB' if trial is not None else 'Packet exceeds 256 KiB'}); return
             accept=self.headers.get('Accept','*/*')
             if not any(v.split(';')[0].strip().lower() in {'application/json','application/*','*/*'} for v in accept.split(',')):
                 self.reply(406,{'error':'Accept application/json'}); return
@@ -1303,15 +1307,15 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
                     if not isinstance(name,str) or name!=p.get(key):
                         self.reply(400,rpc_error(ident,-32020,'HeaderMismatch')); return
                 if method=='server/discover':
-                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':('Use qpeo for bounded local file operations; never send secrets.' if e.compact_http else HTTP_INSTRUCTIONS)}}
+                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':('Disposable Qpeo fixture; read then exact edit with SHA-256. No private files.' if trial is not None else 'Use qpeo for bounded local file operations; never send secrets.' if e.compact_http else HTTP_INSTRUCTIONS)}}
                 elif method=='initialize':
                     r=rpc_error(ident,-32601,'Method not found')
                 else:
-                    server=Server(e); server.initialized=True
+                    server=new_server(); server.initialized=True
                     r=server.message(m)
                 if 'result' in r:
                     r['result']['resultType']='complete'
-                    r['result']['_meta']={'io.modelcontextprotocol/serverInfo':{'name':'Qpeo Universal','version':VERSION}}
+                    r['result']['_meta']={'io.modelcontextprotocol/serverInfo':{'name':'Qpeo Remote Trial' if trial is not None else 'Qpeo Universal','version':VERSION}}
                 self.reply(404 if r.get('error',{}).get('code')==-32601 else 200,r); return
             # Legacy handshake-based Streamable HTTP (2025 protocol family).
             cleanup(); sid=self.headers.get('Mcp-Session-Id')
@@ -1325,7 +1329,7 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
                     self.reply(400,rpc_error(ident,-32602,'Protocol version required')); return
                 negotiated=requested if requested in HTTP_PROTOCOLS else '2025-11-25'
                 m={**m,'params':{**p,'protocolVersion':negotiated}}
-                server=Server(e); r=server.message(m)
+                server=new_server(); r=server.message(m)
                 if 'result' not in r: self.reply(400,r); return
                 if len(sessions)>=8:
                     oldest=min(sessions,key=lambda k:sessions[k][2]); del sessions[oldest]
@@ -1342,6 +1346,142 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False):
             r=server.message(m)
             self.reply(202 if r is None else 200,r)
     return HTTPServer(('127.0.0.1',port),Handler)
+
+class RemoteTrial:
+    """A disposable, bearer-protected MCP fixture. Never uses the user's workspace."""
+    def __init__(self,root,base):
+        self.e=Engine(root,base,False);self.e.transport='remote-trial'
+        self.source=root/'game_rules.py';self.tests=root/'test_game_rules.py'
+        self.source.write_text(TRIAL_BUGGY,encoding='utf-8');self.tests.write_text(TRIAL_TESTS,encoding='utf-8')
+        self.session=WorkspaceSession(self.e,self.e.state/'remote-trial-backups')
+        self.session.arm(True);self.deadline=time.monotonic()+900;self.session.armed_until=self.deadline
+        self.public_host=None;self.challenge=secrets.token_hex(6);self.read_ok=False;self.finished=False;self.final=None;self.finished_at=None
+    def run(self,packet):
+        if time.monotonic()>=self.deadline:fail('Trial expired; restart locally')
+        if not isinstance(packet,dict) or set(packet)-{'ops','budget_bytes'}:fail('Invalid trial packet')
+        ops=packet.get('ops')
+        if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
+        edit=False
+        for op in ops:
+            if not isinstance(op,dict) or set(op)!={'tool','args'} or op.get('tool') not in ('tree','context','search','read','edit') or not isinstance(op['args'],dict):fail('Only scoped fixture operations are allowed')
+            name,args=op['tool'],op['args']
+            if args.get('path','.') not in ('.','game_rules.py','test_game_rules.py'):fail('Fixture paths only')
+            if name=='edit':
+                if self.finished or edit or not self.read_ok or len(ops)!=1:fail('Read first; one approved edit in a separate call, no replay')
+                if args.get('path')!='game_rules.py' or args.get('sha256')!=digest(TRIAL_BUGGY.encode()):fail('Use the original source SHA-256 from read')
+                if set(args)!={'path','sha256','changes'}:fail('Expected exact delta edit')
+                changes=args['changes']
+                if not isinstance(changes,list) or len(changes)!=1 or not isinstance(changes[0],dict) or set(changes[0])!={'old','new'}:fail('One exact delta only')
+                old,new=changes[0]['old'],changes[0]['new']
+                if not isinstance(old,str) or not isinstance(new,str) or not old or TRIAL_BUGGY.count(old)!=1 or TRIAL_BUGGY.replace(old,new,1)!=TRIAL_FIXED:fail('Only the intended scoring repair is permitted')
+                edit=True
+        if self.source.is_symlink() or self.tests.is_symlink() or self.tests.read_bytes()!=TRIAL_TESTS.encode():fail('Fixture integrity check failed')
+        expected=TRIAL_FIXED if self.finished else TRIAL_BUGGY
+        if self.source.read_bytes()!=expected.encode():fail('Fixture changed outside the trial')
+        if self.finished:
+            if all(op['tool']=='read' for op in ops) and self.final:return self.final
+            fail('Trial already completed; no further operations')
+        result=self.session.run(packet)
+        if not edit:
+            for row in result.get('results',[]):
+                r=row.get('result',{})
+                if row['tool']=='read' and r.get('path')=='game_rules.py' and r.get('text') and r.get('sha256')==digest(TRIAL_BUGGY.encode()):self.read_ok=True
+            result['challenge']=self.challenge
+            return result
+        row=next((x['result'] for x in result.get('results',[]) if x['tool']=='edit'),{})
+        exact=bool(row.get('verified') and self.source.read_bytes()==TRIAL_FIXED.encode() and self.tests.read_bytes()==TRIAL_TESTS.encode())
+        passed=False
+        # Only the exact known safe fixture is ever executed.
+        if exact:
+            try:passed=subprocess.run([sys.executable,'-I','-B','-m','unittest','discover','-s',str(self.e.root),'-q'],cwd=self.e.root,capture_output=True,timeout=10).returncode==0
+            except (OSError,subprocess.TimeoutExpired):pass
+        self.finished=True;self.finished_at=time.monotonic();self.session.stop()
+        proof={'remote_trial':'PASS' if passed else 'FAIL','challenge':self.challenge,'actual_file_edit':exact,'unit_tests':'3/3' if passed else 'not passed','tool_calls':self.session.calls,'receipt':result.get('receipt'),'backup':result.get('backup'),'verified':bool(row.get('verified')),'syntax':row.get('syntax'),'saved_vs_full_write_bytes':row.get('saved_vs_full_write_bytes'),'model_tokens':None}
+        self.final=proof;print(compact(proof),flush=True)
+        return proof
+
+class RemoteTrialServer(Server):
+    def __init__(self,trial):
+        super().__init__(trial.e);self.trial=trial
+    def message(self,m):
+        meth=m.get('method');ident=m.get('id');params=m.get('params',{})
+        if meth=='initialize':
+            r=super().message(m)
+            if 'result' in r:
+                r['result']['serverInfo']['name']='Qpeo Remote Trial'
+                r['result']['instructions']='Disposable fixture on the phone. Read game_rules.py first, then repair its scoring bug with an exact delta and returned SHA-256. No private project access.'
+            return r
+        if 'id' not in m:return None
+        def respond(r):return {'jsonrpc':'2.0','id':ident,'result':r}
+        def error(code,msg):return {'jsonrpc':'2.0','id':ident,'error':{'code':code,'message':msg}}
+        if meth=='ping':return respond({})
+        if not self.initialized:return error(-32002,'Initialize first')
+        if meth=='tools/list':
+            props={}
+            for name in ('tree','context','search','read','edit'):
+                props.update(self.e.catalog[name]['inputSchema']['properties'])
+            return respond({'tools':[tool('qpeo','Disposable local fixture only. Use read {path,query?} for exact source and SHA-256, then edit {path,sha256,changes:[{old,new}]}. Up to 4 independent read operations per batch. No shell, private files, or arbitrary repair. Report remote_trial, challenge, actual_file_edit and unit_tests.',schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':['tree','context','search','read','edit']},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),False)]})
+        if meth=='tools/call':
+            try:
+                if params.get('name')!='qpeo':fail('Only qpeo is exposed')
+                r=self.trial.run(params.get('arguments',{}));bad=bool(r.get('error') or r.get('reason') or r.get('remote_trial')=='FAIL')
+                return respond({'content':[{'type':'text','text':compact(r)}],'isError':bad})
+            except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:return respond({'content':[{'type':'text','text':str(ex)[:180]}],'isError':True})
+        return error(-32601,'Method not found')
+
+def remote_trial(port,local_only=False):
+    binary=None
+    if not local_only:
+        binary=shutil.which('cloudflared')
+        if not binary:fail('cloudflared not installed; use the official Termux package, then rerun')
+        version=subprocess.run([binary,'--version'],capture_output=True,text=True,timeout=5,check=True)
+        version=version.stdout+' '+version.stderr
+        m=re.search(r'cloudflared version (\d+)\.(\d+)\.(\d+)',version)
+        if not m or tuple(map(int,m.groups()))<(2026,10,2):fail('cloudflared 2026.10.2 or newer required for certificate security')
+    with tempfile.TemporaryDirectory(prefix='qpeo-remote-trial-') as tmp:
+        base=Path(tmp);root=base/'fixture';root.mkdir();trial=RemoteTrial(root,base/'state');token=secrets.token_urlsafe(32)
+        http=http_server(trial.e,port,token,True,False,trial=trial);http.timeout=.5
+        child=None;old_signal=signal.getsignal(signal.SIGTERM)
+        def terminate(*_):raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM,terminate)
+        try:
+            if local_only:
+                endpoint=f'http://127.0.0.1:{http.server_port}/mcp'
+            else:
+                print('Starting temporary tunnel for disposable fixture only…',flush=True)
+                config=base/'cloudflared.yml';config.write_text('{}\n')
+                with (base/'tunnel.log').open('wb') as log:
+                    env={k:v for k,v in os.environ.items() if not k.upper().startswith(('TUNNEL_','CLOUDFLARED_','QUICK_TUNNEL_'))}
+                    env['HOME']=str(base)
+                    child=subprocess.Popen([binary,'tunnel','--config',str(config),'--no-autoupdate','--url',f'http://127.0.0.1:{http.server_port}'],stdout=log,stderr=subprocess.STDOUT,env=env)
+                    deadline=time.monotonic()+60
+                    while time.monotonic()<deadline:
+                        if child.poll() is not None:fail('cloudflared exited before creating URL; check package/network')
+                        with (base/'tunnel.log').open('rb') as f:raw=f.read(131072).decode('utf-8','replace')
+                        match=re.search(r'https://([a-z0-9-]+\.trycloudflare\.com)(?![a-z0-9.\-])',raw)
+                        if match:
+                            trial.public_host=match[1];break
+                        time.sleep(.25)
+                    else:fail('Tunnel URL not ready within 60 seconds')
+                endpoint='https://'+trial.public_host+'/mcp'
+            print('Qpeo Remote Trial READY',flush=True)
+            print('Connector URL: '+endpoint,flush=True)
+            print('Local access key (private): '+token,flush=True)
+            print('Auth: API key, Authorization: Bearer. Never paste the key into an AI conversation or screenshot.',flush=True)
+            print('Disposable fixture only; expires within 15 minutes. Ctrl+C stops both runtime and tunnel.',flush=True)
+            while time.monotonic()<trial.deadline:
+                if child is not None and child.poll() is not None:fail('Tunnel disconnected')
+                if trial.finished_at and time.monotonic()-trial.finished_at>60:break
+                http.handle_request()
+        except KeyboardInterrupt:pass
+        finally:
+            trial.session.stop();http.server_close()
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait()
+            signal.signal(signal.SIGTERM,old_signal)
+            print('Remote trial stopped; temporary fixture removed.',flush=True)
 
 def serve_http(e,port,write_enabled,compact_mode=False):
     token=http_token(e)
@@ -1465,7 +1605,10 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--webmcp-workspace',action='store_true',help='Scoped WebMCP project mode; requires explicit project path'); p.add_argument('--remote-trial',action='store_true',help='Disposable authenticated fixture via temporary tunnel'); p.add_argument('--remote-trial-local',action='store_true',help='Offline loopback-only remote trial protocol test'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    if a.remote_trial or a.remote_trial_local:
+        if (a.remote_trial and a.remote_trial_local) or any((a.webmcp_workspace,a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('Remote trial is standalone')
+        remote_trial(integer(a.port if a.port is not None else 8780,1024,65535),a.remote_trial_local);return
     if a.webmcp_workspace:
         if any((a.webmcp_trial,a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--webmcp-workspace is standalone')
         webmcp_workspace(a.workspace,integer(a.port if a.port is not None else 8770,1024,65535));return

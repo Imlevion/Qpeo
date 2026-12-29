@@ -58,3 +58,5 @@ python3 qpeo-updater.py --live
 ```
 
 The updater is a development utility; real device compatibility and model routing need verification on the actual phone.
+
+- Experimental direct AI web trial: `--remote-trial` starts an ephemeral authenticated MCP fixture via a locally installed patched cloudflared. No private project or shell access, no hosting Qpeo remotely; only the authorized temporary fixture. See [Direct chat connection status](DIRECT_CHAT.md). Real Claude Web verification pending.

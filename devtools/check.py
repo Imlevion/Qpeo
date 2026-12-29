@@ -18,6 +18,7 @@ checks = [
     ["devtools/test_phone_trial.py"],
     ["devtools/test_webmcp_trial.py"],
     ["devtools/test_webmcp_workspace.py"],
+    ["devtools/test_remote_trial.py"],
     ["devtools/test_web.py"],
     ["devtools/test_approval.py"],
     ["devtools/test_context.py"],
