@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.8.2'
+VERSION = '0.8.3'
 BASE = Path.home() / '.qpeo-local'
 SKIP = {'.git','node_modules','__pycache__','.venv','venv','dist','build','.cache','.next','.gradle','target','.deps','vendor','site-packages','.pnpm','.local','.turbo','.svelte-kit','.nuxt','coverage','.mypy_cache','.pytest_cache','.ruff_cache'}
 PRIVATE = {'.env','.npmrc','.netrc','.pypirc','.ssh','.gnupg','.codex','.claude','.gemini','auth.json','credentials.json','id_rsa','id_ed25519'}
@@ -849,6 +849,88 @@ def phone_trial(port):
         print('Temporary game-score fixture only. No Codex, no provider key, no project files.',flush=True)
         desk(e,port,True,run_trial)
 
+# Browser-native WebMCP trial. A cooperating browser assistant, not a remote
+# MCP connector, executes this page's one tool and receives its return value.
+WEBMCP_TRIAL_HTML = r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Qpeo WebMCP Trial</title>
+<style>body{font:16px system-ui,sans-serif;background:#142029;color:#ecf4f4;max-width:620px;margin:25px auto;padding:16px}button{font:600 16px system-ui;padding:13px;background:#a8dec8;color:#142029;border:0;border-radius:8px}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c3ded5}p{line-height:1.5}small{color:#abc0c8}</style>
+<h1>Qpeo WebMCP Trial</h1><p>Izinkan AI membaca dan memperbaiki satu file skor game sementara. Tidak ada akses project pribadi, shell, atau kredensial.</p><button id="arm" disabled>Izinkan uji lokal</button><p id="state" role="status">Memeriksa dukungan WebMCP…</p><pre id="receipt"></pre><p><small>Setelah tool tersedia, buka AI bawaan browser pada halaman ini dan minta: Periksa dan perbaiki bug skor game dengan tool qpeo, lalu laporkan hasil tes dan challenge.</small></p>
+<script>
+(()=>{'use strict';
+const token=__TOKEN__,api=document.modelContext||navigator.modelContext;
+const arm=document.getElementById('arm'),state=document.getElementById('state'),receipt=document.getElementById('receipt');
+let active=false,busy=false;
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'X-Qpeo-Session':token,'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error||'Request rejected');return data}
+if(!api||typeof api.registerTool!=='function'){state.textContent='WebMCP tidak tersedia di browser ini. Tidak ada tool terdaftar.';return;}
+state.textContent='WebMCP terdeteksi. Izin diperlukan.';arm.disabled=false;
+arm.onclick=async()=>{if(busy||active)return;busy=true;arm.disabled=true;
+ try{
+  await post('/arm',{});
+  await api.registerTool({name:'qpeo',description:'Read and fix a temporary game scoring bug. Read first, then edit exact old/new expression. Return actual local test receipt.',inputSchema:{type:'object',properties:{action:{type:'string',enum:['read','edit']},old:{type:'string'},new:{type:'string'},challenge:{type:'string'}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,consequentialHint:true,untrustedContentHint:true},execute:async(input)=>{
+   if(!active)throw Error('Trial not armed');
+   const data=await post('/tool',input);receipt.textContent=JSON.stringify(data,null,2);
+   if(data.webmcp_trial){state.textContent='Uji selesai: '+data.webmcp_trial;active=false;}
+   else state.textContent='File dibaca. Menunggu perbaikan dari AI.';
+   return JSON.stringify(data);
+  }});
+  active=true;state.textContent='Tool qpeo terdaftar. Buka AI bawaan browser.';
+ }catch(e){active=false;state.textContent='Registrasi gagal: '+String(e.message||e).slice(0,150);try{await post('/disarm',{})}catch(_){} }
+ finally{busy=false;}
+};})();
+</script></html>"""
+
+def webmcp_trial(port):
+    from http.server import BaseHTTPRequestHandler,HTTPServer
+    import hmac
+    host=f'127.0.0.1:{port}'; origin='http://'+host
+    with tempfile.TemporaryDirectory(prefix='qpeo-webmcp-trial-') as tmp:
+        root=Path(tmp)/'fixture';root.mkdir();source=root/'game_rules.py';tests=root/'test_game_rules.py'
+        source.write_text(TRIAL_BUGGY,encoding='utf-8');tests.write_text(TRIAL_TESTS,encoding='utf-8')
+        e=Engine(root,Path(tmp)/'state',False);e.transport='webmcp-trial'
+        token=secrets.token_urlsafe(32);challenge=secrets.token_hex(6)
+        armed=read_ok=finished=False;calls=0;request_bytes=response_bytes=0
+        html=WEBMCP_TRIAL_HTML.replace('__TOKEN__',json.dumps(token))
+        class Handler(BaseHTTPRequestHandler):
+            timeout=7
+            def log_message(self,*args):pass
+            def reply(self,status,body,ctype='application/json; charset=utf-8'):
+                data=body.encode();self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','DENY');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");self.end_headers();self.wfile.write(data)
+            def do_GET(self):
+                if self.headers.get('Host')!=host or self.path!='/':self.reply(404,'{"error":"Not found"}');return
+                self.reply(200,html,'text/html; charset=utf-8')
+            def do_POST(self):
+                nonlocal armed,read_ok,finished,calls,request_bytes,response_bytes
+                if self.headers.get('Host')!=host or self.headers.get('Origin')!=origin or not hmac.compare_digest(self.headers.get('X-Qpeo-Session','').encode(),token.encode()):self.reply(403,'{"error":"Local session required"}');return
+                try:
+                    if self.headers.get('Content-Type','').split(';')[0]!='application/json':fail('JSON required')
+                    n=int(self.headers.get('Content-Length','0'))
+                    if not 1<=n<=1200:fail('Invalid packet length')
+                    raw=self.rfile.read(n);data=json.loads(raw)
+                    if not isinstance(data,dict):fail('Invalid packet')
+                    if self.path=='/arm' and data=={} and not finished:
+                        armed=True;self.reply(200,'{"armed":true}');return
+                    if self.path=='/disarm' and data=={}:
+                        armed=False;self.reply(200,'{"armed":false}');return
+                    if self.path!='/tool' or not armed or finished:fail('Trial not armed or finished')
+                    if source.is_symlink() or tests.is_symlink() or source.read_bytes()!=TRIAL_BUGGY.encode() or tests.read_bytes()!=TRIAL_TESTS.encode():fail('Fixture changed')
+                    if data=={'action':'read'}:
+                        with e.lock():result=e.invoke('read',{'path':'game_rules.py'})
+                        reply={'source':result['text'],'challenge':challenge,'task':'score base points multiplied by combo'};read_ok=True
+                    elif read_ok and data=={'action':'edit','old':'base + multiplier','new':'base * multiplier','challenge':challenge}:
+                        with e.lock():result=e.invoke('edit',{'path':'game_rules.py','changes':[{'old':data['old'],'new':data['new']}]})
+                        exact=source.read_bytes()==TRIAL_FIXED.encode() and tests.read_bytes()==TRIAL_TESTS.encode()
+                        passed=exact and subprocess.run([sys.executable,'-I','-B','-m','unittest','discover','-s',str(root),'-q'],cwd=root,capture_output=True,timeout=10).returncode==0
+                        finished=True;armed=False
+                        reply={'webmcp_trial':'PASS' if passed else 'FAIL','challenge':challenge,'actual_file_edit':exact,'unit_tests':'3/3' if passed else 'not passed','tool_calls':calls+1,'request_bytes':request_bytes+n,'prior_response_bytes':response_bytes,'model_tokens':None}
+                        print(compact(reply),flush=True)
+                    else:fail('Read first; only exact fixture repair with the returned challenge is allowed')
+                    payload=compact(reply);calls+=1;request_bytes+=n;response_bytes+=len(payload.encode());self.reply(200,payload)
+                except (Fail,OSError,ValueError,TypeError,RecursionError,subprocess.TimeoutExpired) as ex:self.reply(400,compact({'error':str(ex)[:150]}))
+        http=HTTPServer(('127.0.0.1',port),Handler)
+        print('Qpeo WebMCP Trial READY: '+origin,flush=True);print('Temporary fixture. Requires a browser that exposes WebMCP to its AI assistant. Ctrl+C stops.',flush=True)
+        try:http.serve_forever(poll_interval=.5)
+        except KeyboardInterrupt:pass
+        finally:http.server_close()
+
 # HTTP uses a single synchronous listener: no idle SSE connection, worker pool,
 # polling task, cloud dependency or extra Python package.
 HTTP_PROTOCOLS = {'2025-03-26','2025-06-18','2025-11-25'}
@@ -1152,7 +1234,10 @@ def selftest():
         print(compact({'Qpeo':VERSION,'protocol':'PASS','files':'PASS','search':'PASS','batch':'PASS','path_checks':'PASS','opt_in':'PASS','token_intelligence':'PASS','execution':execution,'ram_mib':memory().get('MemAvailable')}))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--workspace',type=Path,default=BASE/'workspace'); p.add_argument('--trusted-exec',action='store_true',help='Enable shell commands with Termux UID. NOT a sandbox. Trusted code only.'); p.add_argument('--self-test',action='store_true'); p.add_argument('--phone-trial',action='store_true',help='Disposable local action-link trial; no model or production changes'); p.add_argument('--webmcp-trial',action='store_true',help='Disposable browser-native WebMCP test; no production changes'); p.add_argument('--desk',action='store_true',help='Start manual Local Desk on 127.0.0.1 only'); p.add_argument('--desk-links',action='store_true',help='Optional experimental local action links; requires --desk, no shell'); p.add_argument('--port',type=int); p.add_argument('--http',action='store_true',help='Authenticated Streamable HTTP on 127.0.0.1 (read-only by default)'); p.add_argument('--http-write',action='store_true',help='Allow workspace mutations over HTTP'); p.add_argument('--http-compact',action='store_true',help='Expose one budget-limited MCP tool over local HTTP; no shell'); p.add_argument('--http-test',action='store_true',help='Run local HTTP protocol/security tests'); p.add_argument('--context-preview',action='store_true',help='Read context args JSON from stdin; local only'); p.add_argument('--version',action='version',version=VERSION); a=p.parse_args()
+    if a.webmcp_trial:
+        if any((a.phone_trial,a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--webmcp-trial is standalone')
+        webmcp_trial(integer(a.port if a.port is not None else 8770,1024,65535));return
     if a.phone_trial:
         if any((a.http,a.desk,a.desk_links,a.trusted_exec,a.http_write,a.http_compact,a.self_test,a.http_test,a.context_preview)):p.error('--phone-trial is standalone')
         phone_trial(integer(a.port if a.port is not None else 8769,1024,65535));return
