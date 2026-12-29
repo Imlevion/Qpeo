@@ -71,3 +71,8 @@ python qpeo-universal.py --remote-project --workspace ~/.qpeo-local/workspace/ec
 ```
 
 Read-only by default; omit `--stage-edits` to disable edits. Type SHARE locally to allow the temporary HTTPS connector; use the new connector URL and private bearer key only in the connector configuration. Stop with Ctrl+C before reviewing the local diff. Type APPLY only for expected changes. See DIRECT_CHAT.md for limits, rollback, and verification status. The actual-project Claude session has not yet been verified on Android; the offline protocol, staging and apply tests pass.
+
+
+### Qpeo Chat v0.9.5 — daily launcher
+
+Install the pinned, SHA-256-verified `qpeo-universal.py` once as `$PREFIX/bin/qpeo-chat` in Termux (use the actual Python interpreter in its shebang). Do not overwrite an existing unrelated command. Thereafter run `qpeo-chat` from the project directory, or `qpeo-chat --workspace ~/.qpeo-local/workspace/echo-drift`. The launcher selects eligible source files within the small scope and displays them before SHARE, with staged edits on by default. Use `--read-only` to disable edits or repeat `--share FILE` to explicitly choose files. No self-updater, provider API key, local model, or permanent daemon. See DIRECT_CHAT.md. A temporary Cloudflare Quick Tunnel still requires its new connector URL and bearer key each new tunnel session; this is not a permanent connector endpoint. Offline launcher test passes; Android real-project use awaits verification.
