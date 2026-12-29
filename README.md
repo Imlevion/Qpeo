@@ -60,3 +60,14 @@ python3 qpeo-updater.py --live
 The updater is a development utility; real device compatibility and model routing need verification on the actual phone.
 
 - Experimental direct AI web trial: `--remote-trial` starts an ephemeral authenticated MCP fixture via a locally installed patched cloudflared. No private project or shell access, no hosting Qpeo remotely; only the authorized temporary fixture. See [Direct chat connection status](DIRECT_CHAT.md). Claude Web fixture edit verified on Android (2026-12-29); real-project remote mode is not enabled.
+
+
+### Claude Web: scoped real project (v0.9.4)
+
+After the verified disposable remote trial, Qpeo supports an opt-in selected-file snapshot from a real Qpeo project. Example in Termux (requires installed cloudflared):
+
+```sh
+python qpeo-universal.py --remote-project --workspace ~/.qpeo-local/workspace/echo-drift --share js/render.js --stage-edits
+```
+
+Read-only by default; omit `--stage-edits` to disable edits. Type SHARE locally to allow the temporary HTTPS connector; use the new connector URL and private bearer key only in the connector configuration. Stop with Ctrl+C before reviewing the local diff. Type APPLY only for expected changes. See DIRECT_CHAT.md for limits, rollback, and verification status. The actual-project Claude session has not yet been verified on Android; the offline protocol, staging and apply tests pass.
