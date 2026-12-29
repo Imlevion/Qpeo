@@ -317,11 +317,14 @@ class Hub:
         if not client or client["provider"]!=p or v.get("redirect_uri") not in client["redirect"]:raise ValueError("Invalid client or redirect")
         if v.get("response_type")!="code" or v.get("code_challenge_method")!="S256" or not re.fullmatch(r"[A-Za-z0-9_-]{43}",v.get("code_challenge","")):raise ValueError("S256 PKCE required")
         if v.get("resource",self.resource(p))!=self.resource(p) or v.get("scope",SCOPE) not in ("",SCOPE):raise ValueError("Invalid MCP resource or scope")
-        if not v.get("state") or len(v["state"])>1024:raise ValueError("OAuth state required")
+        # Gemini may omit state when using PKCE (RFC 9700 section 4.7.1).
+        # All clients still require S256, exact redirect and local user approval.
+        state=v.get("state")
+        if (p!="gemini" and not state) or (state is not None and len(state)>1024):raise ValueError("OAuth state required or invalid")
         self.purge()
         if len(self.pending)>=8:raise ValueError("Too many pending approvals")
         ident=secrets.token_urlsafe(24)
-        self.pending[ident]={"provider":p,"until":time.monotonic()+300,"client":v["client_id"],"redirect":v["redirect_uri"],"state":v["state"],"challenge":v["code_challenge"],"decision":None,"display":secrets.token_hex(3).upper()}
+        self.pending[ident]={"provider":p,"until":time.monotonic()+300,"client":v["client_id"],"redirect":v["redirect_uri"],"state":state,"challenge":v["code_challenge"],"decision":None,"display":secrets.token_hex(3).upper()}
         return ident
     def client_auth(self,p,v,header):
         cid=v.get("client_id");secret=v.get("client_secret")
@@ -387,7 +390,9 @@ class Hub:
                     hub.pending.pop(ident,None);self.reply(403,{"error":"Denied in Qpeo"});return
                 if rec["decision"] is True:
                     hub.pending.pop(ident,None);code=secrets.token_urlsafe(32);hub.codes[hash_token(code)]={**rec,"until":time.monotonic()+60}
-                    target=rec["redirect"]+"?"+urlencode({"code":code,"state":rec["state"],"iss":hub.issuer(p)})
+                    response={"code":code,"iss":hub.issuer(p)}
+                    if rec["state"] is not None:response["state"]=rec["state"]
+                    target=rec["redirect"]+"?"+urlencode(response)
                     self.reply(303,headers={"Location":target});return
                 link="/auth/"+p+"/wait?"+urlencode({"id":ident})
                 page='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2;url='+html.escape(link,quote=True)+'"><title>Qpeo approval</title><body style="font:18px system-ui;padding:24px;background:#11252f;color:#e8f7f2"><h1>Hubungkan '+PROVIDERS[p]+'</h1><p>Buka Qpeo. Cocokkan kode ini, lalu izinkan koneksi.</p><h2>'+rec["display"]+'</h2><p>Halaman akan lanjut otomatis setelah disetujui.</p></body>'
