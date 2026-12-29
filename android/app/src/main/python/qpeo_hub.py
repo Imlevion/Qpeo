@@ -320,7 +320,9 @@ class Hub:
         # Gemini may omit state when using PKCE (RFC 9700 section 4.7.1).
         # All clients still require S256, exact redirect and local user approval.
         state=v.get("state")
-        if (p!="gemini" and not state) or (state is not None and len(state)>1024):raise ValueError("OAuth state required or invalid")
+        if p!="gemini" and (not state or len(state)>1024):raise ValueError("OAuth state required or invalid")
+        # Gemini sends opaque state; its size is bounded by the authorization URL,
+        # not an arbitrary field limit. Preserve it exactly on the callback.
         self.purge()
         if len(self.pending)>=8:raise ValueError("Too many pending approvals")
         ident=secrets.token_urlsafe(24)
@@ -402,7 +404,8 @@ class Hub:
                     hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}",hub.public_host}
                     if len(self.headers.get_all("Host",[]))!=1 or self.headers.get("Host") not in hosts or not hub.origin:
                         self.reply(403,{"error":"Invalid host"});return
-                    if len(self.path)>4096:raise ValueError("Request path too long")
+                    limit=16384 if self.command=="GET" and self.path.startswith("/auth/gemini/authorize?") else 4096
+                    if len(self.path)>limit:raise ValueError("Request path too long")
                     u=urlsplit(self.path)
                     if u.scheme or u.netloc or u.fragment:raise ValueError("Invalid path")
                     path=u.path

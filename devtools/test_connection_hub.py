@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not hub.checked
         assert req("GET","/.well-known/oauth-protected-resource/chatgpt/mcp")[2]["resource"]==hub.resource("chatgpt")
         assert req("GET","/.well-known/oauth-authorization-server/auth/chatgpt")[2]["code_challenge_methods_supported"]==["S256"]
-        def oauth(p,redirect,method,manual=False,omit_state=False):
+        def oauth(p,redirect,method,manual=False,omit_state=False,state_value="client-state"):
             prefix="/auth/"+p
             form={"Content-Type":"application/x-www-form-urlencoded"}
             # DCR not enabled until the user opens setup.
@@ -69,14 +69,14 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 st,_,client=req("POST",prefix+"/register",data);assert st==201,client
             verifier="A"*43
-            args={"client_id":client["client_id"],"response_type":"code","redirect_uri":redirect,"state":"client-state","code_challenge":qpeo_hub.challenge(verifier),"code_challenge_method":"S256","resource":hub.resource(p)}
+            args={"client_id":client["client_id"],"response_type":"code","redirect_uri":redirect,"state":state_value,"code_challenge":qpeo_hub.challenge(verifier),"code_challenge_method":"S256","resource":hub.resource(p)}
             missing_state={k:v for k,v in args.items() if k!="state"}
             if p!="gemini":assert req("GET",prefix+"/authorize?"+urlencode(missing_state))[0]==400
             if omit_state:
                 args=missing_state
                 assert req("GET",prefix+"/authorize?"+urlencode({**args,"code_challenge_method":"plain"}))[0]==400
                 assert req("GET",prefix+"/authorize?"+urlencode({**args,"redirect_uri":"https://evil.example/oauth"}))[0]==400
-                assert req("GET",prefix+"/authorize?"+urlencode({**args,"state":"x"*1025}))[0]==400
+                assert req("GET",prefix+"/authorize?"+urlencode({**args,"state":"x"*16385}))[0]==400
             st,_,page=req("GET",prefix+"/authorize?"+urlencode(args));assert st==200
             pending=hub.status(p)["pending"][0]
             assert pending["code"].encode() in page
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert req("GET",wait)[0]==200
             hub.approve(p,pending["id"],True)
             st,h,_=req("GET",wait);assert st==303
-            q=parse_qs(urlsplit(h["Location"]).query);assert ("state" not in q if omit_state else q["state"]==["client-state"]);assert q["iss"]==[hub.issuer(p)]
+            q=parse_qs(urlsplit(h["Location"]).query);assert ("state" not in q if omit_state else q["state"]==[state_value]);assert q["iss"]==[hub.issuer(p)]
             tokenargs={"grant_type":"authorization_code","code":q["code"][0],"code_verifier":"B"*43,"redirect_uri":redirect,"client_id":client["client_id"],"resource":hub.resource(p)}
             auth={}
             if method=="client_secret_post":tokenargs["client_secret"]=client["client_secret"]
@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory() as tmp:
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/abcd","client_secret_post")
         hub.revoke("gemini")
         gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/manual123","client_secret_post",manual=True,omit_state=True)
+        hub.revoke("gemini")
+        gem,gtokens,gform=oauth("gemini","https://oauth-redirect.googleusercontent.com/r/manual123","client_secret_post",manual=True,state_value="opaque+%/=_-"+"x"*8192)
         # Client secret only available locally; check both standard authentication methods.
         import base64
         secret=gem["client_secret"];cid=gem["client_id"]
