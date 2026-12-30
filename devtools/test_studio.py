@@ -32,7 +32,7 @@ def check():
       const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);
       if(b.width<30||b.height<25||!top||!el.contains(top)||el.disabled||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))
         throw Error('not tappable '+sel+' at '+Math.round(x)+','+Math.round(y)+' top '+top?.tagName+' '+top?.id);
-      return top
+      return el
     }
     window.confirm=()=>{throw Error('Browser confirmation')};
     window.onerror=(msg,url,line)=>report(String(msg).slice(0,100)+' '+line);
@@ -95,7 +95,7 @@ def check():
         proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size=420,900','--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             until=time.monotonic()+28
-            while time.monotonic()<until and proc.poll() is None and 'settings' not in events:time.sleep(.15)
+            while time.monotonic()<until and proc.poll() is None and 'settings' not in events and all(x in ('ready','chatgpt','new') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
             assert events==['ready','chatgpt','new','settings'],events[:6]
             print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, provider change, language, SFX, confirm cancel, back)')
