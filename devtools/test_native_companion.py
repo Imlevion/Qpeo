@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         bridge.enable(True);refused(lambda:call("runtime_run",engine="native",script="echo hello"))
         bridge.enable(True,"native")
         assert call("runtime_capabilities")["adapters"][-1]["available"]
+        assert call("runtime_packages",engine="native",query="python")["registry"]=="installed native distro packages"
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
         assert r["exit_code"]==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
@@ -47,6 +48,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert r["status"]=="error" and not any(x["path"].endswith("bad.txt") for x in vault.list()),r
         r=call("runtime_run",engine="native",script="sleep 60",seconds=60)
         time.sleep(.6);call("runtime_cancel",job=r["job"]);assert wait(r)["status"]=="cancelled"
+        r=wait(call("runtime_run",engine="native",script="""python3 - <<'RENDER'
+import os
+from PIL import Image
+Image.new("RGB",(160,120),(100,20,50)).save(os.path.join(os.environ["QPEO_RENDER_DIR"],"frame.png"))
+RENDER
+"""))
+        assert r["frame_available"],r
+        assert wait(call("runtime_preview",path="renders/frame.png"))["origin"]=="local_runtime"
         if caps["installed"]["blender"]:
             script='blender -b --factory-startup --python-expr "import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ[\'QPEO_OUTPUT_DIR\'],\'scene.blend\'))"'
             r=wait(call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"]),timeout=130)
@@ -102,6 +111,7 @@ PYVIS
             call("viewport_close")
             print("Actual native X11 viewport pixels, input, state, watch and artifact: PASS",flush=True)
         else:
+            assert not os.environ.get("QPEO_REQUIRE_DISPLAY"),"Required display dependencies unavailable"
             print("Native X11 viewport: NOT RUN; Xvfb/xdotool/xauth unavailable",flush=True)
         bridge.close()
         print("Native companion actual transport, owner opt-in, cancellation, output checksum and reuse: PASS",flush=True)

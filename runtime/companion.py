@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Trusted local Linux execution companion. Never bind outside loopback."""
-import argparse,base64,hashlib,hmac,json,os,platform,re,secrets,shutil,signal,stat,subprocess,tempfile,threading,time
+import argparse,base64,hashlib,hmac,io,json,os,platform,re,secrets,shutil,signal,stat,subprocess,tempfile,threading,time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
@@ -38,9 +38,9 @@ class Session:
     def __init__(self,root):
         self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
         for p in (self.project,self.outputs,self.renders):p.mkdir(parents=True)
-        self.files={};self.total=0;self.proc=None;self.display=None;self.log=None;self.deadline=0;self.outputs_expected=[];self.result=None;self.export={};self.sequence=0;self.last=time.monotonic()
+        self.files={};self.total=0;self.proc=None;self.display=None;self.capture=None;self.frame_cv=threading.Condition();self.latest=None;self.last_delivered=0;self.log=None;self.deadline=0;self.outputs_expected=[];self.result=None;self.export={};self.sequence=0;self.last=time.monotonic()
     def terminate(self):
-        kill(self.proc);kill(self.display)
+        kill(self.proc);kill(self.capture);kill(self.display)
         if self.log:self.log.close();self.log=None
     def close(self):self.terminate();shutil.rmtree(self.root,ignore_errors=True)
     def env(self):
@@ -56,6 +56,19 @@ class Session:
             out[name]=data
         self.export=out
         return [{"name":n,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for n,b in out.items()]
+    def render_frame(self):
+        if not getattr(self,"frame_name",None):return None
+        try:
+            data=bounded_file(self.renders,self.frame_name,16*1024*1024)
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as image:
+                if image.width*image.height>25_000_000:return None
+                image.thumbnail((640,640))
+                for quality in (80,65,45,30):
+                    out=io.BytesIO();image.convert("RGB").save(out,"JPEG",quality=quality)
+                    if len(out.getvalue())<=42000:return base64.b64encode(out.getvalue()).decode()
+        except (ImportError,OSError,ValueError):pass
+        return None
     def log_tail(self):
         p=self.root/"run.log"
         if not p.exists():return ""
@@ -80,22 +93,51 @@ class Session:
             self.display_name=":"+n;self.width=width;self.height=height
             subprocess.run(["xauth","-f",str(self.authority),"add",self.display_name,".",cookie],check=True,capture_output=True,timeout=3)
             env["DISPLAY"]=self.display_name;env["XAUTHORITY"]=str(self.authority);env["LIBGL_ALWAYS_SOFTWARE"]="1"
+            self.start_capture(env)
         self.log=(self.root/"run.log").open("wb")
         self.proc=subprocess.Popen(["bash","-c",script],cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
         self.deadline=time.monotonic()+seconds
+    def start_capture(self,env):
+        # A single continuous, bounded 5 fps capture process; observe never spawns a screenshot process.
+        self.frame_width=480;self.frame_height=round(self.height*480/self.width/2)*2
+        cmd=["ffmpeg","-nostdin","-loglevel","error","-f","x11grab","-framerate","5","-video_size",f"{self.width}x{self.height}","-i",self.display_name,"-vf",f"scale={self.frame_width}:{self.frame_height}","-q:v","22","-f","image2pipe","-vcodec","mjpeg","pipe:1"]
+        self.capture=subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,stdin=subprocess.DEVNULL,start_new_session=True,bufsize=0)
+        def read_frames():
+            buf=bytearray()
+            try:
+                while True:
+                    chunk=self.capture.stdout.read(16384)
+                    if not chunk:break
+                    buf.extend(chunk)
+                    while True:
+                        start=buf.find(b"\xff\xd8")
+                        if start<0:
+                            if len(buf)>1:del buf[:-1]
+                            break
+                        if start:del buf[:start]
+                        end=buf.find(b"\xff\xd9",2)
+                        if end<0:
+                            if len(buf)>200000:del buf[:-1]
+                            break
+                        data=bytes(buf[:end+2]);del buf[:end+2]
+                        if len(data)>42000:continue
+                        with self.frame_cv:
+                            self.sequence+=1;self.latest=(self.sequence,time.monotonic(),data);self.frame_cv.notify_all()
+            finally:
+                with self.frame_cv:self.frame_cv.notify_all()
+        threading.Thread(target=read_frames,daemon=True,name="qpeo-native-capture").start()
     def frame(self):
-        if not self.display or self.display.poll() is not None:raise ValueError("Display closed")
-        for q in (8,14,22,30):
-            b=subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-f","x11grab","-video_size",f"{self.width}x{self.height}","-i",self.display_name,"-frames:v","1","-vf","scale=480:-2","-q:v",str(q),"-f","image2pipe","-vcodec","mjpeg","pipe:1"],capture_output=True,timeout=6,env={**self.env(),"XAUTHORITY":str(self.authority)})
-            if b.returncode==0 and 4<len(b.stdout)<=42000 and b.stdout.startswith(b"\xff\xd8") and b.stdout.endswith(b"\xff\xd9"):
-                self.sequence+=1
-                state={}
-                try:
-                    state=json.loads(bounded_file(self.root,"visual-state.json",8192))
-                    if not isinstance(state,dict):state={}
-                except (OSError,ValueError):pass
-                return {"phase":"running","sequence":self.sequence,"width":self.width,"height":self.height,"frame_width":480,"frame_height":round(self.height*480/self.width/2)*2,"input_coordinates":"display pixels, scale from frame size","frame":base64.b64encode(b.stdout).decode(),"project_state":state,"console":self.log_tail()[-2000:],"captured_monotonic":time.monotonic()}
-        raise ValueError("Display capture failed")
+        if not self.display or self.display.poll() is not None or self.capture.poll() is not None:raise ValueError("Display capture closed")
+        with self.frame_cv:
+            self.frame_cv.wait_for(lambda:self.latest and self.latest[0]>self.last_delivered or self.capture.poll() is not None,timeout=5)
+            if not self.latest:raise ValueError("Display has not produced a frame")
+            seq,stamp,frame=self.latest;self.last_delivered=seq
+        state={}
+        try:
+            state=json.loads(bounded_file(self.root,"visual-state.json",8192))
+            if not isinstance(state,dict):state={}
+        except (OSError,ValueError):pass
+        return {"phase":"running","sequence":seq,"width":self.width,"height":self.height,"frame_width":self.frame_width,"frame_height":self.frame_height,"input_coordinates":"display pixels, scale from frame size","frame":base64.b64encode(frame).decode(),"project_state":state,"console":self.log_tail()[-2000:],"captured_monotonic":stamp,"frame_age_ms":round((time.monotonic()-stamp)*1000),"capture_mode":"continuous","capture_target_fps":5}
     def input(self,a):
         if not self.display or self.display.poll() is not None:raise ValueError("Display closed")
         env=self.env();env["DISPLAY"]=self.display_name;env["XAUTHORITY"]=str(self.authority)
@@ -133,6 +175,17 @@ class Runner:
         op=a.get("op")
         with self.lock:
             if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True}
+            if op=="packages":
+                query=a.get("query","");offset=a.get("offset",0)
+                if not isinstance(query,str) or len(query)>80 or type(offset) is not int or not 0<=offset<=5000:raise ValueError("Invalid package query")
+                rows=[]
+                if shutil.which("dpkg-query"):
+                    r=subprocess.run(["dpkg-query","-W","-f=${Package}\t${Version}\n"],capture_output=True,text=True,timeout=5)
+                    for line in r.stdout.splitlines():
+                        if "\t" in line:
+                            name,version=line.split("\t",1)
+                            if query.casefold() in name.casefold():rows.append({"name":name,"version":version,"manager":"dpkg","installed":True})
+                return {"packages":rows[offset:offset+50],"next_offset":offset+50 if offset+50<len(rows) else None,"registry":"installed native distro packages"}
             wid=check_id(a.get("workspace"));jid=check_id(a.get("job"));key=(wid,jid)
             if op=="begin":
                 if key in self.sessions or len(self.sessions)>=4:raise ValueError("Session capacity")
@@ -167,7 +220,14 @@ class Runner:
                     r["done"]=True
                 return {"offset":r["offset"]}
             if op in ("start","visual_open"):
-                s.outputs_expected=a.get("outputs",[]);s.start(a.get("script"),a.get("seconds"),op=="visual_open",a.get("width",720),a.get("height",480));return {"pending":True}
+                s.outputs_expected=a.get("outputs",[]);s.frame_name=None
+                if not isinstance(s.outputs_expected,list) or len(s.outputs_expected)>8 or any(not isinstance(n,str) for n in s.outputs_expected) or len(set(s.outputs_expected))!=len(s.outputs_expected):raise ValueError("Invalid output list")
+                for n in s.outputs_expected:validate_path(n)
+                frame=a.get("frame_path")
+                if frame:
+                    if not isinstance(frame,str) or not frame.startswith("renders/") or not re.search(r"\.(png|jpe?g|webp)$",frame,re.I):raise ValueError("Invalid render path")
+                    s.frame_name=validate_path(frame.removeprefix("renders/"))
+                s.start(a.get("script"),a.get("seconds"),op=="visual_open",a.get("width",720),a.get("height",480));return {"pending":True}
             if op=="cancel":s.terminate();return {"ok":True}
             if op=="poll":
                 if not s.proc:raise ValueError("Not started")
@@ -176,6 +236,8 @@ class Runner:
                     else:return {"pending":True}
                 if s.result is None:
                     rc=s.proc.returncode;s.result={"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
+                    frame=s.render_frame() if rc==0 else None
+                    if frame:s.result["frame"]=frame
                 return s.result
             if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence}
             if op=="observe":return s.frame()

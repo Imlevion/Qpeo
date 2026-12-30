@@ -62,8 +62,13 @@ class LocalRuntime(ExternalRuntime):
                 "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16}})
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
-            if set(args)-{"query","offset"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
-            result=self.request({"op":"packages","workspace":self.workspace,"query":args.get("query",""),"offset":args.get("offset",0)})
+            if set(args)-{"query","offset","engine"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
+            engine=args.get("engine","python")
+            if engine=="native":
+                if not self.native_enabled:raise ValueError("Owner must enable trusted local companion.")
+                result=self.native.send("packages",query=args.get("query",""),offset=args.get("offset",0))
+            elif engine=="python":result=self.request({"op":"packages","workspace":self.workspace,"query":args.get("query",""),"offset":args.get("offset",0)})
+            else:raise ValueError("Use package registry engine python or native.")
             if not isinstance(result,dict) or result.get("error"):raise ValueError("Package registry unavailable.")
             return self._text(result)
         if name=="runtime_artifacts":

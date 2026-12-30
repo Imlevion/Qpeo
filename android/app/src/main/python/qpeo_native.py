@@ -85,7 +85,7 @@ class NativeBridge:
         body=dict(body);op=body.pop("op");workspace=body["workspace"];job=body.get("job")
         if op=="start":
             self.upload(workspace,job,body["files"],body.get("asset_root"),body.get("assets",[]))
-            try:return self.send("start",workspace=workspace,job=job,script=body["script"],seconds=body["seconds"],outputs=body["outputs"])
+            try:return self.send("start",workspace=workspace,job=job,script=body["script"],seconds=body["seconds"],outputs=body["outputs"],frame_path=body.get("frame_path"))
             except BaseException:
                 try:self.send("release",workspace=workspace,job=job)
                 except Exception:pass
