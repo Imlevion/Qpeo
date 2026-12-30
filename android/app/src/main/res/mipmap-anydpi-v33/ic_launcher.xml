@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/qpeo_art"/>
+    <foreground android:drawable="@android:color/transparent"/>
+    <monochrome><inset android:drawable="@drawable/ic_qpeo_status" android:inset="21%"/></monochrome>
+</adaptive-icon>

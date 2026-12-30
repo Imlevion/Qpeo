@@ -22,7 +22,22 @@ function togglePage(show){
  if(show)postScene({cmd:'sheet'});
  page.scrollTop=0;
 }
+const projectOptions=$('prepareForm').querySelector('details');
+projectOptions.id='projectOptions';
+gear.setAttribute('aria-controls',projectOptions.id);
+gear.title=tr('Project options','Opsi proyek');
+gear.setAttribute('aria-label',gear.title);
+gear.setAttribute('aria-expanded','false');
+projectOptions.dataset.label=gear.title;
+$('prepareForm').prepend(projectOptions);
+function optionsOpen(show){
+ projectOptions.open=show;
+ gear.setAttribute('aria-expanded',String(show));
+ if(show)page.scrollTop=0
+}
+let returnTo='';
 function studio(){
+ returnTo='';optionsOpen(false);
  if(!sceneReady)return;
  if(pickerMode)closePicker();
  settings.open=false;settings.hidden=true;expanded=false;
@@ -30,7 +45,7 @@ function studio(){
  togglePage(false);sendMenu(true);
 }
 function gotoSection(name){
- sectionName=name;expanded=name==='setup';
+ optionsOpen(false);sectionName=name;expanded=name==='setup';
  settings.hidden=name!=='settings';settings.open=!settings.hidden;
  togglePage(true);
  if(current)drawHome(current);
@@ -43,6 +58,8 @@ function paintPage(d){
   page.scrollTop=0
  }
  if(state==='new'||state==='folder')$('hubProvider').disabled=false;
+ $('prepare').hidden=state==='folder'&&!$('folder').value;
+
  if(d.hub?.pending?.length&&!pushedApproval&&veilDialog.hidden){
   pushedApproval=true;gotoSection('setup')
  }else if(!d.hub?.pending?.length)pushedApproval=false;
@@ -62,7 +79,9 @@ function loadStudio(){
 window.qpeoBack=()=>{
  if(inMenu){postScene({cmd:'back'});return true}
  if(pickerMode){closePicker();return true}
- if(!sceneReady)return false;
+ if(projectOptions.open){optionsOpen(false);return true}
+ if(returnTo){const prev=returnTo;returnTo='';gotoSection(prev);return true}
+ if(!sceneReady){if(sectionName==='setup'||sectionName==='settings'){gotoSection(mode==='new'?'new':'folder');return true}return false}
  studio();return true
 };
 window.addEventListener('message',e=>{
@@ -85,14 +104,15 @@ window.addEventListener('message',e=>{
   if(f){setSelected('existing',f.path,f.name);$('prepareForm').requestSubmit()}
   return
  }
+ if(action==='quick'&&!current.device.configured){gotoSection('setup');message(tr('Connect ngrok to use Quick start.','Hubungkan ngrok untuk Mulai cepat.'));return}
  choose('new');gotoSection('new');
  if(action==='quick'){$('name').value='';$('share').value='';$('prepareForm').requestSubmit()}
 });
-$('studioHome').onclick=studio;
-gear.onclick=()=>sectionName==='settings'?studio():gotoSection('settings');
+$('studioHome').onclick=()=>window.qpeoBack();
+gear.onclick=()=>optionsOpen(!projectOptions.open);
 $('newMode').onclick=()=>{choose('new');gotoSection('new')};
 $('existingMode').onclick=()=>{choose('existing');gotoSection('folder')};
-$('openSetup').onclick=()=>gotoSection('setup');
+$('openSetup').onclick=()=>{returnTo=sectionName;gotoSection('setup')};
 $('next').onclick=async()=>{if(await act('reset')){$('name').value='';$('share').value='';choose('new');studio()}};
 $('back').onclick=async()=>{if(await act('discard'))studio()};
 settings.addEventListener('toggle',()=>{if(!settings.open&&sectionName==='settings'&&!inMenu)studio()});
@@ -308,19 +328,49 @@ select[hidden],#qpeoDialog[hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){#qpeoDialog *,main *,main *:after{animation:none!important;transition:none!important}}
 
 """
+STYLE+=r"""
+main:not([data-screen=new]):not([data-screen=folder]) #gear,#projectOptions>summary,#projectOptions:not([open]),#recent{display:none!important}
+#gear[aria-expanded=true]{background:#ffce59;box-shadow:0 3px #d39834;transform:rotate(-9deg);color:#352339}
+#projectOptions[open]{background:#f4ecd5;border-radius:9px 20px 15px 20px;padding:13px;margin:6px 0 16px}
+#projectOptions[open]:before{content:attr(data-label);display:block;font-size:18px;font-weight:800}
+#projectOptions label:first-of-type{margin-top:12px}
+#qpeoDialog .dialogOption,#qpeoDialog .dialogActions button{touch-action:none}
+@media(max-height:490px){#qpeoDialog .dialogOption{touch-action:pan-y}}
+main :is(button,summary,.check,a.action),.dialogPaper button{-webkit-tap-highlight-color:transparent}
+main .tracking:not(:disabled),#qpeoDialog button.tracking{background-color:#b7eedc;color:#123e46;box-shadow:0 3px #64b8ae;border-radius:13px}
+#qpeoDialog .dialogOption.tracking{box-shadow:inset 4px 0 var(--stamp,#15777d),0 3px #71c5b5}
+#qpeoDialog .dialogOption.tracking[aria-pressed=false]:after{content:"➜";margin-left:auto;color:#126e73}
+#qpeoDialog .dialogPrimary.tracking,#exit.tracking{background:#ffd59e;color:#80391b;box-shadow:0 3px #df9b56}
+@media(prefers-reduced-motion:no-preference){
+ main .tracking,.dialogPaper button.tracking{animation:touchPop .24s cubic-bezier(.18,.76,.26,1) both}
+ .tracking .sieveIcon,.tracking svg,.dialogOption.tracking:before,.paperSelect.tracking:after{animation:tiltInk .29s ease-out}
+ #projectOptions[open]{animation:unfold .28s ease-out;transform-origin:top}
+}
+@keyframes tiltInk{40%{scale:1.24;rotate:-16deg}75%{rotate:6deg}}
+@keyframes touchPop{0%{translate:0 0}53%{translate:0 -3px;scale:1.016}100%{translate:0 -1px}}
+@keyframes unfold{0%{opacity:0;transform:translateY(-7px) scaleY(.94)}}
+"""
 JS=r"""
 const en=document.documentElement.lang==='en', tr=(a,b)=>en?a:b;
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 try{const font=new FontFace('DM',bytes(FONTDATA),{weight:'100 1000'});font.load().then(f=>document.fonts.add(f)).catch(()=>{})}catch{}
 const gear=$('gear'),settings=$('settings'),manage=$('manage'),hub=$('connectionHub');
-gear.onclick=()=>{settings.hidden=!settings.hidden;settings.open=!settings.hidden;if(settings.open)settings.scrollIntoView({block:'start'})};
+
 settings.ontoggle=()=>{settings.hidden=!settings.open};
 let expanded=false,providerSeen='',launchProject=false;
 const parentRow=$('hubProvider').parentNode;
 parentRow.append(manage);
 const setupLink=document.createElement('button');setupLink.id='openSetup';setupLink.textContent=tr('AI setup ↗','Koneksi AI ↗');parentRow.append(setupLink);
 $('hubDetails').before($('hubPending'));
-$('prepareForm').after($('recent'));
+$('recent').hidden=true;
+const syncFolder=setSelected;
+setSelected=function(kind,path,label){
+ syncFolder(kind,path,label);
+ if(kind==='existing')$('prepare').hidden=!path;
+ if(projectOptions.open&&path)optionsOpen(false);
+};
+$('pickFolder').querySelector('em').textContent=tr('Browse','Jelajah');
+text('folderLabel',tr('Qpeo folders','Folder Qpeo'));
 $('existingFields').append($('phoneFolder'));
 $('phoneFolder').onclick=()=>location.href='qpeo://storage';
 $('activePath').after($('openNow'));
@@ -357,7 +407,10 @@ $('existingMode').onclick=()=>{choose('existing');drawHome(current)};
 const originalSubmit=$('prepareForm').onsubmit;
 $('prepareForm').onsubmit=async e=>{
  e.preventDefault();if(!current||locked)return;
- if(!current.device.configured){gotoSection('settings');return}
+ if(!current.device.configured){
+  returnTo=sectionName;gotoSection('setup');
+  message(tr('Connect ngrok to activate this project.','Hubungkan ngrok untuk mengaktifkan proyek ini.'));return
+ }
  if(mode!=='new')return originalSubmit(e);
  if(!$('name').value.trim())$('name').value='Project-'+new Date().toISOString().replace(/[-:T]/g,'').slice(2,14);
  if(await act('prepare',{mode,name:$('name').value.trim(),parent:$('parent').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})){
@@ -474,6 +527,47 @@ const originalBusy=busy;
 busy=function(value){originalBusy(value);syncSelectors()};
 const prevRender=render;
 render=function(d){prevRender(d);syncSelectors()};
+// Touch implicitly captures its first target. Hit-test the finger, not the captured node.
+// Sliding previews another action but cannot confirm, change provider, or start a job.
+let over=null,gesture=null,suppressUntil=0;
+function controlAt(n){
+ const b=n?.closest?.('button,summary,.check,a.action');
+ return b&&!b.disabled&&!b.closest('[inert]')&&!b.querySelector('input:disabled')?b:null
+}
+function preview(b){
+ if(over===b)return;
+ over?.classList.remove('tracking');over=b;
+ if(b){b.classList.add('tracking');cueUI('hover')}
+}
+function releasePreview(){gesture=null;preview(null)}
+document.addEventListener('pointerover',e=>{
+ if(e.pointerType!=='touch'&&!gesture)preview(controlAt(e.target))
+},true);
+document.addEventListener('pointerout',e=>{
+ if(e.pointerType!=='touch'&&!gesture)preview(controlAt(e.relatedTarget))
+},true);
+document.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||e.button!==0)return;
+ suppressUntil=0;
+ const b=controlAt(e.target);
+ gesture={id:e.pointerId,b,left:false};preview(b)
+},true);
+document.addEventListener('pointermove',e=>{
+ if(gesture?.id!==e.pointerId)return;
+ const b=controlAt(document.elementFromPoint(e.clientX,e.clientY));
+ if(b!==gesture.b)gesture.left=true;
+ preview(b)
+},{passive:true,capture:true});
+for(const name of ['pointerup','pointercancel'])document.addEventListener(name,e=>{
+ if(gesture?.id!==e.pointerId)return;
+ if(gesture.b&&(gesture.left||name==='pointercancel'||gesture.b!==controlAt(document.elementFromPoint(e.clientX,e.clientY))))suppressUntil=performance.now()+450;
+ releasePreview()
+},true);
+window.addEventListener('click',e=>{
+ if(e.detail&&performance.now()<suppressUntil){e.preventDefault();e.stopImmediatePropagation()}
+},true);
+window.addEventListener('blur',releasePreview);
+document.addEventListener('visibilitychange',releasePreview);
 const originalBack=window.qpeoBack;
 window.qpeoBack=()=>closeDialog()||originalBack();
 document.addEventListener('keydown',e=>{
@@ -508,11 +602,12 @@ def home(s,language):
     s=s.replace("if(!secret)message",JS.replace('FONTDATA',json.dumps(font))+"\nif(!secret)message")
     s=s.replace('<div class="wordmark">Qpeo<span>.</span></div>','<button class="wordmark" id="studioHome" aria-label="Qpeo home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button><strong id="pageName"></strong>')
     s=s.replace("const h=d.hub;if(!h)return;","const h=d.hub;if(!h)return;paintPage(d);")
+    s=s.replace("pickerData=d;$('idle').hidden=true;", "pickerData=d;paintPage(current);$('idle').hidden=true;")
     s=s.replace("if(!secret)message",STUDIO+"\nif(!secret)message")
-    s=s.replace("if(!current?.device?.configured){","if(!current?.device?.configured){gotoSection('settings');")
+    s=s.replace("if(!current?.device?.configured){","if(!current?.device?.configured){returnTo='setup';gotoSection('settings');")
     s=s.replace("settings').open=false;connectAI()", "settings').open=false;gotoSection('setup');connectAI()")
     s=re.sub(r"\.onclick=\(\)=>\{if\(confirm\(", ".onclick=async()=>{if(await qpeoConfirm(",s)
     s=s.replace("if(!confirm(","if(!await qpeoConfirm(")
     s=s.replace("if(!secret)message",CONTROLS+"\nif(secret)loadStudio();"+"\nif(!secret)message")
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.18.0')
+    return s.replace('Qpeo __VERSION__','Qpeo 0.19.0')

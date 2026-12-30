@@ -205,7 +205,10 @@ h2{font-size:clamp(11px,1vw,15px);font-weight:780;text-transform:uppercase;lette
 }
 @media(max-height:650px) and (max-aspect-ratio:1/1){#recentRows{max-height:var(--rh)}}
 @media(prefers-reduced-motion:reduce){#bench,#breeze,#mika,#objects,#note{transition:none}}
-#new .row{touch-action:none}
+#new .row,#shortcuts button{touch-action:none}
+#shortcuts button.aim{background:#ffcb54;color:#2b2122;box-shadow:0 3px #bd7728;transform:translateY(-2px)}
+#shortcuts button.down{transform:translateY(1px)}
+@media(prefers-reduced-motion:no-preference){#shortcuts button{transition:transform .14s,background-color .1s,color .1s}}
 #bubble.talk:after{bottom:-.04em;right:22%}
 @media(max-aspect-ratio:1/1){
  #bubble.talk{max-width:38vw;padding:.53em .84em}
@@ -432,6 +435,7 @@ let ctx,mix,muted=false,lastTick=-1e4;
 function studioSound(kind){
  if(muted||document.hidden)return;
  unlock();
+ if(kind==='hover'){tapSound(1);return}
  if(kind==='save'){sfx('done',1.04,.29);sfx('tick',1.24,.10,.07)}
  else if(kind==='open'){sfx('pluck',1.06,.25);sfx('air',1.28,.10,.03)}
  else if(kind==='back')sfx('switch',.82,.24);
@@ -1991,6 +1995,7 @@ addEventListener('message',e=>{
  const d=e.data;
  setRecent(d.names.map((name,id)=>({name,id,preset:[0,2,3][id%3]})));
  $('new').querySelector('h2').textContent='Qpeo · '+d.provider;
+ all('#new button span').forEach((el,i)=>el.textContent=NEW_LIST[i].name);
  if(d.id){
   document.documentElement.lang='id';
   all('#new button span').forEach((el,i)=>el.textContent=['Proyek baru','Buka folder','Mulai cepat'][i]);
@@ -2159,7 +2164,7 @@ let bootTimer=0;
 function enterScene(){
  if(!booting)return;
  clearTimeout(bootTimer);booting=false;last=performance.now();wake();
- if(!muted){unlock();sfx('air',.95,.20)}
+ if(!muted){unlock();sfx('air',.95,.20);if(!reduce.matches){sfx('splash',1.25,.135,.30);sfx('drip',1.32,.105,.52);sfx('tick',1.18,.075,.68)}}
 }
 async function boot(){
  await Promise.race([Promise.allSettled([skySrc.decode(),document.fonts.ready]),new Promise(r=>setTimeout(r,2200))]);

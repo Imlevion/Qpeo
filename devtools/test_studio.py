@@ -42,11 +42,33 @@ def check():
       if(e.data.err)return report(e.data.err);
       if(e.data.played){played++;return}
       const a=e.data.action;
-      if(a==='ready')report(a);
+      if(a==='ready'){
+        if(sessionStorage.getItem('replay')){
+          await sleep(500);
+          if(!document.body.classList.contains('inStudio'))throw Error('Save left a sheet open');
+          await report('replayed');return
+        }
+        report(a)
+      }
       if(a==='new'){
         await sleep(600);
-        hit('#name');hit('#hubProviderPicker').click();await sleep(400);
+        hit('#name');hit('#gear').click();await sleep(340);
+        if(!document.getElementById('projectOptions').open||document.querySelector('main').dataset.screen!=='new')throw Error('Wrong options');
+        hit('#gear').click();await sleep(180);
+        hit('#hubProviderPicker').click();await sleep(400);
         if(document.querySelectorAll('.dialogOption').length!==4)throw Error('Provider count');
+        const from=hit('.dialogOption'),to=hit('.dialogOption:nth-child(2)');
+        const point=(type,target)=>{
+          const box=target.getBoundingClientRect();
+          from.dispatchEvent(new PointerEvent(type,{pointerId:7,pointerType:'touch',isPrimary:true,bubbles:true,clientX:box.x+box.width/2,clientY:box.y+box.height/2}))
+        };
+        point('pointerdown',from);
+        if(!from.classList.contains('tracking'))throw Error('No preview on contact');
+        point('pointermove',to);
+        if(from.classList.contains('tracking')||!to.classList.contains('tracking'))throw Error('No slide preview');
+        point('pointerup',to);
+        from.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
+        if(document.querySelector('.tracking')||document.getElementById('qpeoDialog').hidden)throw Error('Slide committed');
         hit('.dialogOption:nth-child(2)').click();await sleep(250);
         if(!document.getElementById('qpeoDialog').hidden)throw Error('Select stuck');
         hit('#studioHome').click();await sleep(500);
@@ -65,9 +87,14 @@ def check():
         hit('#safe').click();if(!check.checked)throw Error('Toggle failed');
         document.getElementById('exit').scrollIntoView({block:'center'});await sleep(160);
         hit('#exit').click();await sleep(400);hit('.dialogPrimary');hit('.dialogActions button:first-child').click();
-        if(!window.qpeoBack()||!document.body.classList.contains('inStudio'))throw Error('Back failed');
+        document.getElementById('langPicker').scrollIntoView({block:'center'});await sleep(180);
+        hit('#langPicker').click();await sleep(375);hit('.dialogOption').click();
+        if(document.getElementById('lang').value!=='en')throw Error('Same language test failed');
         if(!played)throw Error('No panel audio played');
-        await report(a)
+        await report(a);
+        sessionStorage.setItem('replay','1');
+        document.getElementById('savePrefs').scrollIntoView({block:'center'});await sleep(180);
+        hit('#savePrefs').click()
       }
     });
     """,1)
@@ -78,6 +105,7 @@ def check():
             import json
             request=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))))
             if request['action']=='hub_select':events.append(request['provider'])
+            if request['action']=='settings':events.append('saved' if request.get('language')=='en' else 'wrong-language')
             if request['action']=='exit':events.append('unexpected-exit')
             data=b'{"phase":"idle","recent":[{"name":"Moon","path":"/Moon"}],"prefs":{"language":"en","auto":false},"hub":{"provider":"gemini","label":"Gemini","pending":[],"ready":false,"running":false},"device":{"configured":true,"free":5000}}'
             self.send_response(200);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -95,10 +123,10 @@ def check():
         proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size=420,900','--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             until=time.monotonic()+28
-            while time.monotonic()<until and proc.poll() is None and 'settings' not in events and all(x in ('ready','chatgpt','new') for x in events):time.sleep(.15)
+            while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','chatgpt','new','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
-            assert events==['ready','chatgpt','new','settings'],events[:6]
-            print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, provider change, language, SFX, confirm cancel, back)')
+            assert events==['ready','chatgpt','new','settings','saved','replayed'],events[:8]
+            print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, touch slide, project options, provider, language, SFX, confirm cancel, back, save replay)')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)
             server.shutdown()

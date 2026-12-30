@@ -65,10 +65,10 @@ function connectAI(){
  launchAI=true;act('hub_connect').then(ok=>{if(!ok)launchAI=false});
 }
 $('savePrefs').onclick=async()=>{
- const language=$('lang').value,changed=language!==current.prefs.language;
+ const language=$('lang').value;
  if(await act('settings',{language,auto:$('auto').checked,readOnly:$('safe').checked})){
-  $('readonly').checked=$('safe').checked;$('settings').open=false;
-  if(changed)location.reload()
+  $('savePrefs').disabled=true;
+  location.reload()
  }
 };
 setInterval(()=>{if($('settings').open&&!document.hidden&&!pollTimer)refresh()},2500);

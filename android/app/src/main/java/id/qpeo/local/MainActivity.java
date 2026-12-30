@@ -23,7 +23,8 @@ public class MainActivity extends Activity {
     private Button launch;
     private CoastOpening opening;
     private long startingUntil;
-    private void revealOpening(){opening.reveal();}
+    private final Runnable openingTimeout=()->{if(this.loaded!=null)revealOpening();};
+    private void revealOpening(){ui.removeCallbacks(openingTimeout);opening.reveal();}
     private volatile String loaded;
     private String studioUrl() {
         String entry=loaded;
@@ -39,7 +40,7 @@ public class MainActivity extends Activity {
                 loaded = endpoint; status.setVisibility(android.view.View.GONE);
                 launch.setVisibility(android.view.View.GONE); view.setVisibility(android.view.View.VISIBLE);
                 view.loadUrl(endpoint);
-                ui.postDelayed(()->{if(endpoint.equals(loaded))revealOpening();},14000);
+                ui.removeCallbacks(openingTimeout);ui.postDelayed(openingTimeout,14000);
             } else if (endpoint == null && !QpeoService.started && (QpeoService.error!=null||android.os.SystemClock.uptimeMillis()>=startingUntil)) {
                 loaded = null; opening.setVisibility(android.view.View.GONE);view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
                 launch.setVisibility(android.view.View.VISIBLE);
@@ -87,6 +88,14 @@ public class MainActivity extends Activity {
             }
         });
         view.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap favicon) {
+                // Main frame only. A preferences reload leaves the local service and tunnel intact.
+                if(loaded!=null && Uri.parse(loaded).buildUpon().fragment(null).build().equals(Uri.parse(url).buildUpon().fragment(null).build())){
+                    if(opening.getVisibility()!=android.view.View.VISIBLE) opening.reset();
+                    ui.removeCallbacks(openingTimeout);
+                    ui.postDelayed(openingTimeout,14000);
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
                 if (!r.isForMainFrame()) return !r.getUrl().toString().equals(studioUrl());
                 return navigate(r.getUrl());
