@@ -103,7 +103,10 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView w, String u) { return navigate(Uri.parse(u)); }
         });
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
-        opening=new CoastOpening(this,()->view.evaluateJavascript("window.enterStudio && window.enterStudio()",null));
+        opening=new CoastOpening(this,()->{
+            boolean muted=getSharedPreferences("studio",MODE_PRIVATE).getBoolean("muted",false);
+            view.evaluateJavascript("window.enterStudio && window.enterStudio("+muted+")",null);
+        });
         io.execute(opening::loadArt);
         root.setBackgroundColor(opening.paper);root.addView(opening,new FrameLayout.LayoutParams(-1,-1));setContentView(root);root.requestApplyInsets();
         getWindow().setStatusBarColor(opening.paper);getWindow().setNavigationBarColor(opening.paper);
@@ -161,6 +164,10 @@ public class MainActivity extends Activity {
                 saveToken(value,dialog);
             });
             dialog.getButton(-3).setOnClickListener(v->saveToken("",dialog));
+            return true;
+        }
+        if (loaded!=null && ("qpeo://sound-off".equals(u.toString()) || "qpeo://sound-on".equals(u.toString()))){
+            getSharedPreferences("studio",MODE_PRIVATE).edit().putBoolean("muted","qpeo://sound-off".equals(u.toString())).apply();
             return true;
         }
         if ("qpeo://scene-ready".equals(u.toString()) && loaded!=null){revealOpening();return true;}

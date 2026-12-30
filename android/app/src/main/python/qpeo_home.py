@@ -68,8 +68,12 @@ window.qpeoBack=()=>{
 window.addEventListener('message',e=>{
  if(!studioFrame||e.source!==studioFrame.contentWindow||e.origin!=='null'||e.data?.qpeo!==true)return;
  const {action,index}=e.data;
- if(action==='soundState'){soundState(!!e.data.muted);return}
- if(action==='ready'){sceneReady=true;postScene({cmd:'mute',muted:!soundPref.checked});if(secret==='test')window.enterStudio();else location.href='qpeo://scene-ready';if(current)paintPage(current);return}
+ if(action==='soundState'){
+  soundState(!!e.data.muted);
+  if(secret!=='test')location.href=e.data.muted?'qpeo://sound-off':'qpeo://sound-on';
+  return
+ }
+ if(action==='ready'){sceneReady=true;if(secret==='test')window.enterStudio();else location.href='qpeo://scene-ready';if(current)paintPage(current);return}
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
  if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','quick'].includes(action))return;
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
@@ -229,6 +233,7 @@ header:before{left:0;right:0}
 #studioHome{background:#ffcc56;box-shadow:0 3px #d98b2c}
 #gear{background:#e3f0e9;color:#086b70;box-shadow:0 3px #afcec0}
 #gear svg{width:22px;height:22px}
+button svg{pointer-events:none}
 main[data-screen=settings] #gear{display:none}
 main button,main a.action,summary,#qpeoDialog button{touch-action:manipulation;transition:transform .18s cubic-bezier(.16,.83,.28,1.36),box-shadow .15s,background-color .2s;color:var(--ink);font-weight:720}
 main button:not(:disabled):active,main a.action:active,#qpeoDialog button:active,summary:active{transform:translateY(2px) scale(.97);box-shadow:none!important}
@@ -404,7 +409,9 @@ document.addEventListener('click',e=>{
  b.matches('summary,.paperSelect,#gear,#exit')?'open':'tap';
  cueUI(tone)
 },true);
-window.enterStudio=()=>postScene({cmd:'enter'});
+window.enterStudio=(muted=!soundPref.checked)=>{
+ soundState(muted);postScene({cmd:'mute',muted});postScene({cmd:'enter'})
+};
 
 const veilDialog=document.createElement('dialog');
 veilDialog.id='qpeoDialog';veilDialog.hidden=true;
