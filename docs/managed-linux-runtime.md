@@ -35,3 +35,9 @@ The APKs will eventually require the same release signature, but not a shared UI
 ## Remaining device gates
 
 Actual Android Bionic executable/guest loader startup, W^X behavior, kernel tracing, rootfs import on Android storage/SELinux, service lifecycle and reliable shutdown must be tested on a stock ARM64 phone. No claim that a correct ELF or Linux test proves a real Android guest launch. Xvfb software rendering is an initial path; GPU acceleration (device-specific Mesa/VirGL/Wayland alternatives) requires real renderer probes and explicit fallback. A continuous capture producer is not a guarantee that each AI provider consumes continuous video; typed frame/state sequences require provider validation.
+
+## Graphics compatibility beyond CPU rendering
+
+The viewport now obtains the actual OpenGL vendor/renderer/version via a bounded GLX probe. The initial profile explicitly requests software rendering. No hardware acceleration is asserted unless supported by a later verified GPU profile. A live display continues to work even if GLX is absent (for example, non-3D apps).
+
+A useful follow-on implementation is an Android-side EGL/GLES renderer bridge, using guest Mesa virpipe and a packaged VirGL server. See [Mesa VirGL architecture](https://docs.mesa3d.org/drivers/virgl.html), [Android VirGL/ANGLE field reports](https://github.com/termux/termux-packages/issues/19617), and [Mesa Venus requirements](https://docs.mesa3d.org/drivers/venus). Do not mistake a Vulkan-capable Android phone for a working Linux Vulkan guest. VirGL server packaging, shared socket mapping, GL version, real hardware acceleration and stability on the target GPU remain separate engineering gates. Do not apply fake Mesa version overrides to pass the gate.

@@ -10,7 +10,7 @@ root="$work/rootfs"
 printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"; chmod 755 "$root/usr/sbin/policy-rc.d"
 chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    python3 python3-venv python3-pil bash ca-certificates xvfb xauth xdotool ffmpeg libgl1-mesa-dri libgl1 python3-tk
+    python3 python3-venv python3-pil bash ca-certificates xvfb xauth xdotool ffmpeg libgl1-mesa-dri libgl1 mesa-utils python3-tk
 chroot "$root" apt-get clean
 # Preserve guest directories and links, never device nodes or host mount contents.
 rm -f "$root/usr/sbin/policy-rc.d"

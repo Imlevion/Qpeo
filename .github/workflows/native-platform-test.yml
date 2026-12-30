@@ -18,7 +18,7 @@ jobs:
       - name: Install actual virtual display and system Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender proot
+          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender proot mesa-utils
       - name: Native transport and actual display tests
         run: QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
       - name: ARM64 Linux PRoot compatibility (not Android)

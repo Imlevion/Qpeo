@@ -34,6 +34,26 @@ def kill(proc):
         try:proc.wait(timeout=3)
         except subprocess.TimeoutExpired:pass
 
+def graphics_probe(env):
+    """Report actual GLX renderer, not a GPU claim inferred from installation."""
+    result={"requested_profile":"software","status":"unavailable","hardware_accelerated":None}
+    binary=shutil.which("glxinfo",path="/usr/bin:/bin")
+    if not binary:return {**result,"reason":"glxinfo not installed"}
+    try:
+        r=subprocess.run([binary,"-B"],env=env,timeout=6,capture_output=True,text=True)
+        if r.returncode:return {**result,"reason":"GLX probe failed"}
+        for line in r.stdout.splitlines():
+            key,sep,value=line.partition(":")
+            if sep and key.strip() in ("OpenGL renderer string","OpenGL vendor string","OpenGL version string"):
+                result[{"OpenGL renderer string":"renderer","OpenGL vendor string":"vendor","OpenGL version string":"version"}[key.strip()]]=value.strip()[:240]
+        if "renderer" in result:
+            result["status"]="verified"
+            # LIBGL_ALWAYS_SOFTWARE explicitly requests software. Never infer
+            # hardware acceleration from an unrecognized driver string.
+            result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
+        return result
+    except (OSError,subprocess.TimeoutExpired):return {**result,"reason":"GLX probe unavailable"}
+
 class Session:
     def __init__(self,root,packages):
         self.packages=packages;self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
@@ -95,6 +115,7 @@ class Session:
             self.display_name=":"+n;self.width=width;self.height=height
             subprocess.run(["xauth","-f",str(self.authority),"add",self.display_name,".",cookie],check=True,capture_output=True,timeout=3)
             env["DISPLAY"]=self.display_name;env["XAUTHORITY"]=str(self.authority);env["LIBGL_ALWAYS_SOFTWARE"]="1"
+            self.graphics=graphics_probe(env)
             self.start_capture(env)
         self.log=(self.root/"run.log").open("wb")
         self.proc=subprocess.Popen(["bash","-c",script],cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
@@ -139,7 +160,7 @@ class Session:
             state=json.loads(bounded_file(self.root,"visual-state.json",8192))
             if not isinstance(state,dict):state={}
         except (OSError,ValueError):pass
-        return {"phase":"running","sequence":seq,"width":self.width,"height":self.height,"frame_width":self.frame_width,"frame_height":self.frame_height,"input_coordinates":"display pixels, scale from frame size","frame":base64.b64encode(frame).decode(),"project_state":state,"console":self.log_tail()[-2000:],"captured_monotonic":stamp,"frame_age_ms":round((time.monotonic()-stamp)*1000),"capture_mode":"continuous","capture_target_fps":5}
+        return {"phase":"running","sequence":seq,"width":self.width,"height":self.height,"frame_width":self.frame_width,"frame_height":self.frame_height,"input_coordinates":"display pixels, scale from frame size","frame":base64.b64encode(frame).decode(),"project_state":state,"console":self.log_tail()[-2000:],"captured_monotonic":stamp,"frame_age_ms":round((time.monotonic()-stamp)*1000),"capture_mode":"continuous","capture_target_fps":5,"graphics":self.graphics}
     def input(self,a):
         if not self.display or self.display.poll() is not None:raise ValueError("Display closed")
         env=self.env();env["DISPLAY"]=self.display_name;env["XAUTHORITY"]=str(self.authority)
@@ -241,7 +262,7 @@ class Runner:
                     frame=s.render_frame() if rc==0 else None
                     if frame:s.result["frame"]=frame
                 return s.result
-            if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence}
+            if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence,"graphics":getattr(s,"graphics",None)}
             if op=="observe":return s.frame()
             if op=="input":return s.input(a)
             if op=="export":return {"artifacts":s.result_files(a.get("outputs"))}

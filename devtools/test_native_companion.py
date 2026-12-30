@@ -108,7 +108,12 @@ PYVIS
                         if (pixel[1]>pixel[0]+40 if green else pixel[0]>pixel[1]+40):return m
                     time.sleep(.3)
                 raise AssertionError("Expected actual display pixels")
-            before=seen();assert call("viewport_input",action="tap",x=60,y=50)["accepted"]
+            before=seen()
+            assert before["graphics"]["requested_profile"]=="software"
+            if shutil.which("glxinfo") or os.environ.get("QPEO_REQUIRE_DISPLAY"):
+                assert before["graphics"]["status"]=="verified",before["graphics"]
+                assert before["graphics"]["hardware_accelerated"] is False,before["graphics"]
+            assert call("viewport_input",action="tap",x=60,y=50)["accepted"]
             later=seen(True);assert later["sequence"]>before["sequence"] and later["project_state"]["clicked"]
             watched=bridge.operation("viewport_watch",{"count":2,"interval_ms":250})
             assert len(watched["content"])==4 and all(watched["content"][i]["type"]=="image" for i in (1,3))
