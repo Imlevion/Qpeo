@@ -166,6 +166,34 @@ def credential():
     try:return str(jclass("id.qpeo.local.Device").read(_context))
     except Exception:raise RuntimeError("Unlock your phone or replace your ngrok token.") from None
 
+def runtime_config():
+    if _context is None:return None
+    from java import jclass
+    try:
+        from qpeo_external import valid_endpoint,valid_key
+        raw=str(jclass("id.qpeo.local.Device").readRuntime(_context))
+        if not raw:return None
+        value=json.loads(raw)
+        return (valid_endpoint(value["url"]),valid_key(value["key"]))
+    except Exception:return None
+
+def save_runtime_config(url,key):
+    """Native Settings dialog only; the web panel and MCP never receive credentials."""
+    if not _context or not _panel:raise RuntimeError("Qpeo is not ready.")
+    with _panel.lock:
+        if _panel.phase!="idle":raise RuntimeError("Finish the active project before changing the runner.")
+        from java import jclass
+        from qpeo_external import valid_endpoint,valid_key
+        payload="" if not url and not key else json.dumps({"url":valid_endpoint(url),"key":valid_key(key)})
+        jclass("id.qpeo.local.Device").saveRuntime(_context,payload)
+
+def runtime_request(body):
+    config=runtime_config()
+    if not config:raise RuntimeError("External runtime is not configured.")
+    from java import jclass
+    try:return json.loads(str(jclass("id.qpeo.local.RuntimeHttp").request(config[0],config[1],json.dumps(body,ensure_ascii=False,separators=(",",":")))))
+    except Exception:raise RuntimeError("External runtime request failed; check connection and endpoint.") from None
+
 def make_panel(runtime):
     from qpeo_hub import Hub, PROVIDERS
     class AndroidPanel(runtime.LocalPanel):
@@ -194,6 +222,7 @@ def make_panel(runtime):
             d=super().status()
             d["device"]=device();d["prefs"]=self.prefs
             d["hub"]=self.hub.status(self.selected_provider)
+            d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":bool(runtime_config()),"enabled":False,"state":"idle"}
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
             else:d["recent"]=[dict(row) for row in self.recent_cache]
@@ -231,8 +260,10 @@ def make_panel(runtime):
             self.previous_provider=None
             self.project.workspace_id=__import__("secrets").token_hex(8)
             self.project.preview_capable=True
+            from qpeo_external import ExternalRuntime
+            self.project.runtime_bridge=ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard)
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
-            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
+            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; external runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
@@ -271,11 +302,18 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="discard" and self.project and hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
                 if name=="start":
                     if self.phase!="prepared":raise runtime.Fail("Choose a project first")
                     task=a.get("task","")
                     if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Task must be at most 2400 characters")
                     self.task=task.strip()
+                if name=="runtime_enable":
+                    if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
+                    if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm the external execution and source upload.")
+                    try:self.project.runtime_bridge.enable(a["enable"])
+                    except ValueError as ex:raise runtime.Fail(str(ex)) from None
+                    return self.status()
                 if name=="settings":
                     lang=a.get("language")
                     if lang not in ("en","id") or any(type(a.get(k)) is not bool for k in ("auto","readOnly")):raise runtime.Fail("Invalid settings")
@@ -421,6 +459,8 @@ def project_handoff():
             prompt+=" This session is read-only. Analyze and suggest changes without editing."
         else:
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
+        if d.get("runtime",{}).get("enabled"):
+            prompt+=" External runtime is enabled for this project. Use runtime_run to execute or install compatible packages, then runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
         if getattr(_panel,"previous_provider",None):
             from qpeo_hub import PROVIDERS
             prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
@@ -474,3 +514,16 @@ def visual_publish(expected,provider,revision,kind,width,height,encoded):
         p.preview_frame={"origin":kind,"revision":revision,"width":width,"height":height,"captured_at":__import__("time").time(),"data":encoded,
                          "note":"User-selected external render; not independently verified as generated from this code." if kind=="imported_render" else "Actual locally captured WebView frame; user shared."}
         return json.dumps({"shared":True,"revision":revision})
+
+
+def visual_runtime_frame(expected):
+    if not _panel:raise RuntimeError("No active project")
+    with _panel.lock,_panel.hub.lock:
+        p=_visual_project(expected)
+        bridge=p.runtime_bridge
+        with bridge.lock:
+            if not bridge.enabled or not bridge.frame:raise RuntimeError("No runtime render available yet")
+            content=bridge.frame["content"]
+            meta=json.loads(content[0]["text"])
+            meta["stale"]=meta.get("source_revision")!=p.preview_revision
+            return json.dumps({"data":content[1]["data"],"stale":meta["stale"],"path":meta["path"]})

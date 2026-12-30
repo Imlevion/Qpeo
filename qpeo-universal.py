@@ -1511,14 +1511,26 @@ class RemoteTrialServer(Server):
             for name in names:
                 props.update(self.e.catalog[name]['inputSchema']['properties'])
             if getattr(self.trial,'preview_capable',False):names.append('preview')
+            if getattr(self.trial,'runtime_capable',False) or hasattr(self.trial,'runtime_bridge'):
+                names.extend(['runtime_status','runtime_run','runtime_poll','runtime_preview','runtime_cancel'])
+                props.update(script=st('Bash script for opt-in external sandbox, not Android shell'),seconds=num(60,900,120),job=st('Runtime job ID'))
             if getattr(self.trial,'allow_create',False):props['column']=num(1,MAX_FILE+1,1)
             desc=getattr(self.trial,'tool_description','Disposable local fixture only. Use read {path,query?} for exact source and SHA-256, then edit {path,sha256,changes:[{old,new}]}. Up to 4 independent read operations per batch. No shell, private files, or arbitrary repair. Report remote_trial, challenge, actual_file_edit and unit_tests.')
             if getattr(self.trial,'preview_capable',False):desc+=' Visual check: call preview {} alone to retrieve the latest locally shared real image; inspect its revision and origin. If absent or stale, ask the user to open Preview and share a frame. Never claim a visual test without an image.'
-            return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),'edit' not in names)]})
+            if 'runtime_run' in names:desc+=' External runtime (owner opt-in): runtime_status {}; runtime_run {script,seconds?} uploads only selected staged source then executes in the external sandbox; runtime_preview {path:"renders/frame.png"} requests a real image from the runner; runtime_poll {job} retrieves results including image blocks; runtime_cancel {job}. Each runtime operation must be alone. Save native render outputs to $QPEO_RENDER_DIR. Edit local source via Qpeo; runtime-only file changes do not automatically save to Android.'
+            return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),not any(n in names for n in ('edit','runtime_run')))]})
         if meth=='tools/call':
             try:
                 if params.get('name')!='qpeo':fail('Only qpeo is exposed')
                 packet=params.get('arguments',{})
+                if hasattr(self.trial,'runtime_bridge') and isinstance(packet,dict) and isinstance(packet.get('ops'),list) and any(isinstance(op,dict) and str(op.get('tool','')).startswith('runtime_') for op in packet['ops']):
+                    if set(packet)-{'ops','budget_bytes'} or len(packet['ops'])!=1:fail('Runtime operation must be alone')
+                    op=packet['ops'][0]
+                    if not isinstance(op,dict) or set(op)!={'tool','args'}:fail('Invalid runtime operation')
+                    if self.trial.session.armed_until<=time.monotonic():fail('Access expired or stopped')
+                    result=self.trial.runtime_bridge.operation(op['tool'],op['args'])
+                    self.trial.refresh()
+                    return respond(result)
                 if getattr(self.trial,'preview_capable',False) and isinstance(packet,dict) and any(isinstance(op,dict) and op.get('tool')=='preview' for op in (packet.get('ops') or [])):
                     if set(packet)-{'ops','budget_bytes'} or packet.get('ops')!=[{'tool':'preview','args':{}}]:fail('Preview must be a single operation with empty args')
                     return respond(self.trial.preview_content())

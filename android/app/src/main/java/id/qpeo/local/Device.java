@@ -24,6 +24,8 @@ public final class Device {
         savePrivate(c,"relay",token);
         if(!c.getSharedPreferences("oauth",0).edit().clear().commit())throw new java.io.IOException();
     }
+    public static synchronized void saveRuntime(Context c,String value) throws Exception { savePrivate(c,"runtime",value); }
+    public static synchronized String readRuntime(Context c) throws Exception { return readPrivate(c,"runtime"); }
     public static synchronized void saveOAuth(Context c,String token) throws Exception { savePrivate(c,"oauth",token); }
     private static void savePrivate(Context c,String name,String token) throws Exception {
         android.content.SharedPreferences.Editor e=c.getSharedPreferences(name,0).edit().clear();

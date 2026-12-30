@@ -49,6 +49,8 @@ def callback_allowed(provider, uri):
     return False
 
 class IdleProject:
+    runtime_capable=True
+    preview_capable=True
     server_name="Qpeo Local"
     instructions="Qpeo is connected. The user must activate a local project in Qpeo before using tools."
     allow_create=True
@@ -57,6 +59,8 @@ class IdleProject:
     def __init__(self,runtime,root):
         self.e=runtime.Engine(root/"empty",root/"state",False)
         self.tool_description=runtime.RemoteProject.tool_description
+    def preview_content(self):
+        return {"content":[{"type":"text","text":"No active project."}],"isError":True}
     def run(self,packet):
         return {"error":"No active project. Ask the user to select and activate a project in Qpeo."}
 
@@ -232,12 +236,15 @@ class Hub:
             old=self.backend
             self.project.known.clear()
             self.project.preview_frame=None
+            if hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
             self.project.refresh()
             self.backend=replacement;self.provider=provider
             old.close()
     def detach(self):
         with self.lock:
-            if self.project:self.project.session.stop()
+            if self.project:
+                self.project.session.stop()
+                if hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
             old=self.backend;self.backend=None;self.project=None;self.provider=None
             if old:old.close()
     def resource(self,p):return self.origin+ROUTES[p]

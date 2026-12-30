@@ -2,7 +2,7 @@
 
 **A local-first AI development workspace for Android.** Qpeo connects supported AI chats to a selected project folder through one reusable MCP connection, with staged edits, review before save, and visual feedback from real rendering code. It is not a model, a cloud IDE, or a separate MCP server for every third-party library.
 
-**Current Android source: 0.23.0** · Universal runtime: 0.13.3. The last distributed Android release is 0.22.0 until a signed 0.23.0 APK is built and verified. Device and provider interoperability must be tested separately from offline protocol checks.
+**Current Android source: 0.24.0** · Universal runtime: 0.13.3. The last distributed Android release is 0.22.0 until a signed 0.24.0 APK is built and verified. Device and provider interoperability must be tested separately from offline protocol checks.
 
 ## What Qpeo does
 
@@ -35,12 +35,12 @@ MCP is the communication layer between the AI provider and Qpeo. A library or en
 
 | Runtime | Render source | Visual feedback |
 |---|---|---|
-| Android app 0.23.0 | Scoped HTML/CSS/JS staged source | Local WebView, refresh on source revision, manual share or session-only automatic frame capture while Preview is open |
+| Android app | Scoped HTML/CSS/JS staged source | Local WebView, refresh on source revision, manual share or session-only automatic frame capture while Preview is open |
 | Android app, external renderer | User-selected actual rendered image | Import render and explicitly share; source relationship is not verified |
 | Universal Python runtime, trusted execution enabled | Any supported rendering package or command, saving a PNG/JPEG/WebP under `renders/` | `visual_preview` returns a real JPEG MCP content block with source and frame hashes, dimensions, and capture time |
-| Optional [Modal runner](https://github.com/Imlevion/qpeo-modal-runner) | Render output in an authorized cloud workspace | Experimental `preview` API; needs deployment and connector integration |
+| Android external runtime (0.24.0) | User-configured [Modal runner](https://github.com/Imlevion/qpeo-modal-runner), selected staged text snapshot | Integrated asynchronous execution, per-run render directory, real JPEG MCP images; requires deployed compatible runner |
 
-The Android app does not execute arbitrary native libraries or launch desktop applications. A compatible Linux/desktop/cloud runtime is required for native packages such as bpy or a rendering-enabled Godot executable. Android WebView preview is scoped to eligible staged text resources, blocks external network access, and does not automatically load external CDNs or binary assets. The runtime image channel sends refreshed snapshots, not a continuous desktop stream or remote control.
+The Android app does not execute arbitrary native libraries in the phone process or launch desktop applications. Version 0.24.0 connects an optional external execution backend through the same provider MCP connection. A compatible Linux/desktop/cloud runtime is required for native packages such as bpy or a rendering-enabled Godot executable. Android WebView preview is scoped to eligible staged text resources, blocks external network access, and does not automatically load external CDNs or binary assets. The runtime image channel sends refreshed snapshots, not a continuous desktop stream or remote control.
 
 For a visual Android project, open **Preview & share visual**. Tap **Share frame with AI**, or explicitly enable the optional auto-share checkbox while the view is open. The AI reads the latest shared frame via the existing single MCP tool:
 
@@ -50,7 +50,24 @@ For a visual Android project, open **Preview & share visual**. Tap **Share frame
 
 For a supported Linux/Termux/desktop runtime, install Pillow once, start the CLI with the trusted-execution option, run the renderer through the existing `bash_run` tool, and save output to `renders/frame.png`. Then call `visual_preview` directly with `{"path":"renders/frame.png"}`. It reads fresh bytes, so repeated calls support iterative visual inspection. No per-engine connector is required. Trusted execution is **not** an OS security sandbox.
 
-Typical output producers include Blender bpy's render-to-file API, a rendering-enabled Godot viewport saved as PNG, a browser screenshot, or a Python plotting library. They all share the same frame protocol. Blender image transport was exercised with an actual bpy-generated render locally; Godot viewport capture, Android native capture, Modal deployment, and live provider image handling still need verification.
+Typical output producers include Blender bpy's render-to-file API, a rendering-enabled Godot viewport saved as PNG, a browser screenshot, or a Python plotting library. They all share the same frame protocol. Blender image transport was exercised with an actual bpy-generated render locally; Godot viewport capture, Android native capture, live Modal deployment, and live provider image handling still need verification.
+
+## Android external runtime (optional)
+
+1. Deploy the current [Qpeo Modal Runner](https://github.com/Imlevion/qpeo-modal-runner) to your own Modal account. Keep its runner access key private. A cloud runtime is optional and may incur resource costs.
+2. In Qpeo Settings, choose **Configure external runtime**. Enter the HTTPS Modal endpoint and its access key in the local Android dialog once; both are encrypted using Android Keystore. No credentials are passed to the AI provider.
+3. Create or open a project and explicitly **Enable external runtime**. The selected text source can now be synchronized to the external sandbox, and the selected AI is allowed to execute commands there. Without this consent, the phone remains in local staging mode.
+4. Start your usual AI session. The same Qpeo MCP tool supports a single operation per call:
+
+   - `runtime_status {}`: current runtime availability.
+   - `runtime_run {script,seconds?}`: queue execution or dependency installation. The first run verifies the backend protocol, and changed staged source is synchronized (up to 4 MiB, 1000 files).
+   - `runtime_poll {job}`: fetch pending status or completed output.
+   - `runtime_preview {path:"renders/frame.png"}`: request a visual inspection of the latest execution's output; `runtime_poll {job}` returns a typed image block with revision metadata.
+   - `runtime_cancel {job}`: request cancellation.
+
+   Each run starts in `/work/project`. Save render output to `$QPEO_RENDER_DIR/frame.png`; Qpeo maps the logical preview path to the specific run, preventing an earlier render from being mistaken for a fresh frame. Preview & share visual → **Runtime frame** also displays the latest inspected image on the phone.
+
+The Android source stays authoritative. Cloud file changes are not applied to the phone automatically; use staged Qpeo source edits and review/save. Runtime-only dependencies should live outside the mirrored project, for example `/work/.local`. Changed local source replaces the remote project snapshot on the next run. Only selected eligible text is synchronized (not binary assets). Stop/disable/switch cancels active runtime access; completed cloud files and packages may remain in your Modal volume until you remove it. No Android shell is exposed. This is an opt-in connection, not built-in free hosting or guaranteed native-library support.
 
 ## Start on Android
 

@@ -465,14 +465,45 @@ const access=document.createElement('p');access.id='accessStatus';
 const handoffNote=document.createElement('p');handoffNote.id='handoffNote';
 const visualPreview=document.createElement('a');visualPreview.className='action wide';visualPreview.href='qpeo://visual-preview';visualPreview.textContent=tr('Preview & share visual','Pratinjau & bagikan visual');
 visualPreview.id='visualPreview';visualPreview.style.margin='8px 0';
-$('start').parentElement.before(intro,taskLabel,taskField);
+const runtimeSettings=document.createElement('div');runtimeSettings.className='panel';
+const runtimeTitle=document.createElement('h2');runtimeTitle.textContent=tr('Execution runtime','Runtime eksekusi');
+const runtimeConfigState=document.createElement('p');runtimeConfigState.id='runtimeConfigState';
+const runtimeConfig=document.createElement('a');runtimeConfig.className='action wide';runtimeConfig.href='qpeo://runtime-config';
+runtimeConfig.textContent=tr('Configure external runtime','Atur runtime eksternal');
+runtimeSettings.append(runtimeTitle,runtimeConfigState,runtimeConfig);
+settings.append(runtimeSettings);
+function runtimeControl(id){
+ const wrap=document.createElement('div');wrap.className='panel';
+ const label=document.createElement('p');label.id=id+'State';
+ const btn=document.createElement('button');btn.id=id;btn.type='button';btn.className='wide';
+ btn.onclick=async()=>{
+   if(!current?.runtime)return;
+   const enable=!current.runtime.enabled;
+   if(enable&&!await qpeoConfirm(tr('Allow this project’s selected source files to be uploaded to your external runner and allow AI to run code there? Cloud resource costs may apply.','Izinkan file sumber terpilih proyek ini diunggah ke runtime eksternal dan AI menjalankan kode di sana? Biaya cloud mungkin berlaku.')))return;
+   await act('runtime_enable',{enable,confirm:enable});
+ };
+ wrap.append(label,btn);return wrap;
+}
+const runtimePrepared=runtimeControl('runtimePreparedButton');
+const runtimeActive=runtimeControl('runtimeActiveButton');
+
+$('start').parentElement.before(intro,taskLabel,taskField,runtimePrepared);
 $('activePath').after(access);
-$('openNow').after(handoffNote,visualPreview);
+$('openNow').after(handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
  const h=d.hub;if(!h)return;
  const configured=!!d.device.configured;
+ const rt=d.runtime||{};
+ text('runtimeConfigState',rt.configured?tr('External runner configured.','Runtime eksternal siap diatur untuk proyek.'):tr('Optional · no runner configured.','Opsional · runtime belum diatur.'));
+ runtimeConfig.hidden=d.phase!=='idle';
+ for(const id of ['runtimePreparedButton','runtimeActiveButton']){
+   const b=$(id);b.disabled=!rt.configured;
+   b.textContent=rt.enabled?tr('Disable external runtime','Nonaktifkan runtime eksternal'):tr('Enable external runtime','Aktifkan runtime eksternal');
+   text(id+'State',rt.enabled?tr('External runtime · ','Runtime eksternal · ')+(rt.state||'idle'):rt.configured?tr('Local source only until enabled.','Source tetap lokal hingga diaktifkan.'):tr('Configure a runner in Settings first.','Atur runtime di Pengaturan dahulu.'));
+ }
+
  $('hubDetails').hidden=!h.ready;
  $('hubChat').hidden=true;
  $('hubConnect').hidden=!configured||(h.ready&&!h.oauth);

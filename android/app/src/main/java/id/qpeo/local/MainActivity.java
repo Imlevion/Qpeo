@@ -151,6 +151,9 @@ public class MainActivity extends Activity {
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
             return true;
         }
+        if ("qpeo://runtime-config".equals(u.toString()) && loaded!=null) {
+            showRuntimeConfig();return true;
+        }
         if ("qpeo://visual-preview".equals(u.toString()) && loaded!=null) {
             startActivity(new Intent(this,PreviewActivity.class));return true;
         }
@@ -216,6 +219,27 @@ public class MainActivity extends Activity {
             catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show(); }
         }
         return true;
+    }
+    private void showRuntimeConfig(){
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);
+        int pad=Math.round(getResources().getDisplayMetrics().density*18);fields.setPadding(pad,0,pad,0);
+        EditText endpoint=new EditText(this);endpoint.setHint("https://your-runner.modal.run");
+        endpoint.setInputType(17);endpoint.setSingleLine(true);endpoint.setSaveEnabled(false);
+        EditText secret=new EditText(this);secret.setHint("Runtime access key");secret.setInputType(129);secret.setSingleLine(true);
+        secret.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);secret.setSaveEnabled(false);
+        fields.addView(endpoint);fields.addView(secret);
+        AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("External runtime").setMessage("Optional. Enter your deployed Qpeo Modal Runner URL and its access key once. Credentials stay encrypted on this device. Cloud usage may incur charges. Enable uploads separately for each project.")
+            .setView(fields).setPositiveButton("Save",null).setNegativeButton("Cancel",null).setNeutralButton("Forget",null).create();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
+        dialog.getButton(-1).setOnClickListener(v->saveRuntime(endpoint.getText().toString().trim(),secret.getText().toString().trim(),dialog));
+        dialog.getButton(-3).setOnClickListener(v->saveRuntime("","",dialog));
+    }
+    private void saveRuntime(String url,String key,AlertDialog dialog){
+        try{
+            Python.getInstance().getModule("qpeo_android").callAttr("save_runtime_config",url,key);
+            dialog.dismiss();view.evaluateJavascript("refresh()",null);
+        }catch(Exception e){Toast.makeText(this,"Check runner URL/key and finish any active project first.",Toast.LENGTH_LONG).show();}
     }
     private void saveToken(String value,AlertDialog dialog){
         try{

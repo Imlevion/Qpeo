@@ -23,7 +23,7 @@ public final class PreviewActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private TextView status;
-    private Button share,refresh,importImage;
+    private Button share,refresh,importImage,runtimeFrame;
     private CheckBox autoShare;
     private long nextAutoCapture=0;
     private WebView web;
@@ -33,7 +33,7 @@ public final class PreviewActivity extends Activity {
     private volatile String workspace=null,provider="";
     private String entry=null;
     private int revision=-1,rendered=-1,importedRevision=-1;
-    private boolean stopped=true,loading=true,busy=false,importMode=false,polling=false;
+    private boolean stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,polling=false;
     private Object python(String name,Object...args) {
         return Python.getInstance().getModule("qpeo_android").callAttr(name,args);
     }
@@ -58,8 +58,10 @@ public final class PreviewActivity extends Activity {
         top.addView(button("‹  Qpeo",this::finish),new LinearLayout.LayoutParams(-2,dp(48)));
         TextView title=new TextView(this);title.setText("Visual preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refresh=button("Refresh",()->{importMode=false;releaseImport();loadEntry();});top.addView(refresh);
+        refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh);
         root.addView(top);
+        runtimeFrame=button("Runtime frame",this::showRuntimeFrame);
+        root.addView(runtimeFrame,new LinearLayout.LayoutParams(-1,dp(44)));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");root.addView(status);
         stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
         web=new WebView(this);web.setBackgroundColor(0xffffffff);
@@ -139,11 +141,13 @@ public final class PreviewActivity extends Activity {
         return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",h,new ByteArrayInputStream(new byte[0]));
     }
     private void updateButtons(){
-        share.setEnabled(workspace!=null&&!busy&&!loading&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
+        share.setEnabled(workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
+        if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
         if(autoShare!=null)autoShare.setEnabled(workspace!=null&&!importMode&&entry!=null);
     }
     private void updateStatus(){
+        if(runtimeMode){updateButtons();return;}
         if(importMode)status.setText(importedRevision==revision?"Imported render · not verified against the source · sharing to "+provider:"Project changed. Import a new render before sharing.");
         else if(entry==null)status.setText("No HTML entry. Import a rendered image from your renderer.");
         else if(!loadFailed)status.setText((loading?"Rendering…":"Live local preview")+" · revision "+revision+" · "+provider+"\n"+entry);
@@ -169,7 +173,7 @@ public final class PreviewActivity extends Activity {
                     boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
                     if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
                     workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
-                    if(changed&&!importMode)loadEntry();else updateStatus();
+                    if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }
@@ -199,8 +203,30 @@ public final class PreviewActivity extends Activity {
             ui.post(()->{
                 busy=false;if(isFinishing()||isDestroyed()){if(decoded!=null)decoded.recycle();return;}
                 if(decoded==null){status.setText("Could not open image.");updateButtons();return;}
-                autoShare.setChecked(false);releaseImport();imported=decoded;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
+                autoShare.setChecked(false);releaseImport();imported=decoded;runtimeMode=false;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
                 image.setImageBitmap(decoded);image.setVisibility(View.VISIBLE);updateStatus();
+            });
+        });
+    }
+    private void showRuntimeFrame(){
+        if(workspace==null||busy)return;
+        final String id=workspace;busy=true;updateButtons();autoShare.setChecked(false);
+        io.execute(()->{
+            Bitmap bmp=null;String description="No runtime frame yet. Ask the AI to run a renderer and request runtime_preview.";
+            try{
+                JSONObject result=new JSONObject(python("visual_runtime_frame",id).toString());
+                byte[] jpg=android.util.Base64.decode(result.getString("data"),android.util.Base64.DEFAULT);
+                bmp=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
+                description="External runtime · "+result.getString("path")+(result.optBoolean("stale")?" · source changed":"");
+            }catch(Exception ex){}
+            final Bitmap frame=bmp;final String message=description;
+            ui.post(()->{
+                busy=false;if(isDestroyed()||!Objects.equals(id,workspace)){if(frame!=null)frame.recycle();return;}
+                if(frame!=null){
+                    releaseImport();imported=frame;runtimeMode=true;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
+                    image.setImageBitmap(frame);image.setVisibility(View.VISIBLE);
+                }
+                status.setText(message);updateButtons();
             });
         });
     }
