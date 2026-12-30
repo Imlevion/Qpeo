@@ -25,13 +25,24 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04-arm'
         run: |
           proot --version
-          if proot -r / /bin/true && proot -r / /usr/bin/python3 -c "print('PRoot Python probe')"; then
-            QPEO_REQUIRE_DISPLAY=1 proot -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
-          else
-            echo "Retrying PRoot without its seccomp acceleration (ptrace path)"
-            PROOT_NO_SECCOMP=1 proot -r / /bin/true
-            PROOT_NO_SECCOMP=1 QPEO_REQUIRE_DISPLAY=1 proot -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
+          proot_bin="$(command -v proot)"
+          if ! "$proot_bin" -r / /bin/true; then
+            echo "Distribution PRoot cannot launch /bin/true; testing the current pinned Termux fork instead"
+            sudo apt-get install -y --no-install-recommends gcc make binutils libtalloc-dev uthash-dev unzip curl
+            work="$(mktemp -d)"
+            curl -fsSL --retry 3 https://github.com/termux/proot/archive/v5.1.107.105.zip -o "$work/source.zip"
+            echo "d41ccba799f2998b19f13b89cf1bcc756cdd1f264f8d74f41fbf6bcf77990971  $work/source.zip" | sha256sum -c -
+            unzip -q "$work/source.zip" -d "$work"
+            # Linux ARM64 CI only: no 32-bit guests are exercised, and the native GCC does not support -m32.
+            sed -i '/#define HAS_LOADER_32BIT true/d' "$work/proot-5.1.107.105/src/arch.h"
+            make -j2 -C "$work/proot-5.1.107.105/src"
+            proot_bin="$work/proot-5.1.107.105/src/proot"
+            "$proot_bin" --version
           fi
+          if ! "$proot_bin" -r / /bin/true; then export PROOT_NO_SECCOMP=1; fi
+          "$proot_bin" -r / /bin/true
+          "$proot_bin" -r / /usr/bin/python3 -c "print('PRoot Python probe')"
+          QPEO_REQUIRE_DISPLAY=1 "$proot_bin" -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
       - name: Existing runtime regression tests
         run: |
           /usr/bin/python3 devtools/test_local_runtime.py
