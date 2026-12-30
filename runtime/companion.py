@@ -35,8 +35,8 @@ def kill(proc):
         except subprocess.TimeoutExpired:pass
 
 class Session:
-    def __init__(self,root):
-        self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
+    def __init__(self,root,packages):
+        self.packages=packages;self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
         for p in (self.project,self.outputs,self.renders):p.mkdir(parents=True)
         self.files={};self.total=0;self.proc=None;self.display=None;self.capture=None;self.frame_cv=threading.Condition();self.latest=None;self.last_delivered=0;self.log=None;self.deadline=0;self.outputs_expected=[];self.result=None;self.export={};self.sequence=0;self.last=time.monotonic()
     def terminate(self):
@@ -45,6 +45,8 @@ class Session:
     def close(self):self.terminate();shutil.rmtree(self.root,ignore_errors=True)
     def env(self):
         e={k:v for k,v in os.environ.items() if k in ("PATH","HOME","LANG","LC_ALL","LD_LIBRARY_PATH","XDG_RUNTIME_DIR","TMPDIR")}
+        e["PATH"]=str(self.packages/"venv/bin")+os.pathsep+str(self.packages/"bin")+os.pathsep+e.get("PATH","/usr/bin:/bin")
+        e["QPEO_PACKAGE_DIR"]=str(self.packages)
         e.update(QPEO_PROJECT=str(self.project),QPEO_OUTPUT_DIR=str(self.outputs),QPEO_RENDER_DIR=str(self.renders),QPEO_VISUAL_STATE=str(self.root/"visual-state.json"))
         return e
     def result_files(self,names):
@@ -164,7 +166,7 @@ class Session:
         return {"accepted":True}
 
 class Runner:
-    def __init__(self,root):self.root=Path(root).resolve();self.root.mkdir(mode=0o700,parents=True,exist_ok=True);self.lock=threading.RLock();self.sessions={}
+    def __init__(self,root):self.root=Path(root).resolve();self.root.mkdir(mode=0o700,parents=True,exist_ok=True);self.packages=self.root/"packages";self.packages.mkdir(mode=0o700,exist_ok=True);(self.packages/"bin").mkdir(mode=0o700,exist_ok=True);self.lock=threading.RLock();self.sessions={}
     def sweep(self):
         with self.lock:
             now=time.monotonic()
@@ -174,7 +176,7 @@ class Runner:
     def call(self,a):
         op=a.get("op")
         with self.lock:
-            if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True}
+            if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True,"persistent_package_directory":True,"python_venv":(self.packages/"venv/bin/python").is_file()}
             if op=="packages":
                 query=a.get("query","");offset=a.get("offset",0)
                 if not isinstance(query,str) or len(query)>80 or type(offset) is not int or not 0<=offset<=5000:raise ValueError("Invalid package query")
@@ -189,7 +191,7 @@ class Runner:
             wid=check_id(a.get("workspace"));jid=check_id(a.get("job"));key=(wid,jid)
             if op=="begin":
                 if key in self.sessions or len(self.sessions)>=4:raise ValueError("Session capacity")
-                s=Session(Path(tempfile.mkdtemp(prefix="session-",dir=self.root)));self.sessions[key]=s;return {"ok":True}
+                s=Session(Path(tempfile.mkdtemp(prefix="session-",dir=self.root)),self.packages);self.sessions[key]=s;return {"ok":True}
             if op=="close_workspace":
                 for k,s in list(self.sessions.items()):
                     if k[0]==wid:s.close();del self.sessions[k]

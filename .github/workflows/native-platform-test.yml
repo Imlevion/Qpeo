@@ -23,7 +23,15 @@ jobs:
         run: QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
       - name: ARM64 Linux PRoot compatibility (not Android)
         if: matrix.runner == 'ubuntu-24.04-arm'
-        run: QPEO_REQUIRE_DISPLAY=1 proot -R / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
+        run: |
+          proot --version
+          if proot -r / /bin/true && proot -r / /usr/bin/python3 -c "print('PRoot Python probe')"; then
+            QPEO_REQUIRE_DISPLAY=1 proot -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
+          else
+            echo "Retrying PRoot without its seccomp acceleration (ptrace path)"
+            PROOT_NO_SECCOMP=1 proot -r / /bin/true
+            PROOT_NO_SECCOMP=1 QPEO_REQUIRE_DISPLAY=1 proot -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
+          fi
       - name: Existing runtime regression tests
         run: |
           /usr/bin/python3 devtools/test_local_runtime.py

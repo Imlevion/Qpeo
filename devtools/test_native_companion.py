@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory() as tmp:
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
         assert r["exit_code"]==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
+        r=wait(call("runtime_run",engine="native",script="printf '#!/bin/sh\\nprintf persistent\\n' > \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\"; chmod 700 \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\""))
+        assert r["exit_code"]==0,r
+        r=wait(call("runtime_run",engine="native",script="qpeo-probe"))
+        assert r["output"]=="persistent",r
         r=wait(call("runtime_run",engine="native",script='cp artifacts/report.csv "$QPEO_OUTPUT_DIR/reuse.csv"',assets=["artifacts/report.csv"],outputs=["reuse.csv"]))
         assert r["exit_code"]==0,r
         r=wait(call("runtime_run",engine="native",script='ln -s /etc/passwd "$QPEO_OUTPUT_DIR/bad.txt"',outputs=["bad.txt"]))
