@@ -14,7 +14,9 @@ chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --
 chroot "$root" apt-get clean
 # Preserve guest directories and links, never device nodes or host mount contents.
 rm -f "$root/usr/sbin/policy-rc.d"
-find "$root/dev" -mindepth 1 -delete
+if findmnt -rn -o TARGET | grep -F -q "$root/"; then echo "Unexpected mount below rootfs; refusing cleanup"; exit 1; fi
+find "$root/dev" -xdev -mindepth 1 -delete
+mkdir -p "$root/dev/pts" "$root/dev/shm"
 rm -rf "$root/var/lib/apt/lists/"*
 mkdir -p "$root/opt/qpeo" "$root/tmp" "$root/proc"
 chmod 1777 "$root/tmp"

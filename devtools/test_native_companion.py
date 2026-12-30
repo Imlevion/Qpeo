@@ -15,9 +15,11 @@ def refused(fn):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);src=root/"src";src.mkdir();(src/"main.py").write_text("print('hello')\n")
     (src/"input.csv").write_text("x,y\n1,42\n");cache=root/"cache";cache.mkdir();stage=root/"stage";stage.mkdir()
-    runner=subprocess.Popen([sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner")],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    command=json.loads(os.environ["QPEO_COMPANION_COMMAND"]) if os.environ.get("QPEO_COMPANION_COMMAND") else [sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner")]
+    runner=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
-        key=runner.stdout.readline().strip().split(": ",1)[1];assert len(key)==43
+        line=runner.stdout.readline().strip();assert line.startswith("Qpeo local companion pairing key: "), "Companion did not start: "+runner.stderr.read()[:2000]
+        key=line.split(": ",1)[1];assert len(key)==43
         assert "127.0.0.1" in runner.stdout.readline()
         native=NativeBridge(lambda:key,cache);caps=native.capabilities();assert caps["execution"]
         refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())

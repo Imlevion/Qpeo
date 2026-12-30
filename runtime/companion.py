@@ -281,6 +281,11 @@ def serve(root,port=38741,token=None):
             time.sleep(5);runner.sweep()
     threading.Thread(target=reap,daemon=True).start()
     print("Qpeo local companion pairing key:",token,flush=True);print("Listening on 127.0.0.1 only",flush=True)
+    # When the Android host requests graceful stop, exit the serving loop off-thread.
+    def stop_signal(signum,frame):
+        threading.Thread(target=server.shutdown,daemon=True).start()
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
     try:server.serve_forever()
     finally:
         server.server_close()

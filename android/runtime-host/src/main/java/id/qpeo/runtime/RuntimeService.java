@@ -46,7 +46,7 @@ public final class RuntimeService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy(){
-        synchronized(this){stopping=true;pairing=null;if(process!=null)process.destroyForcibly();process=null;}
+        synchronized(this){stopping=true;pairing=null;if(process!=null){Process p=process;p.destroy();new Thread(()->{try{if(!p.waitFor(4,java.util.concurrent.TimeUnit.SECONDS))p.destroyForcibly();}catch(InterruptedException e){p.destroyForcibly();}},"qpeo-native-stop").start();}process=null;}
         state="Stopped";super.onDestroy();
     }
     @Override public void onTimeout(int startId,int fgsType){stopSelf();}

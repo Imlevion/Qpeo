@@ -83,10 +83,16 @@ jobs:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
       - name: Cross-compile pinned PRoot and loader for Android ARM64
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash android/build-native-host.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-native-host-test-binaries
+          path: android/runtime-host/src/main/jniLibs/arm64-v8a/libqpeoproot*.so
+          if-no-files-found: error
       - name: Compile runtime host and test archive validation without packaging an APK
         working-directory: android
         run: gradle --no-daemon :runtime-host:compileReleaseJavaWithJavac :runtime-host:testReleaseUnitTest :app:compileReleaseJavaWithJavac
   native-rootfs:
+    needs: native-host-source
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
@@ -94,9 +100,15 @@ jobs:
       - name: Install signed distribution builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap debian-archive-keyring
+          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil
       - name: Build and verify native ARM64 Linux image (not APK)
         run: sudo bash android/build-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs"
       - name: Verify compressed image checksum
         working-directory: ${{ runner.temp }}/qpeo-rootfs
         run: sha256sum -c SHA256SUMS
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-arm64-native-host-test-binaries
+          path: ${{ runner.temp }}/qpeo-host
+      - name: Exercise Bionic PRoot plus actual ARM64 rootfs and viewport
+        run: bash android/test-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs/qpeo-debian-arm64.tar.gz" "$RUNNER_TEMP/qpeo-host"

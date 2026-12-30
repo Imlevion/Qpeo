@@ -24,7 +24,7 @@ final class RunnerLaunch {
         Files.move(tmp,code,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
         String nativeDir=c.getApplicationInfo().nativeLibraryDir;
         // Only explicit device bindings; no shared Android storage, Qpeo directory, or host root bind.
-        List<String> args=Arrays.asList(nativeDir+"/libqpeoproot.so","-0","-r",root.toString(),"-w","/root",
+        List<String> args=Arrays.asList(nativeDir+"/libqpeoproot.so","--kill-on-exit","--link2symlink","--sysvipc","-0","-r",root.toString(),"-w","/root",
             "-b","/dev/null","-b","/dev/zero","-b","/dev/random","-b","/dev/urandom","-b","/proc",
             "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion");
         ProcessBuilder pb=new ProcessBuilder(args);pb.directory(c.getFilesDir());pb.redirectErrorStream(true);

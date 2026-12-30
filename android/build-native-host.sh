@@ -15,7 +15,7 @@ tar -xzf "$work/talloc.tar.gz" -C "$work"
 t="$work/talloc-2.5.0"; p="$work/proot-5.1.107.105/src"
 cp "$root/native-host/talloc-config.h" "$work/inc/config.h"
 cp "$t/talloc.h" "$work/inc/"
-"$cc" -O2 -fPIC -D_GNU_SOURCE -I"$work/inc" -I"$t" -I"$t/lib/replace" -c "$t/talloc.c" -o "$work/talloc.o"
+"$cc" -O2 -fPIC -D_GNU_SOURCE -D__STDC_WANT_LIB_EXT1__=1 -I"$work/inc" -I"$t" -I"$t/lib/replace" -c "$t/talloc.c" -o "$work/talloc.o"
 "$cc" -O2 -fPIC -c "$root/native-host/talloc-compat.c" -o "$work/compat.o"
 "$tc/llvm-ar" rcs "$work/lib/libtalloc.a" "$work/talloc.o" "$work/compat.o"
 # Qpeo supports ARM64 Linux guests only; no untested 32-bit ABI.
