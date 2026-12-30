@@ -1,5 +1,5 @@
 """Real HTTP roundtrip through the companion, plus installed engine probes. No Android APK."""
-import importlib.util,json,os,shutil,subprocess,sys,tempfile,time
+import importlib.util,json,os,shutil,socket,subprocess,sys,tempfile,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
 from qpeo_native import NativeBridge
@@ -15,8 +15,8 @@ def refused(fn):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);src=root/"src";src.mkdir();(src/"main.py").write_text("print('hello')\n")
     (src/"input.csv").write_text("x,y\n1,42\n");cache=root/"cache";cache.mkdir();stage=root/"stage";stage.mkdir()
-    command=json.loads(os.environ["QPEO_COMPANION_COMMAND"]) if os.environ.get("QPEO_COMPANION_COMMAND") else [sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner")]
-    runner=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    command=json.loads(os.environ["QPEO_COMPANION_COMMAND"]) if os.environ.get("QPEO_COMPANION_COMMAND") else [sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner"),"--stop-on-stdin"]
+    runner=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
         line=runner.stdout.readline().strip();assert line.startswith("Qpeo local companion pairing key: "), "Companion did not start: "+runner.stderr.read()[:2000]
         key=line.split(": ",1)[1];assert len(key)==43
@@ -125,6 +125,18 @@ PYVIS
             assert not os.environ.get("QPEO_REQUIRE_DISPLAY"),"Required display dependencies unavailable"
             print("Native X11 viewport: NOT RUN; Xvfb/xdotool/xauth unavailable",flush=True)
         bridge.close()
+        # Shutdown must release the listening socket and stop an active guest job.
+        native.send("begin",workspace="a"*16,job="b"*16)
+        native.send("start",workspace="a"*16,job="b"*16,script="sleep 120",seconds=120,outputs=[])
         print("Native companion actual transport, owner opt-in, cancellation, output checksum and reuse: PASS",flush=True)
     finally:
-        runner.terminate();runner.wait(timeout=10)
+        try:
+            if runner.poll() is None:
+                runner.stdin.write("STOP\n");runner.stdin.flush();runner.stdin.close()
+                assert runner.wait(timeout=15)==0,"Managed runtime failed graceful shutdown"
+            with socket.socket() as sock:
+                sock.settimeout(1)
+                assert sock.connect_ex(("127.0.0.1",38741))!=0,"Runtime port still live after stop"
+            print("Managed owner-pipe shutdown and closed runtime port: PASS",flush=True)
+        finally:
+            if runner.poll() is None:runner.kill();runner.wait(timeout=5)

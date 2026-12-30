@@ -29,7 +29,7 @@ public final class RuntimeService extends Service {
             worker=new Thread(()->{
                 try{
                     Process p=RunnerLaunch.start(this);
-                    synchronized(this){if(stopping){p.destroyForcibly();return;}process=p;}
+                    synchronized(this){if(stopping){stopProcess(p);return;}process=p;}
                     try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
                         String line;
                         while((line=r.readLine())!=null){
@@ -46,8 +46,17 @@ public final class RuntimeService extends Service {
         }
         return START_NOT_STICKY;
     }
+    static void stopProcess(Process p){
+        try(OutputStream pipe=p.getOutputStream()){
+            pipe.write("STOP\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));pipe.flush();
+        }catch(IOException ignored){}
+        // PRoot does not reliably forward SIGTERM to the guest. Ask the
+        // companion to clean up first via its inherited owner pipe.
+        try{if(!p.waitFor(12,java.util.concurrent.TimeUnit.SECONDS)){p.destroyForcibly();p.waitFor(4,java.util.concurrent.TimeUnit.SECONDS);}}
+        catch(InterruptedException e){p.destroyForcibly();Thread.currentThread().interrupt();}
+    }
     @Override public void onDestroy(){
-        synchronized(this){stopping=true;pairing=null;if(process!=null){Process p=process;p.destroy();new Thread(()->{try{if(!p.waitFor(4,java.util.concurrent.TimeUnit.SECONDS))p.destroyForcibly();}catch(InterruptedException e){p.destroyForcibly();}},"qpeo-native-stop").start();}process=null;}
+        synchronized(this){stopping=true;pairing=null;if(process!=null){Process p=process;new Thread(()->stopProcess(p),"qpeo-native-stop").start();}process=null;}
         state="Stopped";super.onDestroy();
     }
     @Override public void onTimeout(int startId,int fgsType){stopSelf();}

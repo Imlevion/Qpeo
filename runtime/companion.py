@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Trusted local Linux execution companion. Never bind outside loopback."""
-import argparse,base64,hashlib,hmac,io,json,os,platform,re,secrets,shutil,signal,stat,subprocess,tempfile,threading,time
+import argparse,base64,hashlib,hmac,io,json,os,platform,re,secrets,shutil,signal,stat,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
@@ -272,7 +272,7 @@ class Runner:
                 return {"data":base64.b64encode(data[offset:offset+CHUNK]).decode()}
             raise ValueError("Unknown operation")
 
-def serve(root,port=38741,token=None):
+def serve(root,port=38741,token=None,stop_on_stdin=False):
     token=token or secrets.token_urlsafe(32);runner=Runner(root);seen={};auth_lock=threading.Lock()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -307,9 +307,19 @@ def serve(root,port=38741,token=None):
         threading.Thread(target=server.shutdown,daemon=True).start()
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
+    if stop_on_stdin:
+        # Managed host owns this anonymous pipe. No remote shutdown endpoint.
+        # EOF also stops the guest if its owning service disappears.
+        def owner_pipe():
+            while True:
+                line=sys.stdin.buffer.readline(64)
+                if not line or line==b"STOP\n":
+                    server.shutdown()
+                    return
+        threading.Thread(target=owner_pipe,daemon=True,name="qpeo-owner-stop").start()
     try:server.serve_forever()
     finally:
         server.server_close()
         for s in runner.sessions.values():s.close()
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--root",default=str(Path.home()/".qpeo-companion"));p.add_argument("--port",type=int,default=38741);args=p.parse_args();serve(args.root,args.port)
+    p=argparse.ArgumentParser();p.add_argument("--root",default=str(Path.home()/".qpeo-companion"));p.add_argument("--port",type=int,default=38741);p.add_argument("--stop-on-stdin",action="store_true");args=p.parse_args();serve(args.root,args.port,stop_on_stdin=args.stop_on_stdin)

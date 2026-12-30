@@ -26,7 +26,7 @@ final class RunnerLaunch {
         // Only explicit device bindings; no shared Android storage, Qpeo directory, or host root bind.
         List<String> args=Arrays.asList(nativeDir+"/libqpeoproot.so","--kill-on-exit","--link2symlink","--sysvipc","-0","-r",root.toString(),"-w","/root",
             "-b","/dev/null","-b","/dev/zero","-b","/dev/random","-b","/dev/urandom","-b","/proc",
-            "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion");
+            "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion","--stop-on-stdin");
         ProcessBuilder pb=new ProcessBuilder(args);pb.directory(c.getFilesDir());pb.redirectErrorStream(true);
         Map<String,String> env=pb.environment();env.clear();
         env.put("PROOT_LOADER",nativeDir+"/libqpeoproot-loader.so");
