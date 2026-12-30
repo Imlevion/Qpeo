@@ -20,6 +20,9 @@ cp "$t/talloc.h" "$work/inc/"
 "$tc/llvm-ar" rcs "$work/lib/libtalloc.a" "$work/talloc.o" "$work/compat.o"
 # Qpeo supports ARM64 Linux guests only; no untested 32-bit ABI.
 sed -i '/#define HAS_LOADER_32BIT true/d' "$p/arch.h"
+# Modern NDK Clang requires explicit libc declarations. Apply only to C
+# translation units, never to preprocessed loader assembly.
+find "$p/extension" -name '*.c' -exec sed -i '1i#include <string.h>' {} +
 export PROOT_UNBUNDLE_LOADER=/qpeo-loader-not-configured
 CPPFLAGS="-I$work/inc -DARG_MAX=131072" LDFLAGS="-L$work/lib -static -Wl,-z,max-page-size=16384" \
     make -j2 -C "$p" CC="$cc" LD="$cc" STRIP="$tc/llvm-strip" OBJCOPY="$tc/llvm-objcopy" OBJDUMP="$tc/llvm-objdump"
