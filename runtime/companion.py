@@ -37,24 +37,45 @@ def kill(proc):
 def graphics_probe(env,profile="software"):
     """Report actual GLX renderer, not a GPU claim inferred from installation."""
     result={"requested_profile":profile,"status":"unavailable","hardware_accelerated":None,"bridge_verified":False}
-    binary=shutil.which("glxinfo",path="/usr/bin:/bin")
-    if not binary:return {**result,"reason":"glxinfo not installed"}
-    try:
-        r=subprocess.run([binary,"-B"],env=env,timeout=6,capture_output=True,text=True)
-        if r.returncode:return {**result,"reason":"GLX probe failed","diagnostic":r.stderr[-400:].strip()}
-        if r.stderr.strip():result["diagnostic"]=r.stderr[-400:].strip()
-        for line in r.stdout.splitlines():
-            key,sep,value=line.partition(":")
-            if sep and key.strip() in ("OpenGL renderer string","OpenGL vendor string","OpenGL version string"):
-                result[{"OpenGL renderer string":"renderer","OpenGL vendor string":"vendor","OpenGL version string":"version"}[key.strip()]]=value.strip()[:240]
-        if "renderer" in result:
-            result["status"]="verified"
-            result["bridge_verified"]=profile=="virgl" and "virgl" in result["renderer"].casefold()
-            # LIBGL_ALWAYS_SOFTWARE explicitly requests software. Never infer
-            # hardware acceleration from an unrecognized driver string.
-            result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
-        return result
-    except (OSError,subprocess.TimeoutExpired):return {**result,"reason":"GLX probe unavailable"}
+    # VirGL's GLX info path can fail with X_GetImage BadMatch even when
+    # ordinary GL windows work. Probe a real, running GL window instead.
+    if profile=="virgl":
+        binary=shutil.which("glxgears",path="/usr/bin:/bin")
+        stdbuf=shutil.which("stdbuf",path="/usr/bin:/bin")
+        if not binary or not stdbuf:return {**result,"reason":"GL window probe not installed"}
+        try:
+            r=subprocess.run([stdbuf,"-oL",binary,"-info","-geometry","128x128+0+0"],env=env,timeout=3,capture_output=True,text=True)
+            return {**result,"reason":"GL window exited prematurely","diagnostic":r.stderr[-400:].strip()}
+        except subprocess.TimeoutExpired as e:
+            # subprocess.run kills and reaps the probe on timeout; a running
+            # window must also have emitted its actual OpenGL identity.
+            output=(e.stdout or b"").decode("utf-8","replace")
+            diagnostic=(e.stderr or b"").decode("utf-8","replace")
+            if diagnostic.strip():result["diagnostic"]=diagnostic[-400:].strip()
+        except OSError:return {**result,"reason":"GL window probe unavailable"}
+        keys={"GL_RENDERER":"renderer","GL_VENDOR":"vendor","GL_VERSION":"version"}
+        separator="="
+    else:
+        binary=shutil.which("glxinfo",path="/usr/bin:/bin")
+        if not binary:return {**result,"reason":"glxinfo not installed"}
+        try:
+            r=subprocess.run([binary,"-B"],env=env,timeout=6,capture_output=True,text=True)
+            if r.returncode:return {**result,"reason":"GLX probe failed","diagnostic":r.stderr[-400:].strip()}
+            if r.stderr.strip():result["diagnostic"]=r.stderr[-400:].strip()
+            output=r.stdout
+        except (OSError,subprocess.TimeoutExpired):return {**result,"reason":"GLX probe unavailable"}
+        keys={"OpenGL renderer string":"renderer","OpenGL vendor string":"vendor","OpenGL version string":"version"}
+        separator=":"
+    for line in output.splitlines():
+        key,sep,value=line.partition(separator)
+        if sep and key.strip() in keys:result[keys[key.strip()]]=value.strip()[:240]
+    if "renderer" in result:
+        result["status"]="verified"
+        result["bridge_verified"]=profile=="virgl" and "virgl" in result["renderer"].casefold()
+        # LIBGL_ALWAYS_SOFTWARE explicitly requests software. Never infer
+        # hardware acceleration from an unrecognized driver string.
+        result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
+    return result
 
 class Session:
     def __init__(self,root,packages):
