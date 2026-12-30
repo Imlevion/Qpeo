@@ -16,6 +16,7 @@ public class RootfsInstallerTest {
         try(TarArchiveOutputStream t=new TarArchiveOutputStream(new GZIPOutputStream(b))){
             file(t,"usr/bin/python3.11",new byte[]{1,2,3});
             TarArchiveEntry link=new TarArchiveEntry("usr/bin/python3",TarConstants.LF_SYMLINK);link.setLinkName("python3.11");t.putArchiveEntry(link);t.closeArchiveEntry();
+            TarArchiveEntry alias=new TarArchiveEntry("usr/bin/python-alias",TarConstants.LF_LINK);alias.setLinkName("usr/bin/python3.11");t.putArchiveEntry(alias);t.closeArchiveEntry();
             if("traversal".equals(bad))file(t,"../escaped",new byte[]{1});
             if("duplicate".equals(bad))file(t,"usr/bin/python3.11",new byte[]{9});
             if("symlink-parent".equals(bad))file(t,"usr/bin/python3/escaped",new byte[]{1});
@@ -29,6 +30,10 @@ public class RootfsInstallerTest {
             Path root=p.resolve("rootfs");assertArrayEquals(new byte[]{1,2,3},Files.readAllBytes(root.resolve("usr/bin/python3.11")));
             assertTrue(Files.isSymbolicLink(root.resolve("usr/bin/python3")));
             assertTrue(Files.isExecutable(root.resolve("usr/bin/python3.11")));
+            // Android permits symbolic links but denies native hardlink creation.
+            Path alias=root.resolve("usr/bin/python-alias");
+            assertTrue(Files.isSymbolicLink(alias));assertEquals(Paths.get("python3.11"),Files.readSymbolicLink(alias));
+            assertArrayEquals(new byte[]{1,2,3},Files.readAllBytes(alias));
             try{RootfsInstaller.extract(new ByteArrayInputStream(img),p,sha(img));fail("overwrite");}catch(IOException ok){}
         }finally{RootfsInstaller.delete(p);}
     }

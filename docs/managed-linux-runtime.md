@@ -53,3 +53,7 @@ The compact tool catalog explicitly accepts the native engine and temporal watch
 ## Automated candidate gate
 
 The runtime-candidate workflow checks for a successful native-platform workflow on the **identical commit** before packaging. It downloads the exact tested Bionic binaries and rootfs artifact, includes the rootfs digest as an immutable asset (the owner only selects the matching archive), and retains upstream source/notice artifacts. Both unsigned packages must be privately signed with the same Qpeo release key to allow signature-scoped pairing. The stable release branch remains unchanged. The rootfs is optional static data; running tasks requires neither a cloud service nor a third-party terminal.
+
+## Android importer compatibility hotfix (runtime-host 0.28.0-rc2)
+
+Android SELinux prohibits hardlink creation by untrusted apps. Archive hardlink records are converted to verified relative symlinks inside staging, consistent with PRoot's link2symlink mode. The already-distributed rootfs checksum does not change. Import failures report phase, archive entry, exception class and a copyable persistent-on-screen diagnostic. The full integration gate reruns against the exact published rootfs.

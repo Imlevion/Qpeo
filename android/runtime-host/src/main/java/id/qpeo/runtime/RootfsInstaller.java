@@ -47,6 +47,8 @@ public final class RootfsInstaller {
         if(Files.exists(destination,LinkOption.NOFOLLOW_LINKS))throw new IOException("Linux environment already installed");
         Path stage=Files.createTempDirectory(parent,"rootfs-stage-"),archive=Files.createTempFile(parent,"rootfs-payload-",".tar.gz");
         boolean committed=false;
+        String phase="Read and verify archive",entry="";
+        Exception failure=null;
         try{
             MessageDigest sha=MessageDigest.getInstance("SHA-256");long size=0;
             try(InputStream in=input;OutputStream out=Files.newOutputStream(archive)){
@@ -54,11 +56,13 @@ public final class RootfsInstaller {
                 while((n=in.read(b))!=-1){size+=n;if(size>MAX_ARCHIVE)throw new IOException("Compressed image too large");sha.update(b,0,n);out.write(b,0,n);}
             }
             if(!hex(sha.digest()).equalsIgnoreCase(expected))throw new IOException("Rootfs SHA-256 mismatch");
+            phase="Extract archive";
             List<Link> links=new ArrayList<>();Map<Path,Integer> dirs=new LinkedHashMap<>();Set<Path> names=new HashSet<>();
             long expanded=0;int count=0;
             try(TarArchiveInputStream tar=new TarArchiveInputStream(new GZIPInputStream(Files.newInputStream(archive)))){
                 TarArchiveEntry e;
                 while((e=tar.getNextTarEntry())!=null){
+                    entry=e.getName();
                     if(++count>MAX_ENTRIES)throw new IOException("Too many archive entries");
                     Path target=path(stage,e.getName());
                     if(target.equals(stage)){if(!e.isDirectory())throw new IOException("Invalid root record");continue;}
@@ -79,23 +83,39 @@ public final class RootfsInstaller {
                     }else throw new IOException("Special files are not allowed");
                 }
             }
-            // Hardlinks are resolved only to actual ordinary files already inside staging.
+            // Android SELinux neverallows hardlink creation for ordinary apps.
+            // Use PRoot-compatible relative symlinks to verified regular files.
+            // Do not follow or create links outside the staging tree.
+            phase="Translate archive hardlinks";
             for(Link l:links)if(!l.symbolic){
+                entry=stage.relativize(l.path).toString();
                 Path t=path(stage,l.target);if(!Files.isRegularFile(t,LinkOption.NOFOLLOW_LINKS)||!t.toRealPath().startsWith(stage))throw new IOException("Unsafe hardlink");
-                Files.createLink(l.path,t);
+                Files.createSymbolicLink(l.path,l.path.getParent().relativize(t));
             }
             // Symlinks are deliberately last: never traverse a guest link from the host extractor.
-            for(Link l:links)if(l.symbolic)Files.createSymbolicLink(l.path,Paths.get(l.target));
-            for(Map.Entry<Path,Integer> d:dirs.entrySet())permissions(d.getKey(),d.getValue()|0700);
+            phase="Create archive symlinks";
+            for(Link l:links)if(l.symbolic){entry=stage.relativize(l.path).toString();Files.createSymbolicLink(l.path,Paths.get(l.target));}
+            phase="Apply directory permissions";
+            for(Map.Entry<Path,Integer> d:dirs.entrySet()){entry=stage.relativize(d.getKey()).toString();permissions(d.getKey(),d.getValue()|0700);}
             // The guest's /usr/bin/python3 may be a link; require a regular versioned interpreter.
+            phase="Validate native interpreter";entry="";
             Path usr=stage.resolve("usr/bin");
             if(Files.isSymbolicLink(stage.resolve("usr"))||Files.isSymbolicLink(usr)||!Files.isDirectory(usr,LinkOption.NOFOLLOW_LINKS))throw new IOException("Invalid Linux image");
             try(DirectoryStream<Path> probes=Files.newDirectoryStream(usr,"python3.*")){
                 boolean python=false;for(Path p:probes)if(p.getFileName().toString().matches("python3\\.[0-9]+")&&Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))python=true;
                 if(!python)throw new IOException("Rootfs missing native Python");
             }
+            phase="Commit verified rootfs";entry="";
             Files.move(stage,destination,StandardCopyOption.ATOMIC_MOVE);committed=true;
-        }finally{Files.deleteIfExists(archive);if(!committed)delete(stage);}
+        }catch(Exception e){
+            failure=new IOException(phase+(entry.isEmpty()?"":" ["+entry+"]")+": "+e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()),e);
+            throw failure;
+        }finally{
+            // Preserve the actual import failure rather than replacing it with
+            // a cleanup exception (for example if a device runs out of space).
+            try{Files.deleteIfExists(archive);}catch(IOException e){if(failure!=null)failure.addSuppressed(e);else throw e;}
+            finally{if(!committed)try{delete(stage);}catch(IOException e){if(failure!=null)failure.addSuppressed(e);else throw e;}}
+        }
     }
     static void delete(Path p)throws IOException {
         if(Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)){try(DirectoryStream<Path> d=Files.newDirectoryStream(p)){for(Path c:d)delete(c);}}

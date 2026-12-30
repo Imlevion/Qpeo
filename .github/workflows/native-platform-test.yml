@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   local-linux:
     strategy:
@@ -128,8 +129,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri maven default-jdk-headless
-      - name: Build and verify native ARM64 Linux image (not APK)
-        run: sudo bash android/build-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs"
+      # Importer-only hotfix: rerun the full gate with the EXACT already distributed rootfs.
+      # Retain the immutable SHA-256 check; a new distribution image requires an explicit migration.
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52818561621
+          name: verified-qpeo-debian-arm64-rootfs
+          path: ${{ runner.temp }}/qpeo-rootfs
+      - name: Verify exact distributed ARM64 rootfs
+        working-directory: ${{ runner.temp }}/qpeo-rootfs
+        run: echo 'fe91688b2826b233912226f31234c6f97c59f4e8f237a46a48177611367bd3a9  qpeo-debian-arm64.tar.gz' | sha256sum -c -
       - name: Verify compressed image checksum
         working-directory: ${{ runner.temp }}/qpeo-rootfs
         run: sha256sum -c SHA256SUMS
