@@ -26,6 +26,8 @@ public final class Device {
     }
     public static synchronized void saveRuntime(Context c,String value) throws Exception { savePrivate(c,"runtime",value); }
     public static synchronized String readRuntime(Context c) throws Exception { return readPrivate(c,"runtime"); }
+    public static synchronized void saveNative(Context c,String value) throws Exception { savePrivate(c,"native",value); }
+    public static synchronized String readNative(Context c) throws Exception { return readPrivate(c,"native"); }
     public static synchronized void saveOAuth(Context c,String token) throws Exception { savePrivate(c,"oauth",token); }
     private static void savePrivate(Context c,String name,String token) throws Exception {
         android.content.SharedPreferences.Editor e=c.getSharedPreferences(name,0).edit().clear();

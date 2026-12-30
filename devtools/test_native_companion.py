@@ -1,0 +1,109 @@
+"""Real HTTP roundtrip through the companion, plus installed engine probes. No Android APK."""
+import importlib.util,json,os,shutil,subprocess,sys,tempfile,time
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
+from qpeo_native import NativeBridge
+from qpeo_artifacts import ArtifactVault
+from qpeo_assets import AssetResolver
+from qpeo_local_runtime import LocalRuntime,RuntimeManager
+from qpeo_external import ExternalRuntime
+spec=importlib.util.spec_from_file_location("qpeo",ROOT/"qpeo-universal.py");q=importlib.util.module_from_spec(spec);spec.loader.exec_module(q)
+def refused(fn):
+    try:fn()
+    except ValueError:return
+    raise AssertionError("Expected refusal")
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);src=root/"src";src.mkdir();(src/"main.py").write_text("print('hello')\n")
+    (src/"input.csv").write_text("x,y\n1,42\n");cache=root/"cache";cache.mkdir();stage=root/"stage";stage.mkdir()
+    runner=subprocess.Popen([sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner")],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    try:
+        key=runner.stdout.readline().strip().split(": ",1)[1];assert len(key)==43
+        assert "127.0.0.1" in runner.stdout.readline()
+        native=NativeBridge(lambda:key,cache);caps=native.capabilities();assert caps["execution"]
+        refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())
+        project=q.RemoteProject(q.Engine(src,root/"state",False),["main.py"],stage,True)
+        vault=ArtifactVault(stage/"vault",cache);assets=AssetResolver(src,cache=cache,vault=vault)
+        def no_cloud(_):raise AssertionError("No implicit cloud or WASM")
+        local=LocalRuntime(project,no_cloud,lambda:True,q.remote_secret_guard,None,assets,vault,native)
+        # Close JavaScript/Python mock is swallowed; native only starts on explicit consent.
+        bridge=RuntimeManager(local,ExternalRuntime(project,no_cloud,lambda:False,q.remote_secret_guard))
+        def call(n,**a):return json.loads(bridge.operation(n,a)["content"][0]["text"])
+        def wait(r,timeout=90):
+            end=time.monotonic()+timeout
+            while time.monotonic()<end:
+                p=call("runtime_poll",job=r["job"])
+                if p["status"]!="pending":return p
+                time.sleep(.1)
+            raise AssertionError("Job timeout")
+        bridge.enable(True);refused(lambda:call("runtime_run",engine="native",script="echo hello"))
+        bridge.enable(True,"native")
+        assert call("runtime_capabilities")["adapters"][-1]["available"]
+        r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
+        assert r["exit_code"]==0,r
+        assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
+        r=wait(call("runtime_run",engine="native",script='cp artifacts/report.csv "$QPEO_OUTPUT_DIR/reuse.csv"',assets=["artifacts/report.csv"],outputs=["reuse.csv"]))
+        assert r["exit_code"]==0,r
+        r=wait(call("runtime_run",engine="native",script='ln -s /etc/passwd "$QPEO_OUTPUT_DIR/bad.txt"',outputs=["bad.txt"]))
+        assert r["status"]=="error" and not any(x["path"].endswith("bad.txt") for x in vault.list()),r
+        r=call("runtime_run",engine="native",script="sleep 60",seconds=60)
+        time.sleep(.6);call("runtime_cancel",job=r["job"]);assert wait(r)["status"]=="cancelled"
+        if caps["installed"]["blender"]:
+            script='blender -b --factory-startup --python-expr "import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ[\'QPEO_OUTPUT_DIR\'],\'scene.blend\'))"'
+            r=wait(call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"]),timeout=130)
+            assert r["exit_code"]==0,r
+            print("Actual Blender bpy save and transfer: PASS",flush=True)
+        godot=next((x for x in ("godot","godot4") if caps["installed"][x]),None)
+        if godot:
+            script="printf '[application]\\nconfig/name=\\\"QpeoProbe\\\"\\n' > project.godot\n"+"""cat > probe.gd <<'EOF'
+extends SceneTree
+func _initialize():
+ var f = FileAccess.open(OS.get_environment("QPEO_OUTPUT_DIR")+"/godot.csv", FileAccess.WRITE)
+ f.store_string("engine,ready")
+ f.close()
+ quit()
+EOF
+"""+godot+" --headless --path . --script probe.gd"
+            r=wait(call("runtime_run",engine="native",script=script,seconds=90,outputs=["godot.csv"]))
+            assert r["exit_code"]==0,r
+            assert vault.get("artifacts/godot.csv")[0].read_text()=="engine,ready"
+            print("Actual Godot headless script and artifact: PASS",flush=True)
+        if caps["display"]:
+            script="""python3 - <<'PYVIS'
+import os,json,tkinter as tk
+from pathlib import Path
+root=tk.Tk()
+root.geometry("480x480+0+0")
+root.configure(background="#c02020")
+def change():
+    root.configure(background="#20c020")
+    Path(os.environ["QPEO_VISUAL_STATE"]).write_text(json.dumps({"clicked":True}))
+    Path(os.environ["QPEO_OUTPUT_DIR"],"visual.csv").write_text("clicked,true")
+tk.Button(root,text="Tap",command=change).place(x=20,y=20,width=100,height=70)
+root.mainloop()
+PYVIS
+"""
+            call("viewport_open",engine="native",script=script,width=480,height=480,seconds=90)
+            import base64,io
+            from PIL import Image
+            def seen(green=False):
+                for _ in range(8):
+                    r=bridge.operation("viewport_observe",{});m=json.loads(r["content"][0]["text"])
+                    if len(r["content"])==2:
+                        pixel=Image.open(io.BytesIO(base64.b64decode(r["content"][1]["data"]))).getpixel((300,300))
+                        if (pixel[1]>pixel[0]+40 if green else pixel[0]>pixel[1]+40):return m
+                    time.sleep(.3)
+                raise AssertionError("Expected actual display pixels")
+            before=seen();assert call("viewport_input",action="tap",x=60,y=50)["accepted"]
+            later=seen(True);assert later["sequence"]>before["sequence"] and later["project_state"]["clicked"]
+            watched=bridge.operation("viewport_watch",{"count":2,"interval_ms":250})
+            assert len(watched["content"])==4 and all(watched["content"][i]["type"]=="image" for i in (1,3))
+            ex=call("viewport_export",outputs=["visual.csv"]);ex=call("viewport_export_poll",job=ex["job"])
+            assert vault.get("artifacts/visual.csv")[0].read_text()=="clicked,true"
+            call("viewport_close")
+            print("Actual native X11 viewport pixels, input, state, watch and artifact: PASS",flush=True)
+        else:
+            print("Native X11 viewport: NOT RUN; Xvfb/xdotool/xauth unavailable",flush=True)
+        bridge.close()
+        print("Native companion actual transport, owner opt-in, cancellation, output checksum and reuse: PASS",flush=True)
+    finally:
+        runner.terminate();runner.wait(timeout=10)

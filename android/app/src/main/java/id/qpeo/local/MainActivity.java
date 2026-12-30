@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
             return true;
         }
+        if ("qpeo://native-config".equals(u.toString()) && loaded!=null) {showNativeConfig();return true;}
         if ("qpeo://runtime-config".equals(u.toString()) && loaded!=null) {
             showRuntimeConfig();return true;
         }
@@ -219,6 +220,20 @@ public class MainActivity extends Activity {
             catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show(); }
         }
         return true;
+    }
+    private void showNativeConfig(){
+        EditText secret=new EditText(this);secret.setHint("Local companion pairing key");secret.setInputType(129);secret.setSingleLine(true);secret.setSaveEnabled(false);
+        secret.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("Trusted on-device Linux companion").setMessage("Start the Qpeo companion in a dedicated Termux/Linux installation on this phone. Pair using its displayed key. It can run trusted code with the companion's permissions. Never use a runner containing sensitive files. No cloud compute.")
+            .setView(secret).setPositiveButton("Save",null).setNegativeButton("Cancel",null).setNeutralButton("Forget",null).create();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
+        dialog.getButton(-1).setOnClickListener(v->saveNative(secret.getText().toString().trim(),dialog));
+        dialog.getButton(-3).setOnClickListener(v->saveNative("",dialog));
+    }
+    private void saveNative(String key,AlertDialog dialog){
+        try{Python.getInstance().getModule("qpeo_android").callAttr("save_native_config",key);dialog.dismiss();view.evaluateJavascript("refresh()",null);}
+        catch(Exception e){Toast.makeText(this,"Check pairing key and finish active project first.",Toast.LENGTH_LONG).show();}
     }
     private void showRuntimeConfig(){
         LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);

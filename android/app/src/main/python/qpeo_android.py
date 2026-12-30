@@ -187,6 +187,22 @@ def save_runtime_config(url,key):
         payload="" if not url and not key else json.dumps({"url":valid_endpoint(url),"key":valid_key(key)})
         jclass("id.qpeo.local.Device").saveRuntime(_context,payload)
 
+def native_config():
+    if _context is None:return None
+    try:
+        from java import jclass
+        from qpeo_native import valid_pairing
+        return valid_pairing(str(jclass("id.qpeo.local.Device").readNative(_context)))
+    except Exception:return None
+
+def save_native_config(key):
+    if not _context or not _panel:raise RuntimeError("Qpeo is not ready.")
+    with _panel.lock:
+        if _panel.phase!="idle":raise RuntimeError("Finish active project before changing companion.")
+        from java import jclass
+        from qpeo_native import valid_pairing
+        jclass("id.qpeo.local.Device").saveNative(_context,valid_pairing(key) if key else "")
+
 def runtime_request(body):
     config=runtime_config()
     if not config:raise RuntimeError("External runtime is not configured.")
@@ -232,7 +248,7 @@ def make_panel(runtime):
             d=super().status()
             d["device"]=device();d["prefs"]=self.prefs
             d["hub"]=self.hub.status(self.selected_provider)
-            d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"mode":"local","enabled":False,"state":"idle"}
+            d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"native_configured":bool(native_config()),"mode":"local","enabled":False,"state":"idle"}
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
             else:d["recent"]=[dict(row) for row in self.recent_cache]
@@ -273,11 +289,12 @@ def make_panel(runtime):
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
+            from qpeo_native import NativeBridge
             from qpeo_assets import AssetResolver
             from qpeo_artifacts import ArtifactVault
             self.project.artifacts=ArtifactVault(Path(self.temp.name)/"artifact-vault",tempfile.gettempdir())
             self.project.runtime_bridge=RuntimeManager(
-                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts),
+                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts,NativeBridge(native_config) if _context is not None else None),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
@@ -501,8 +518,8 @@ def project_handoff():
         else:
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
         if d.get("runtime",{}).get("enabled"):
-            if d["runtime"].get("mode")=="local":
-                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual tasks compatible with WebView, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. The preview does not support native bpy/Godot yet. No native shell or automatic cloud fallback. Use runtime_capabilities and runtime_packages to discover real support. Pass assets for local inputs; requested outputs go through the shared artifact vault. Python writes files in $QPEO_OUTPUT_DIR; JavaScript calls writeArtifact(name,data). Local project owner reviews and saves generated artifacts; never claim they are already saved. Keep persistent source edits via Qpeo."
+            if d["runtime"].get("mode") in ("local","native"):
+                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual tasks compatible with WebView, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. Use viewport_watch for sequential frames. If and only if the owner enables the trusted native companion, discover installed executables and display in runtime_capabilities, then use engine native with Bash and optional on-demand X11 viewport; native packages still need real device testing. No automatic cloud fallback. Use runtime_capabilities and runtime_packages to discover real support. Pass assets for local inputs; requested outputs go through the shared artifact vault. Python writes files in $QPEO_OUTPUT_DIR; JavaScript calls writeArtifact(name,data). Local project owner reviews and saves generated artifacts; never claim they are already saved. Keep persistent source edits via Qpeo."
             else:
                 prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
         if getattr(_panel,"previous_provider",None):

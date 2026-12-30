@@ -1,11 +1,11 @@
 """On-demand, persistent viewport contract. Transport adapters are not provider MCP servers."""
 import base64,hashlib,json,math,re,secrets
 
-OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_input","viewport_export","viewport_export_poll","viewport_close")
+OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_watch","viewport_input","viewport_export","viewport_export_poll","viewport_close")
 class Viewport:
     """WebView is the first adapter; other engines must implement the same lifecycle/feedback contract."""
     def __init__(self,runtime,request,assets=None):
-        self.runtime=runtime;self.request=request;self.assets=assets;self.asset_temp=None;self.revision=None;self.entry=None;self.export_job=None
+        self.runtime=runtime;self.request=request;self.assets=assets;self.asset_temp=None;self.revision=None;self.entry=None;self.export_job=None;self.web_request=request;self.native_request=None;self.engine="webview"
     def close(self):
         self.revision=None;self.entry=None;self.export_job=None
         if self.request:
@@ -13,6 +13,7 @@ class Viewport:
             except Exception:pass
         if self.asset_temp:
             self.asset_temp.cleanup();self.asset_temp=None
+        self.request=self.web_request;self.engine="webview"
     def _call(self,op,**args):
         if not self.request:raise ValueError("Viewport adapter unavailable on this device.")
         try:r=self.request({"op":op,"workspace":self.runtime.workspace,**args})
@@ -29,25 +30,32 @@ class Viewport:
             self.close();return text({"phase":"closed"})
         if name=="viewport_status":
             if args:raise ValueError("viewport_status takes no arguments.")
-            if self.revision is None:return text({"phase":"closed","adapters":["webview"],"on_demand":True,"libraries":{"three":"0.178.0","scene_state":"_qpeo/scene-state.mjs"}})
+            if self.revision is None:return text({"phase":"closed","adapters":["webview"]+(["native"] if getattr(self.runtime,"native_enabled",False) else []),"on_demand":True,"libraries":{"three":"0.178.0","scene_state":"_qpeo/scene-state.mjs"}})
         if name=="viewport_assets":
             if args:raise ValueError("viewport_assets takes no arguments.")
             return text(self.assets.inventory() if self.assets else {"assets":[],"limited":False})
         if name=="viewport_open":
-            if set(args)-{"entry","width","height","engine","assets"} or args.get("engine","webview")!="webview":raise ValueError("Available interactive adapter: webview.")
+            engine=args.get("engine","webview")
+            if engine not in ("webview","native") or set(args)-({"entry","width","height","engine","assets"} if engine=="webview" else {"script","width","height","engine","assets","seconds"}):raise ValueError("Invalid viewport arguments.")
+            if engine=="native" and (not self.native_request or not self.runtime.native_enabled):raise ValueError("Owner must enable trusted local companion.")
             choices=sorted(p for p in self.runtime.project.baseline if p.lower().endswith(".html"))
             entry=args.get("entry","index.html" if "index.html" in choices else next(iter(choices),None))
-            if not isinstance(entry,str) or entry not in choices:raise ValueError("Choose a staged HTML entry. This adapter does not run Godot or Blender projects.")
+            if engine=="webview" and (not isinstance(entry,str) or entry not in choices):raise ValueError("Choose a staged HTML entry.")
+            if engine=="native":
+                entry=None;script=args.get("script");seconds=args.get("seconds",900)
+                if not isinstance(script,str) or not script.strip() or len(script.encode())>48000 or type(seconds) is not int or not 10<=seconds<=900:raise ValueError("Native viewport needs a bounded launch script.")
             w,h=args.get("width",720),args.get("height",480)
             if type(w) is not int or type(h) is not int or not 320<=w<=900 or not 320<=h<=900:raise ValueError("Viewport dimensions must be 320–900.")
             files,_,rev=self.runtime.snapshot()
             self.close()
+            self.engine=engine;self.request=self.native_request if engine=="native" else self.web_request
             selected=args.get("assets",[])
             if isinstance(selected,list) and any(p in {f["path"] for f in files} for p in selected):raise ValueError("Asset conflicts with selected source.")
             if selected and not self.assets:raise ValueError("Asset resolver unavailable.")
             try:
                 self.asset_temp,paths=self.assets.snapshot(selected) if self.assets else (None,[])
                 extra={"asset_root":self.asset_temp.name,"assets":paths} if self.asset_temp else {}
+                if engine=="native":extra.update(script=script,seconds=seconds)
                 result=self._call("open",entry=entry,files=files,revision=rev,width=w,height=h,**extra)
             except Exception as exc:
                 self.close();raise ValueError("Viewport could not open: "+str(exc)[:120]) from None
@@ -95,11 +103,22 @@ class Viewport:
                 k=args["key"];hold=args.get("hold_ms",100)
                 if not isinstance(k,str) or not re.fullmatch(r"[a-z]|Arrow(?:Left|Right|Up|Down)|Enter|Space|Escape|Tab",k) or type(hold) is not int or not 20<=hold<=1000:raise ValueError("Unsupported key or hold duration.")
             return text(self._call("input",revision=self.revision,**args))
+        if name=="viewport_watch":
+            import time
+            count=args.get("count",3);interval=args.get("interval_ms",500)
+            if set(args)-{"count","interval_ms"} or type(count) is not int or not 2<=count<=4 or type(interval) is not int or not 250<=interval<=1500:raise ValueError("Watch: 2–4 frames, interval 250–1500 ms.")
+            blocks=[]
+            for i in range(count):
+                if i:time.sleep(interval/1000)
+                r=self.operation("viewport_observe",{})
+                blocks.extend(r["content"])
+                if len(r["content"])<2:break
+            return {"content":blocks,"isError":False}
         if args:raise ValueError("Observe/status take no arguments.")
         reply=self._call("observe" if name=="viewport_observe" else "status",revision=self.revision)
         raw_data=reply.pop("frame",None)
         if reply.get("phase")=="closed":self.close();return text(reply)
-        reply.update(entry=self.entry,source_revision=self.revision,origin="live_viewport",on_demand=True)
+        reply.update(entry=self.entry,source_revision=self.revision,origin="live_viewport",engine=self.engine,on_demand=True)
         if raw_data is None:return text(reply)
         if not isinstance(raw_data,str) or len(raw_data)>56000:raise ValueError("Viewport image exceeds budget.")
         try:raw=base64.b64decode(raw_data,validate=True)

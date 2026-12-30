@@ -470,7 +470,8 @@ const runtimeTitle=document.createElement('h2');runtimeTitle.textContent=tr('Exe
 const runtimeConfigState=document.createElement('p');runtimeConfigState.id='runtimeConfigState';
 const runtimeConfig=document.createElement('a');runtimeConfig.className='action wide';runtimeConfig.href='qpeo://runtime-config';
 runtimeConfig.textContent=tr('Configure optional cloud runner','Atur cloud runner opsional');
-runtimeSettings.append(runtimeTitle,runtimeConfigState,runtimeConfig);
+const nativeConfig=document.createElement("a");nativeConfig.className="action wide";nativeConfig.href="qpeo://native-config";nativeConfig.textContent=tr("Pair on-device Linux companion","Pasangkan companion Linux di HP");
+runtimeSettings.append(runtimeTitle,runtimeConfigState,nativeConfig,runtimeConfig);
 settings.append(runtimeSettings);
 function runtimeControl(id){
  const wrap=document.createElement('div');wrap.className='panel';
@@ -488,7 +489,13 @@ function runtimeControl(id){
    if(enable&&!await qpeoConfirm(tr('Explicitly upload selected source to your configured cloud runner? Cloud costs or limits may apply.','Unggah sumber terpilih ke cloud runner yang kamu atur? Biaya atau batas cloud mungkin berlaku.')))return;
    await act('runtime_enable',{enable,mode:'cloud',confirm:enable});
  };
- wrap.append(label,btn,cloud);return wrap;
+ const native=document.createElement('button');native.id=id+'Native';native.type='button';native.className='wide secondary';
+ native.onclick=async()=>{
+   const enable=!current?.runtime?.enabled||current.runtime.mode!=='native';
+   if(enable&&!await qpeoConfirm(tr('Trust AI to execute native code in your dedicated companion environment? It has the companion user permissions, including its filesystem and network. Only use a dedicated non-sensitive Linux environment. No cloud compute.','Percayakan AI menjalankan kode native di lingkungan companion khusus? Akses mengikuti izin pengguna companion, termasuk file dan jaringan. Gunakan hanya lingkungan Linux tanpa data sensitif. Tanpa komputasi cloud.')))return;
+   await act('runtime_enable',{enable,mode:'native',confirm:enable});
+ };
+ wrap.append(label,btn,native,cloud);return wrap;
 }
 function artifactPanel(id){
  const box=document.createElement('div');box.className='panel';box.id=id;box.hidden=true;
@@ -529,12 +536,13 @@ function drawHome(d){
  const configured=!!d.device.configured;
  const rt=d.runtime||{};
  text('runtimeConfigState',rt.cloud_configured?tr('Local runtime first · optional cloud configured.','Runtime lokal utama · cloud opsional sudah diatur.'):tr('Local runtime first · no cloud runner needed.','Runtime lokal utama · tidak perlu cloud runner.'));
- runtimeConfig.hidden=d.phase!=='idle';
+ runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
-   const b=$(id),cloud=$(id+'Cloud');b.disabled=!rt.local_available;
+   const b=$(id),cloud=$(id+'Cloud'),native=$(id+'Native');b.disabled=!rt.local_available;
    b.textContent=rt.enabled&&rt.mode==='local'?tr('Disable local runtime','Nonaktifkan runtime lokal'):tr('Enable local runtime','Aktifkan runtime lokal');
+   native.hidden=!rt.native_configured;native.textContent=rt.enabled&&rt.mode==='native'?tr('Disable trusted companion','Nonaktifkan companion'):tr('Enable trusted local companion','Aktifkan companion lokal');
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.enabled&&rt.mode==='cloud'?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
-   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.'));
+   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):rt.mode==='native'?tr('Trusted local Linux · ','Linux lokal tepercaya · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.'));
  }
 
  $('hubDetails').hidden=!h.ready;

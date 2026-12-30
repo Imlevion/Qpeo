@@ -3,7 +3,7 @@ import os,re,stat,tempfile,shutil
 from pathlib import Path
 import json
 
-ASSET_EXTS={".png",".jpg",".jpeg",".webp",".ktx2",".glb",".bin",".wav",".ogg",".mp3",".woff",".woff2",".wasm",".pdf",".csv",".tsv",".xml",".svg",".gltf",".obj",".stl",".ply",".mtl",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".dat",".txt",".json",".html",".md"}
+ASSET_EXTS={".png",".jpg",".jpeg",".webp",".ktx2",".blend",".fbx",".usd",".usda",".usdc",".usdz",".dae",".gltf",".glb",".bin",".wav",".ogg",".mp3",".woff",".woff2",".wasm",".pdf",".csv",".tsv",".xml",".svg",".gltf",".obj",".stl",".ply",".mtl",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".dat",".txt",".json",".html",".md"}
 SKIP={".git","node_modules","__pycache__","venv","dist","build","vendor","site-packages","target","coverage"}
 MAX_ASSET=16*1024*1024
 MAX_TOTAL=64*1024*1024

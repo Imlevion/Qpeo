@@ -6,7 +6,7 @@ MAX_OUTPUT=8*1024*1024
 MAX_RUN=16*1024*1024
 MAX_SESSION=64*1024*1024
 MAX_ITEMS=32
-EXTENSIONS={".png",".jpg",".jpeg",".webp",".svg",".pdf",".csv",".tsv",".txt",".json",".xml",".html",".md",".glb",".gltf",".obj",".stl",".ply",".mtl",".bin",".ktx2",".wav",".ogg",".mp3",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".woff",".woff2",".dat"}
+EXTENSIONS={".png",".jpg",".jpeg",".webp",".svg",".pdf",".csv",".tsv",".txt",".json",".xml",".html",".md",".blend",".fbx",".usd",".usda",".usdc",".usdz",".dae",".gltf",".glb",".gltf",".obj",".stl",".ply",".mtl",".bin",".ktx2",".wav",".ogg",".mp3",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".woff",".woff2",".dat"}
 def valid_name(p):
     return isinstance(p,str) and 0<len(p)<=180 and all(safe_part(x) for x in p.split("/")) and Path(p).suffix.lower() in EXTENSIONS
 

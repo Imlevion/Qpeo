@@ -5,18 +5,25 @@ from qpeo_viewport import Viewport
 from qpeo_artifacts import valid_name
 
 class LocalRuntime(ExternalRuntime):
-    def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None,vault=None):
+    def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None,vault=None,native=None):
         super().__init__(project,request,configured,secret_guard)
-        self.assets=assets;self.vault=vault
+        self.assets=assets;self.vault=vault;self.native=native;self.native_enabled=False
         self.viewport=Viewport(self,viewport_request,assets)
+        if native:
+            from qpeo_native import NativeVisual
+            self.viewport.native_request=NativeVisual(native).request
     def status(self):
-        return {**super().status(),"mode":"local","engines":["python","javascript"],"cloud_compute":False,"viewport_adapters":["webview"] if self.viewport.request else [],"viewport_on_demand":True,"artifact_exchange":self.vault is not None}
+        return {**super().status(),"mode":"local","engines":["python","javascript"]+(["native"] if self.native_enabled else []),"cloud_compute":False,"viewport_adapters":(["webview"] if self.viewport.web_request else [])+(["native"] if self.native_enabled else []),"viewport_on_demand":True,"artifact_exchange":self.vault is not None,"native_configured":bool(self.native and self.native.config()),"native_enabled":self.native_enabled}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
         super().enable(value)
     def close(self):
         self.viewport.close()
         super().close()
+        if self.native_enabled:
+            self.native_enabled=False
+            try:self.native.request({"op":"close","workspace":self.workspace})
+            except Exception:pass
         try:self.request({"op":"close","workspace":self.workspace})
         except Exception:pass
     def parse_run(self,args):
@@ -24,12 +31,13 @@ class LocalRuntime(ExternalRuntime):
         script=args.get("script")
         if not isinstance(script,str) or not script.strip() or "\x00" in script or len(script.encode())>MAX_SCRIPT:raise ValueError("Invalid script.")
         engine=args.get("engine","python")
-        if engine not in ("python","javascript"):raise ValueError("Local engines: python or javascript; no native shell.")
+        if engine not in ("python","javascript","native"):raise ValueError("Unknown runtime engine.")
+        if engine=="native" and not self.native_enabled:raise ValueError("Owner must explicitly enable trusted local companion.")
         seconds=args.get("seconds",120)
-        if type(seconds) is not int or not 10<=seconds<=300:raise ValueError("Local runtime seconds must be 10–300.")
+        if type(seconds) is not int or not 10<=seconds<=(900 if engine=="native" else 300):raise ValueError("Duration exceeds adapter limits: 10–300 seconds WASM/JS; 10–900 seconds native.")
         packages=args.get("packages",[])
         if not isinstance(packages,list) or len(packages)>12 or any(not isinstance(p,str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}",p) for p in packages):raise ValueError("Use supported Pyodide package names.")
-        if engine=="javascript" and packages:raise ValueError("Python packages require engine python.")
+        if engine!="python" and packages:raise ValueError("Python packages require engine python.")
         frame=args.get("frame_path","renders/frame.png")
         if not valid_render_path(frame):raise ValueError("Invalid render path.")
         assets=args.get("assets",[]);outputs=args.get("outputs",[])
@@ -43,11 +51,15 @@ class LocalRuntime(ExternalRuntime):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
         if name=="runtime_capabilities":
             if args:raise ValueError("runtime_capabilities takes no arguments.")
-            return self._text({"version":"qpeo-runtime-v2","compute":"device","cloud_fallback":False,"enabled":self.enabled,
+            native_caps={"id":"native-linux","engine":"native","available":False,"trusted_execution":True}
+            if self.native_enabled:
+                try:native_caps.update(self.native.capabilities(),available=True)
+                except ValueError:native_caps["offline"]=True
+            return self._text({"version":"qpeo-runtime-v3","compute":"device","cloud_fallback":False,"enabled":self.enabled,
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
-                            {"id":"webview","engine":"webview","available":bool(self.viewport.request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)}],
-                "unsupported":["native desktop packages","native Godot","bpy","system shell"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16}})
+                            {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
+                "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16}})
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
             if set(args)-{"query","offset"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
@@ -73,23 +85,24 @@ class LocalRuntime(ExternalRuntime):
             threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
             return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll"})
     def _worker(self,jid,job,name,payload):
-        cancel=job["cancel"];result=None;asset_temp=None;release=False;committed=False
+        cancel=job["cancel"];result=None;asset_temp=None;release=False;committed=False;request=self.request
         try:
             if cancel.is_set():raise ValueError("Cancelled")
             if name=="runtime_run":
                 files,revision,script,seconds,engine,packages,frame_path,assets,outputs=payload
+                if engine=="native":request=self.native.request
                 extra={}
                 if assets:
                     asset_temp,paths=self.assets.snapshot(assets);extra={"asset_root":asset_temp.name,"assets":paths}
                 if cancel.is_set():raise ValueError("Cancelled before execution.")
-                reply=self.request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
+                reply=request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
                 release=True
                 deadline=time.monotonic()+seconds+10
                 while reply.get("pending"):
                     if cancel.wait(.4) or time.monotonic()>deadline:
-                        self.request({"op":"cancel","workspace":self.workspace,"job":jid})
+                        request({"op":"cancel","workspace":self.workspace,"job":jid})
                         raise ValueError("Cancelled or local runtime timeout")
-                    reply=self.request({"op":"poll","workspace":self.workspace,"job":jid})
+                    reply=request({"op":"poll","workspace":self.workspace,"job":jid})
                 if reply.get("error"):raise ValueError(str(reply["error"])[:180])
                 if type(reply.get("exit_code")) is not int:raise ValueError("Invalid local runtime result")
                 frame=None;data=reply.get("frame")
@@ -115,7 +128,7 @@ class LocalRuntime(ExternalRuntime):
         except Exception as exc:result=self._text({"job":jid,"status":"error","error":str(exc)[:180]},True)
         finally:
             if release:
-                try:self.request({"op":"release_outputs","workspace":self.workspace,"job":jid})
+                try:request({"op":"release_outputs","workspace":self.workspace,"job":jid})
                 except Exception:pass
             if asset_temp:asset_temp.cleanup()
         if committed:return
@@ -126,7 +139,7 @@ class LocalRuntime(ExternalRuntime):
 class RuntimeManager:
     def __init__(self,local,cloud):
         self.local=local;self.cloud=cloud;self.active=local
-        self.viewport_capable=bool(local.viewport.request)
+        self.viewport_capable=bool(local.viewport.web_request or local.viewport.native_request)
         self.artifact_capable=local.vault is not None
     @property
     def frame(self):return self.active.frame
@@ -135,14 +148,19 @@ class RuntimeManager:
     @property
     def enabled(self):return self.active.enabled
     def status(self):
-        return {**self.active.status(),"mode":"local" if self.active is self.local else "cloud",
-                "local_available":bool(self.local.configured()),"cloud_configured":bool(self.cloud.configured())}
+        return {**self.active.status(),"mode":("native" if self.local.native_enabled else "local") if self.active is self.local else "cloud",
+                "local_available":bool(self.local.configured()),"native_configured":bool(self.local.native and self.local.native.config()),"cloud_configured":bool(self.cloud.configured())}
     def enable(self,value,mode="local"):
-        if mode not in ("local","cloud"):raise ValueError("Invalid runtime mode.")
+        if mode not in ("local","cloud","native"):raise ValueError("Invalid runtime mode.")
         if not value:self.active.close();return
-        target=self.local if mode=="local" else self.cloud
+        target=self.local if mode in ("local","native") else self.cloud
+        if mode=="native":
+            if not self.local.native:raise ValueError("Native companion unavailable.")
+            self.local.native.capabilities()
+        if target is self.local and self.local.native_enabled!=(mode=="native"):self.local.close()
         if target is not self.active:self.active.close()
         target.enable(True);self.active=target
+        if target is self.local:self.local.native_enabled=mode=="native"
     def close(self):self.local.close();self.cloud.close()
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())

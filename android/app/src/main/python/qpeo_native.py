@@ -1,0 +1,134 @@
+"""Loopback-only authenticated transport to an explicitly trusted local companion."""
+import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time
+from pathlib import Path
+from qpeo_artifacts import valid_name
+
+PORT=38741
+CHUNK=49152
+def valid_pairing(key):
+    if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",key):raise ValueError("Invalid companion pairing key.")
+    return key
+
+class NativeBridge:
+    def __init__(self,config,cache=None):
+        self.config=config;self.cache=cache;self.outputs={};self.lock=threading.RLock()
+    def send(self,op,**args):
+        key=valid_pairing(self.config())
+        connection=http.client.HTTPConnection("127.0.0.1",PORT,timeout=35)
+        try:
+            body=json.dumps({"op":op,**args},separators=(",",":")).encode()
+            if len(body)>100000:raise ValueError("Companion request too large.")
+            nonce=secrets.token_hex(16);timestamp=str(int(time.time()));signed=(timestamp+"."+nonce+".").encode()+body
+            mac=hmac.new(key.encode(),signed,hashlib.sha256).hexdigest()
+            connection.request("POST","/v1",body,{"X-Qpeo-Nonce":nonce,"X-Qpeo-Time":timestamp,"X-Qpeo-Proof":mac,"Content-Type":"application/json"})
+            response=connection.getresponse()
+            if response.status!=200:raise ValueError("Companion pairing failed.")
+            raw=response.read(100001)
+            if len(raw)>100000:raise ValueError("Companion response too large.")
+            proof=hmac.new(key.encode(),(nonce+".response.").encode()+raw,hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(response.getheader("X-Qpeo-Proof",""),proof):raise ValueError("Companion identity verification failed.")
+            result=json.loads(raw)
+            if not isinstance(result,dict) or result.get("error"):raise ValueError(str(result.get("error","Invalid response"))[:180])
+            return result
+        except (OSError,http.client.HTTPException):raise ValueError("Local companion offline; start it on this phone.") from None
+        finally:connection.close()
+    def capabilities(self):
+        result=self.send("capabilities")
+        if result.get("protocol")!="qpeo-native-v1" or result.get("execution") is not True:raise ValueError("Incompatible companion.")
+        return result
+    def upload(self,workspace,job,files,asset_root=None,assets=()):
+        scope={"workspace":workspace,"job":job}
+        self.send("begin",**scope)
+        try:
+            def put(path,data,sha):
+                if hashlib.sha256(data).hexdigest()!=sha:raise ValueError("Input checksum mismatch.")
+                for offset in range(0,max(1,len(data)),CHUNK):
+                    chunk=data[offset:offset+CHUNK]
+                    r=self.send("put",**scope,path=path,size=len(data),sha256=sha,offset=offset,data=base64.b64encode(chunk).decode())
+                    if r.get("offset")!=offset+len(chunk):raise ValueError("Input transfer failed.")
+            for f in files:put(f["path"],base64.b64decode(f["data"],validate=True),f["sha256"])
+            for name in assets:
+                p=Path(asset_root)/name
+                if p.resolve()!=p or not p.is_file() or p.stat().st_size>16*1024*1024:raise ValueError("Invalid asset snapshot.")
+                b=p.read_bytes();put(name,b,hashlib.sha256(b).hexdigest())
+        except BaseException:
+            try:self.send("release",**scope)
+            except Exception:pass
+            raise
+    def pull(self,workspace,job,manifest):
+        if not isinstance(manifest,list) or len(manifest)>8:raise ValueError("Invalid native output manifest.")
+        self.release_local(job)
+        temp=tempfile.TemporaryDirectory(prefix="qpeo-runtime-output-",dir=self.cache)
+        try:
+            rows=[];total=0;names=set()
+            for index,row in enumerate(manifest):
+                name,size,h=row.get("name"),row.get("bytes"),row.get("sha256")
+                if not valid_name(name) or name in names or type(size) is not int or not 0<size<=8*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
+                total+=size;names.add(name)
+                if total>16*1024*1024:raise ValueError("Output budget exceeded.")
+                path=Path(temp.name)/("part-"+str(index));digest=hashlib.sha256()
+                with path.open("xb") as f:
+                    for offset in range(0,size,CHUNK):
+                        result=self.send("read",workspace=workspace,job=job,name=name,offset=offset)
+                        data=base64.b64decode(result["data"],validate=True)
+                        if len(data)!=min(CHUNK,size-offset):raise ValueError("Native artifact chunk mismatch.")
+                        f.write(data);digest.update(data)
+                if digest.hexdigest()!=h:raise ValueError("Native artifact integrity failure.")
+                rows.append({"name":name,"bytes":size,"sha256":h,"local_path":str(path.resolve())})
+            with self.lock:self.outputs[job]=temp
+            return rows
+        except BaseException:temp.cleanup();raise
+    def release_local(self,job):
+        with self.lock:t=self.outputs.pop(job,None)
+        if t:t.cleanup()
+    def request(self,body):
+        body=dict(body);op=body.pop("op");workspace=body["workspace"];job=body.get("job")
+        if op=="start":
+            self.upload(workspace,job,body["files"],body.get("asset_root"),body.get("assets",[]))
+            try:return self.send("start",workspace=workspace,job=job,script=body["script"],seconds=body["seconds"],outputs=body["outputs"])
+            except BaseException:
+                try:self.send("release",workspace=workspace,job=job)
+                except Exception:pass
+                raise
+        if op=="poll":
+            r=self.send("poll",**body)
+            if not r.get("pending") and r.get("artifacts"):r["artifacts"]=self.pull(workspace,job,r["artifacts"])
+            return r
+        if op=="release_outputs":
+            self.release_local(job);return self.send("release",**body)
+        if op=="close":
+            with self.lock:jobs=list(self.outputs)
+            for j in jobs:self.release_local(j)
+            return self.send("close_workspace",workspace=workspace,job="0000000000000000")
+        return self.send(op,**body)
+
+class NativeVisual:
+    def __init__(self,bridge):self.bridge=bridge;self.job=None;self.revision=None
+    def request(self,body):
+        a=dict(body);op=a.pop("op");workspace=a.pop("workspace")
+        if op=="open":
+            import secrets
+            self.job=secrets.token_hex(8);self.revision=a["revision"]
+            try:
+                self.bridge.upload(workspace,self.job,a["files"],a.get("asset_root"),a.get("assets",[]))
+                self.bridge.send("visual_open",workspace=workspace,job=self.job,script=a["script"],seconds=a.get("seconds",900),width=a["width"],height=a["height"])
+            except BaseException:
+                self.request({"op":"close","workspace":workspace});raise
+            return {"phase":"running","engine":"native"}
+        if op=="close":
+            j=self.job;self.job=None
+            if j:
+                self.bridge.release_local(j)
+                try:self.bridge.send("release",workspace=workspace,job=j)
+                except Exception:pass
+            return {"phase":"closed"}
+        if not self.job:raise ValueError("Native viewport closed.")
+        scope={"workspace":workspace,"job":self.job}
+        if op=="observe":return self.bridge.send("observe",**scope)
+        if op=="status":return self.bridge.send("status",**scope)
+        if op=="input":return self.bridge.send("input",**scope,**{k:v for k,v in a.items() if k!="revision"})
+        if op=="export":
+            self.pending=self.bridge.send("export",**scope,outputs=a["outputs"])["artifacts"];return {"pending":True}
+        if op=="export_poll":return {"artifacts":self.bridge.pull(workspace,self.job,self.pending)}
+        if op=="export_release":self.bridge.release_local(self.job);self.pending=[];return {"ok":True}
+        raise ValueError("Unknown native viewport operation.")
