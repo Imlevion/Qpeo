@@ -1,6 +1,7 @@
 """Real HTTP roundtrip through the companion, plus installed engine probes. No Android APK."""
-import importlib.util,json,os,shutil,socket,subprocess,sys,tempfile,time
+import importlib.util,json,os,shutil,socket,subprocess,sys,tempfile,threading,time
 from pathlib import Path
+from http.client import HTTPConnection
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
 from qpeo_native import NativeBridge
 from qpeo_artifacts import ArtifactVault
@@ -17,6 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (src/"input.csv").write_text("x,y\n1,42\n");cache=root/"cache";cache.mkdir();stage=root/"stage";stage.mkdir()
     command=json.loads(os.environ["QPEO_COMPANION_COMMAND"]) if os.environ.get("QPEO_COMPANION_COMMAND") else [sys.executable,str(ROOT/"runtime/companion.py"),"--root",str(root/"runner"),"--stop-on-stdin"]
     runner=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    http=None;http_thread=None
     try:
         line=runner.stdout.readline().strip();assert line.startswith("Qpeo local companion pairing key: "), "Companion did not start: "+runner.stderr.read()[:2000]
         key=line.split(": ",1)[1];assert len(key)==43
@@ -39,6 +41,31 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("Job timeout")
         bridge.enable(True);refused(lambda:call("runtime_run",engine="native",script="echo hello"))
         bridge.enable(True,"native")
+        # Real provider-facing Streamable HTTP endpoint; no provider account or
+        # inference is invoked. Verify actual catalog and typed image responses.
+        project.runtime_bridge=bridge
+        access=q.http_token(project.e)
+        http=q.http_server(project.e,0,access,True,False,trial=project)
+        http_thread=threading.Thread(target=http.serve_forever,daemon=True);http_thread.start()
+        headers={"Authorization":"Bearer "+access,"Content-Type":"application/json","Accept":"application/json"}
+        def rpc(method,params=None):
+            c=HTTPConnection("127.0.0.1",http.server_port,timeout=40)
+            try:
+                c.request("POST","/mcp",json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}),headers)
+                r=c.getresponse();assert r.status==200,r.status;return dict(r.getheaders()),json.loads(r.read())["result"]
+            finally:c.close()
+        h,_=rpc("initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qpeo-native-provider-fixture","version":"1"}})
+        headers.update({"Mcp-Session-Id":h["Mcp-Session-Id"],"MCP-Protocol-Version":"2025-06-18"})
+        _,catalog=rpc("tools/list")
+        props=catalog["tools"][0]["inputSchema"]["properties"]["ops"]["items"]["properties"]
+        assert "native" in props["args"]["properties"]["engine"]["enum"]
+        assert all(v in props["args"]["properties"] for v in ("count","interval_ms","script","assets","outputs"))
+        def remote(name,**args):
+            _,res=rpc("tools/call",{"name":"qpeo","arguments":{"ops":[{"tool":name,"args":args}]}})
+            assert not res["isError"],res;return res
+        def remote_text(name,**args):return json.loads(remote(name,**args)["content"][0]["text"])
+        assert remote_text("runtime_capabilities")["adapters"][-1]["available"]
+        print("Provider-facing HTTP tool schema and native capability: PASS",flush=True)
         assert call("runtime_capabilities")["adapters"][-1]["available"]
         assert call("runtime_packages",engine="native",query="python")["registry"]=="installed native distro packages"
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
@@ -97,12 +124,12 @@ tk.Button(root,text="Tap",command=change).place(x=20,y=20,width=100,height=70)
 root.mainloop()
 PYVIS
 """
-            call("viewport_open",engine="native",script=script,width=480,height=480,seconds=90)
+            remote_text("viewport_open",engine="native",script=script,width=480,height=480,seconds=90)
             import base64,io
             from PIL import Image
             def seen(green=False):
                 for _ in range(8):
-                    r=bridge.operation("viewport_observe",{});m=json.loads(r["content"][0]["text"])
+                    r=remote("viewport_observe");m=json.loads(r["content"][0]["text"])
                     if len(r["content"])==2:
                         pixel=Image.open(io.BytesIO(base64.b64decode(r["content"][1]["data"]))).getpixel((300,300))
                         if (pixel[1]>pixel[0]+40 if green else pixel[0]>pixel[1]+40):return m
@@ -116,10 +143,14 @@ PYVIS
                 assert before["graphics"]["status"]=="verified",before["graphics"]
                 if not expected_virgl:assert before["graphics"]["hardware_accelerated"] is False,before["graphics"]
                 else:assert "virgl" in before["graphics"]["renderer"].lower(),before["graphics"]
-            assert call("viewport_input",action="tap",x=60,y=50)["accepted"]
+            assert remote_text("viewport_input",action="tap",x=60,y=50)["accepted"]
             later=seen(True);assert later["sequence"]>before["sequence"] and later["project_state"]["clicked"]
-            watched=bridge.operation("viewport_watch",{"count":2,"interval_ms":250})
+            watched=remote("viewport_watch",count=2,interval_ms=250)
             assert len(watched["content"])==4 and all(watched["content"][i]["type"]=="image" for i in (1,3))
+            samples=[json.loads(watched["content"][i]["text"]) for i in (0,2)]
+            assert samples[1]["sequence"]>samples[0]["sequence"]
+            assert all(watched["content"][i]["mimeType"]=="image/jpeg" for i in (1,3))
+            print("Provider-facing HTTP ordered native image/state blocks and input: PASS",flush=True)
             ex=call("viewport_export",outputs=["visual.csv"]);ex=call("viewport_export_poll",job=ex["job"])
             assert vault.get("artifacts/visual.csv")[0].read_text()=="clicked,true"
             call("viewport_close")
@@ -146,6 +177,7 @@ PYVIS
         native.send("start",workspace="a"*16,job="b"*16,script="sleep 120",seconds=120,outputs=[])
         print("Native companion actual transport, owner opt-in, cancellation, output checksum and reuse: PASS",flush=True)
     finally:
+        if http is not None:http.shutdown();http_thread.join(timeout=5);http.server_close()
         try:
             if runner.poll() is None:
                 runner.stdin.write("STOP\n");runner.stdin.flush();runner.stdin.close()

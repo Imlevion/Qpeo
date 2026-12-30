@@ -6,8 +6,12 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; server=""
 cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$work"; }
 trap cleanup EXIT
-mkdir -p "$work/rootfs" "$work/tmp" "$work/gfx"
-tar --no-same-owner -xzf "$archive" -C "$work/rootfs"
+mkdir -p "$work/tmp" "$work/gfx" "$work/classes"
+# Use precisely the same importer and dependency version as the Android app.
+mvn -q -f "$repo/android/native-host/import-probe-pom.xml" org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath "-Dmdep.outputFile=$work/classpath"
+cp="$(cat "$work/classpath")"
+javac -cp "$cp" -d "$work/classes" "$repo/android/runtime-host/src/main/java/id/qpeo/runtime/RootfsInstaller.java" "$repo/android/native-host/RootfsImportProbe.java"
+java -cp "$work/classes:$cp" id.qpeo.runtime.RootfsImportProbe "$archive" "$work" "$(sha256sum "$archive" | cut -d' ' -f1)"
 mkdir -p "$work/rootfs/opt/qpeo/gfx"
 cp "$repo/runtime/companion.py" "$work/rootfs/opt/qpeo/companion.py"
 chmod 700 "$binaries/libqpeoproot.so" "$binaries/libqpeoproot-loader.so"

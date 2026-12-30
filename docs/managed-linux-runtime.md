@@ -45,3 +45,7 @@ Qpeo now includes a source-pinned Android VirGL build recipe and an on-demand ho
 References: [Mesa VirGL architecture](https://docs.mesa3d.org/drivers/virgl.html), [Andronix standalone renderer source recipe](https://github.com/AndronixApp/andronix/tree/84f12074d8415a1c0b106432965223a6869c796a/standalone/virgl), [Debian vtest server](https://packages.debian.org/en/bookworm/virgl-server). No third-party app is required. The MIT Android portability patch is fetched by immutable revision and checked by SHA-256; upstream licenses are retained. CI builds the Bionic host server and exercises the actual guest GL bridge against an EGL server on ARM64 Linux with real rendered pixels. Android-specific rendering and driver performance remain device-dependent. No version overrides.
 
 The owner stop pipe is independent of the AI-facing protocol. PRoot does not reliably forward SIGTERM, so the parent sends STOP on inherited stdin, the companion closes sessions and listener, and CI requires a clean process exit and closed port even with an active job.
+
+## Provider-facing verification
+
+The compact tool catalog explicitly accepts the native engine and temporal watch arguments. The test uses the authenticated Streamable HTTP endpoint, not an internal direct function alone, and checks the ordered image/state blocks plus input. This validates the wire contract; it does not use any model inference. The rootfs test runs the same Java importer and pinned Commons Compress dependency against the complete Debian archive before starting the Bionic PRoot launcher.

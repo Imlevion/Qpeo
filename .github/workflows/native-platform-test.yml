@@ -112,7 +112,7 @@ jobs:
       - name: Install signed distribution builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server
+          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server maven default-jdk-headless
       - name: Build and verify native ARM64 Linux image (not APK)
         run: sudo bash android/build-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs"
       - name: Verify compressed image checksum
