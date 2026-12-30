@@ -26,7 +26,7 @@ function drawSettings(d){
  if(!m||!p)return;
  if(firstSettings){
   firstSettings=false;$('lang').value=p.language;$('auto').checked=p.auto;$('safe').checked=p.readOnly;
-  $('readonly').checked=p.readOnly;
+  $('scope').value=p.scope||64;
  }
  text('s2',d.hub.label);
  const h=d.hub,showManual=h.ready&&['gemini','chatgpt'].includes(h.provider);
@@ -58,15 +58,16 @@ $('copyClientID').onclick=()=>{location.href='qpeo://copy-client-id'};
 $('copyClientSecret').onclick=()=>{location.href='qpeo://copy-client-secret'};
 $('login').onclick=()=>{awaitingLogin=true;location.href='qpeo://account'};
 $('token').onclick=()=>{if(!current.hub.running)location.href='qpeo://token'};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&awaitingLogin){awaitingLogin=false;$('settings').open=true;$('token').focus()}});
-async function accountSaved(saved){await refresh();if(saved){$('settings').open=false;connectAI()}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&awaitingLogin){awaitingLogin=false;accountBox.open=true;$('token').focus()}});
+async function accountSaved(saved){await refresh();if(saved){accountBox.open=false;connectAI()}}
 function connectAI(){
- if(!current?.device?.configured){$('settings').open=true;$('login').click();return}
+ if(!current?.device?.configured){accountBox.open=true;return}
  launchAI=true;act('hub_connect').then(ok=>{if(!ok)launchAI=false});
 }
 $('savePrefs').onclick=async()=>{
  const language=$('lang').value;
- if(await act('settings',{language,auto:$('auto').checked,readOnly:$('safe').checked})){
+ if(!$('scope').reportValidity())return;
+ if(await act('settings',{language,scope:Number($('scope').value),auto:$('auto').checked,readOnly:$('safe').checked})){
   $('savePrefs').disabled=true;
   location.reload()
  }

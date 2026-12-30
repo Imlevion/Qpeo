@@ -223,7 +223,7 @@ def make_panel(runtime):
             super().prepare(a)
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
-            if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in Settings first.")
+            if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
             self.hub.target=self.selected_provider
             self.hub.start()
             self.stop_event=threading.Event();self.phase="connecting";self.notice=""
@@ -262,7 +262,7 @@ def make_panel(runtime):
                 if name=="settings":
                     lang=a.get("language")
                     if lang not in ("en","id") or any(type(a.get(k)) is not bool for k in ("auto","readOnly")):raise runtime.Fail("Invalid settings")
-                    self.prefs.update(language=lang,auto=a["auto"],readOnly=a["readOnly"]);self.persist()
+                    self.prefs.update(language=lang,scope=runtime.integer(a.get("scope",self.prefs.get("scope",64)),1,512),auto=a["auto"],readOnly=a["readOnly"]);self.persist()
                     from qpeo_settings import panel_html
                     runtime.PANEL_HTML=panel_html(runtime.PANEL_HTML,lang)
                     return self.status()

@@ -16,7 +16,10 @@ def check():
     setTimeout(()=>{if(booting)throw Error('Entry cue missed');$('skip').click()},950);
     setTimeout(()=>{document.querySelector('#new button').click()},1700);
     addEventListener('message',e=>{
-      if(e.source===parent&&e.data?.check==='settings')$('recover').click()
+      if(e.source!==parent)return;
+      if(e.data?.check==='folder')document.querySelector('#new [data-preset="2"]').click();
+      if(e.data?.check==='setup')document.querySelector('#new [data-preset="3"]').click();
+      if(e.data?.check==='settings')$('recover').click()
     });""").replace("src.start(ctx.currentTime+delay);","src.start(ctx.currentTime+delay);if(onSheet)parent.postMessage({played:name},'*');")
     import sys,runpy
     sys.path.insert(0,str(root/'android/app/src/main/python'))
@@ -50,11 +53,35 @@ def check():
         }
         report(a)
       }
+      function exclude(...selectors){
+        for(const sel of selectors){
+          const el=document.querySelector(sel);
+          if(el&&el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().width)throw Error('Repeated control '+sel);
+        }
+      }
+      async function next(screen){
+        hit('#studioHome').click();await sleep(500);
+        if(!document.body.classList.contains('inStudio'))throw Error('Home failed');
+        await report(a);
+        document.getElementById('studio').contentWindow.postMessage({check:screen},'*')
+      }
       if(a==='new'){
         await sleep(600);
-        hit('#name');hit('#gear').click();await sleep(340);
-        if(!document.getElementById('projectOptions').open||document.querySelector('main').dataset.screen!=='new')throw Error('Wrong options');
-        hit('#gear').click();await sleep(180);
+        hit('#name');hit('#pickParent');hit('#prepare');
+        exclude('#gear','#hubProviderPicker','#langPicker','#exit','#pickFolder','#phoneFolder','#accountBox','#scope');
+        await next('folder')
+      }
+      if(a==='folder'){
+        await sleep(650);
+        hit('#pickerRoots button');hit('#pickerItems button');
+        if(document.querySelectorAll('#pickerRoots button').length!==1)throw Error('Duplicate folder source');
+        exclude('#hubProviderPicker','#name','#exit','#gear','#phoneFolder','#pickerCancel','#prepare');
+        await next('setup')
+      }
+      if(a==='setup'){
+        await sleep(650);
+        exclude('#name','#gear','#exit','#langPicker','#hubChat','#openSetup','#scope');
+        hit('#accountBox summary');
         hit('#hubProviderPicker').click();await sleep(400);
         if(document.querySelectorAll('.dialogOption').length!==4)throw Error('Provider count');
         const from=hit('.dialogOption'),to=hit('.dialogOption:nth-child(2)');
@@ -78,6 +105,7 @@ def check():
       }
       if(a==='settings'){
         await sleep(650);
+        exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
         hit('#langPicker').click();await sleep(400);
         hit('.dialogOption:nth-child(2)').click();
         if(document.getElementById('lang').value!=='id')throw Error('Language selection failed');
@@ -108,6 +136,8 @@ def check():
             if request['action']=='settings':events.append('saved' if request.get('language')=='en' else 'wrong-language')
             if request['action']=='exit':events.append('unexpected-exit')
             data=b'{"phase":"idle","recent":[{"name":"Moon","path":"/Moon"}],"prefs":{"language":"en","auto":false},"hub":{"provider":"gemini","label":"Gemini","pending":[],"ready":false,"running":false},"device":{"configured":true,"free":5000}}'
+            if request['action']=='browse':
+                data=b'{"roots":[{"name":"Projects","path":"/Projects"},{"name":"Android","permission_needed":true}],"path":"/Projects","label":"Projects","selectable":false,"items":[{"name":"Moon","path":"/Projects/Moon"}],"next_offset":null}'
             self.send_response(200);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         def do_GET(self):
             if self.path.startswith('/report/'):
@@ -122,11 +152,11 @@ def check():
         threading.Thread(target=server.serve_forever,daemon=True).start()
         proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size=420,900','--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
-            until=time.monotonic()+28
-            while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','chatgpt','new','settings','saved') for x in events):time.sleep(.15)
+            until=time.monotonic()+40
+            while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
-            assert events==['ready','chatgpt','new','settings','saved','replayed'],events[:8]
-            print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, touch slide, project options, provider, language, SFX, confirm cancel, back, save replay)')
+            assert events==['ready','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]
+            print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, touch slide, distinct new/folder/AI/settings controls, provider, language, SFX, confirm cancel, back, save replay)')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)
             server.shutdown()

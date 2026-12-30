@@ -47,8 +47,6 @@ h2{font-size:clamp(11px,1vw,15px);font-weight:780;text-transform:uppercase;lette
 #shortcuts{display:flex;align-items:center;gap:1.4em;margin-top:clamp(12px,3.4vh,38px);font-size:clamp(12px,1.21vw,18px)}
 #shortcuts h2{display:none}
 #shortcuts button{height:3em;font-weight:650;letter-spacing:-.02em;border-radius:8px}
-#shortcuts #open{padding:0 1.3em;background:var(--ink);color:var(--paper)}
-#shortcuts #open.aim{background:#353334;transform:translateY(-2px)}
 #shortcuts #recover.aim span{text-decoration:underline;text-underline-offset:4px}
 #shortcuts button.down{transform:scale(.95)}
 #shortcuts svg{width:1.29em;height:1.29em}
@@ -79,7 +77,6 @@ h2{font-size:clamp(11px,1vw,15px);font-weight:780;text-transform:uppercase;lette
 @media(max-height:540px) and (min-aspect-ratio:1/1){
  #list{max-height:72%;width:40%;left:6%}
  #shortcuts{font-size:11px;gap:10px;margin-top:7px}
- #shortcuts #open{padding:0 .69em}
  #shortcuts button{gap:4px}
  #repeat,#sound{top:2vh;width:34px;height:34px}
  #repeat{right:calc(5.2vw + 39px)}
@@ -121,7 +118,6 @@ h2{font-size:clamp(11px,1vw,15px);font-weight:780;text-transform:uppercase;lette
 #list{width:33%;max-width:33%;left:9.66%;top:32.1%;translate:0;max-height:49%}
 #new h2,#recent h2{color:#66432c;border-bottom:1.5px solid var(--ink)}
 #shortcuts{gap:1.21em;margin-top:clamp(9px,2vh,26px);font-size:clamp(11px,1.2vw,18px)}
-#shortcuts #open{background:#27273c;color:#fff8e4}
 #shortcuts #recover{color:#3c2b27}
 #new .row svg{color:#784522}
 #new .row.aim span{transform:translateX(.1em)}
@@ -232,7 +228,11 @@ h2{font-size:clamp(11px,1vw,15px);font-weight:780;text-transform:uppercase;lette
 html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit) #objects,html:not(.lit) #note{transition:none}
 @media (prefers-reduced-motion:reduce){#bench,#breeze,#mika,#objects,#note{transition:none}}
 #skip{position:absolute;left:5%;top:4%;z-index:60;pointer-events:auto;border-radius:24px;padding:10px 16px;background:#fffdf3df;font-weight:740}
-#shortcuts button{min-height:34px}
+#shortcuts button{min-height:38px}
+#shortcuts #recover{gap:.55em;padding:0 1em;color:var(--paper);background:var(--ink);border-radius:2em}
+#shortcuts #recover.aim{color:#241b29;background:#ffcb54}
+#shortcuts #recover.aim span{text-decoration:none}
+#recent:has(#empty:not([hidden])){display:none}
 #recentRows{overscroll-behavior:contain}
 #list,#note,#objects,#rails{transition:opacity .21s ease}
 .sheet :is(#list,#note,#repeat,#objects,#rails,#edition,#plane,#skip){visibility:hidden!important;opacity:0!important}
@@ -253,7 +253,6 @@ html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit)
  <div id="list">
   <div class="cols"><section id="new" aria-label="Workspace"><h2>Workspace</h2></section><section id="recent"><h2>Recent Projects</h2><p id="empty">No projects yet.</p><div id="recentRows"></div></section></div>
   <footer id="shortcuts"><h2>Quick Access</h2>
-   <button id="open" title="AI setup"><svg viewBox="0 0 24 24"><path d="M8 11V4m8 7V4M5 10h14v2a7 7 0 0 1-14 0zm7 9v4"/></svg><span>AI setup</span></button>
    <button id="recover"><svg viewBox="0 0 24 24"><path d="M3 7h7m4 0h7M3 17h10m4 0h4M10 4v6m7 4v6"/></svg><span>Settings</span></button>
    
   </footer>
@@ -311,9 +310,10 @@ const ICONS = {
 const NEW_LIST=[
  {name:'New project', icon:'cube', preset:0, template:'new'},
  {name:'Open folder', icon:'folder', preset:2, template:'folder'},
- {name:'Quick start', icon:'nodes', preset:3, template:'quick'}
+ {name:'AI connection', icon:'nodes', preset:3, template:'setup'}
 ];
 ICONS.nodes='<path d="M8 5h8M5 8v8M19 8v8M8 19h8"/><rect x="2.5" y="2.5" width="5" height="5" rx="1.5"/><rect x="16.5" y="16.5" width="5" height="5" rx="1.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/>';
+ICONS.preferences='<path d="M3 7h6m5 0h7M3 17h10m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/>';
 const presets=new Map(NEW_LIST.map(item=>[item.preset,item]));
 // Soltide. The voice keeps the sample clock, including its natural pauses.
 const lipKeys=[0.0, 0.0, 0.0, 0.0, 0.0, 0.022, 0.1, 0.322, 0.673, 0.859, 0.802, 0.673, 0.598, 0.558, 0.548, 0.549, 0.496, 0.426, 0.361, 0.29, 0.217, 0.149, 0.077, 0.017, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.092, 0.29, 0.48, 0.734, 0.944, 0.997, 0.857, 0.723, 0.889, 0.996, 0.841, 0.647, 0.799, 0.915, 0.683, 0.505, 0.767, 0.96, 0.872, 0.514, 0.213, 0.339, 0.551, 0.596, 0.487, 0.498, 0.787, 0.954, 0.895, 0.772, 0.695, 0.602, 0.464, 0.437, 0.513, 0.48, 0.375, 0.259, 0.15, 0.07, 0.016, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.054, 0.174, 0.229, 0.201, 0.16, 0.122, 0.083, 0.12, 0.262, 0.33, 0.26, 0.131, 0.028, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.012, 0.039, 0.055, 0.054, 0.045, 0.025, 0.006, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.028, 0.12, 0.197, 0.255, 0.389, 0.465, 0.38, 0.184, 0.093, 0.201, 0.393, 0.585, 0.595, 0.397, 0.27, 0.364, 0.41, 0.473, 0.642, 0.706, 0.644, 0.571, 0.537, 0.522, 0.504, 0.486, 0.456, 0.41, 0.369, 0.344, 0.316, 0.273, 0.229, 0.194, 0.144, 0.071, 0.015, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.036, 0.108, 0.15, 0.232, 0.42, 0.607, 0.663, 0.686, 0.76, 0.748, 0.504, 0.16, 0.085, 0.29, 0.518, 0.611, 0.636, 0.705, 0.792, 0.811, 0.764, 0.661, 0.574, 0.626, 0.694, 0.69, 0.661, 0.589, 0.407, 0.305, 0.445, 0.578, 0.643, 0.674, 0.654, 0.609, 0.564, 0.51, 0.455, 0.414, 0.39, 0.374, 0.357, 0.334, 0.313, 0.289, 0.252, 0.223, 0.186, 0.105, 0.024, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.048, 0.209, 0.401, 0.498, 0.529, 0.556, 0.54, 0.427, 0.312, 0.421, 0.699, 0.867, 0.897, 0.924, 0.91, 0.708, 0.399, 0.172, 0.12, 0.336, 0.566, 0.598, 0.547, 0.495, 0.4, 0.22, 0.05, 0.143, 0.475, 0.672, 0.642, 0.514, 0.439, 0.433, 0.406, 0.318, 0.171, 0.039, 0.066, 0.249, 0.404, 0.43, 0.412, 0.427, 0.422, 0.336, 0.17, 0.036, 0.0, 0.111, 0.326, 0.395, 0.371, 0.32, 0.234, 0.166, 0.146, 0.144, 0.135, 0.111, 0.063, 0.015, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -1784,7 +1784,10 @@ function clearLens(){
 }
 function activate(item,source,point){
  if(phase!=='menu'||onSheet)return;
- if(document.body.classList.contains('busyProject')&&item.kind==='new')item={...item,kind:({0:'resume',2:'setup',3:'settings'})[item.preset]};
+ if(item.kind==='new'){
+  const busy=document.body.classList.contains('busyProject');
+  item={...item,name:source?.title||item.name,kind:busy?({0:'resume',2:'setup',3:'settings'})[item.preset]:'new'};
+ }
  wake();choice=item;selected=item.preset;hover=-1;drag=null;scanCue=0;
  const ticket=++run;
  world.classList.add('transit');
@@ -1892,7 +1895,7 @@ function bindButton(b){
  b.addEventListener('click',e=>{
   if(e.detail!==0&&performance.now()<blockClickUntil){e.preventDefault();e.stopImmediatePropagation();return}
   if(b.id!=='sound'&&performance.now()-lastPress>290)sfx('press',.88,.28);
-  if(b.id==='open'||b.id==='recover'||b.id==='again')sfx('switch',.97,.19);
+  if(b.id==='recover'||b.id==='again')sfx('switch',.97,.19);
   b.classList.remove('down')
  },true)
 }
@@ -1973,7 +1976,6 @@ function pickProject(item,b,e){
 
 setRecent([],true);
 $('repeat').onclick=()=>{aim(null);replay()};
-$('open').onclick=()=>activate(project({name:'AI setup',preset:3},'setup'),$('open'));
 $('recover').onclick=()=>activate(project({name:'Settings',preset:2},'settings'),$('recover'));
 window.SieveSplash={setRecent,onLaunch:()=>Promise.resolve(),reset:restore};
 const send=(action,index)=>parent.postMessage({qpeo:true,action,index},'*');
@@ -1998,10 +2000,9 @@ addEventListener('message',e=>{
  all('#new button span').forEach((el,i)=>el.textContent=NEW_LIST[i].name);
  if(d.id){
   document.documentElement.lang='id';
-  all('#new button span').forEach((el,i)=>el.textContent=['Proyek baru','Buka folder','Mulai cepat'][i]);
+  all('#new button span').forEach((el,i)=>el.textContent=['Proyek baru','Buka folder','Koneksi AI'][i]);
   $('recent').querySelector('h2').textContent='Proyek terakhir';
   $('empty').textContent='Belum ada proyek';
-  $('open').querySelector('span').textContent='Koneksi AI';
   $('recover').querySelector('span').textContent='Pengaturan';
   $('skip').textContent='Lewati ↗'
  }
@@ -2010,6 +2011,14 @@ addEventListener('message',e=>{
  if(d.resume){
   $('new').querySelector('h2').textContent=d.provider+' · '+d.resume;
   all('#new button span').forEach((el,i)=>el.textContent=(d.id?['Lanjutkan','Koneksi AI','Pengaturan']:['Resume project','AI connection','Settings'])[i])
+ }
+ all('#new button').forEach((b,i)=>{
+  const icon=d.resume?['clock','nodes','preferences'][i]:NEW_LIST[i].icon;
+  b.title=b.querySelector('span').textContent;
+  b.querySelector('svg').innerHTML=ICONS[icon];
+ });
+ if(d.id){
+  $('shortcuts').querySelector('h2').textContent='Preferensi'
  }
  
 });

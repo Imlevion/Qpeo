@@ -22,30 +22,24 @@ function togglePage(show){
  if(show)postScene({cmd:'sheet'});
  page.scrollTop=0;
 }
-const projectOptions=$('prepareForm').querySelector('details');
-projectOptions.id='projectOptions';
-gear.setAttribute('aria-controls',projectOptions.id);
-gear.title=tr('Project options','Opsi proyek');
-gear.setAttribute('aria-label',gear.title);
-gear.setAttribute('aria-expanded','false');
-projectOptions.dataset.label=gear.title;
-$('prepareForm').prepend(projectOptions);
-function optionsOpen(show){
- projectOptions.open=show;
- gear.setAttribute('aria-expanded',String(show));
- if(show)page.scrollTop=0
+function resetFolder(){
+ $('folder').value='';$('share').value='';fileOptions.open=false;
+ text('folderLabel',tr('Choose folder','Pilih folder'))
 }
-let returnTo='';
+function browseExisting(){
+ if(locked)return;pickerMode='existing';
+ browse('~/Projects')
+}
 function studio(){
- returnTo='';optionsOpen(false);
+ message('');
  if(!sceneReady)return;
  if(pickerMode)closePicker();
- settings.open=false;settings.hidden=true;expanded=false;
+ settings.open=false;settings.hidden=true;
  document.activeElement?.blur();
  togglePage(false);sendMenu(true);
 }
 function gotoSection(name){
- optionsOpen(false);sectionName=name;expanded=name==='setup';
+ sectionName=name;message('');
  settings.hidden=name!=='settings';settings.open=!settings.hidden;
  togglePage(true);
  if(current)drawHome(current);
@@ -57,9 +51,16 @@ function paintPage(d){
   text('pageName',tr(...(phaseNames[state]||phaseNames.new)));
   page.scrollTop=0
  }
- if(state==='new'||state==='folder')$('hubProvider').disabled=false;
- $('prepare').hidden=state==='folder'&&!$('folder').value;
-
+ for(const b of page.querySelectorAll('#menuFallback button')){
+  const dest=b.dataset.dest;
+  b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&d.phase!=='idle')
+ }
+ const folder=state==='folder'&&!!$('folder').value;
+ $('prepare').hidden=state==='folder'&&!folder;
+ fileOptions.hidden=!folder;
+ $('pickerHint').hidden=state==='picker'&&pickerMode==='existing';
+ if(state==='picker'&&pickerMode==='existing')text('pageName',tr('Open folder','Buka folder'));
+ if(state==='folder')text('pageName',folder?tr('Choose files','Pilih file'):tr('Open folder','Buka folder'));
  if(d.hub?.pending?.length&&!pushedApproval&&veilDialog.hidden){
   pushedApproval=true;gotoSection('setup')
  }else if(!d.hub?.pending?.length)pushedApproval=false;
@@ -69,18 +70,36 @@ function paintPage(d){
  }
  if(!inMenu&&d.phase==='idle'&&!pickerMode&&state==='folder')text('prepare',tr('Review files','Tinjau file'));
 }
+function fallbackMenu(){
+ const nav=document.createElement('nav');nav.id='menuFallback';
+ for(const dest of ['new','folder','setup','settings','session']){
+  const b=dialogButton(tr(...(phaseNames[dest]||['Resume','Lanjutkan'])),()=>{
+   if(!current)return;
+   if(dest==='new'||dest==='folder'){
+    resetFolder();choose(dest==='new'?'new':'existing')
+   }
+   gotoSection(dest);if(dest==='folder')browseExisting()
+  });
+  b.dataset.dest=dest;nav.append(b)
+ }
+ page.querySelector('header').after(nav);
+ document.body.classList.add('offlineScene');
+ togglePage(true);gotoSection(current?.phase==='idle'?'new':'session')
+}
 function loadStudio(){
  const frame=document.createElement('iframe');
  studioFrame=frame;frame.id='studio';frame.title='Qpeo';frame.setAttribute('sandbox','allow-scripts');
  frame.allow='autoplay';frame.referrerPolicy='no-referrer';frame.src='/studio.html';
  document.body.classList.add('inStudio');page.inert=true;document.body.append(frame);
- setTimeout(()=>{if(!sceneReady){frame.remove();studioFrame=null;togglePage(true);document.body.classList.add('offlineScene');if(window.location.hash!=='#test')location.href='qpeo://scene-ready'}},9000)
+ setTimeout(()=>{if(!sceneReady){frame.remove();studioFrame=null;fallbackMenu();if(window.location.hash!=='#test')location.href='qpeo://scene-ready'}},9000)
 }
 window.qpeoBack=()=>{
  if(inMenu){postScene({cmd:'back'});return true}
- if(pickerMode){closePicker();return true}
- if(projectOptions.open){optionsOpen(false);return true}
- if(returnTo){const prev=returnTo;returnTo='';gotoSection(prev);return true}
+ if(pickerMode){
+  const leave=pickerMode==='existing'&&!$('folder').value;
+  closePicker();if(leave&&sceneReady)studio();return true
+ }
+ if(sectionName==='folder'&&current.phase==='idle'&&fileOptions.open){fileOptions.open=false;return true}
  if(!sceneReady){if(sectionName==='setup'||sectionName==='settings'){gotoSection(mode==='new'?'new':'folder');return true}return false}
  studio();return true
 };
@@ -94,25 +113,20 @@ window.addEventListener('message',e=>{
  }
  if(action==='ready'){sceneReady=true;if(secret==='test')window.enterStudio();else location.href='qpeo://scene-ready';if(current)paintPage(current);return}
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
- if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','quick'].includes(action))return;
+ if(!current||!inMenu||!['resume','new','folder','setup','settings','recent'].includes(action))return;
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
  if(current.phase!=='idle'){gotoSection('session');return}
  cueUI('open');
  if(action==='folder'||action==='recent'){
-  choose('existing');gotoSection('folder');
+  resetFolder();choose('existing');gotoSection('folder');
   const f=action==='recent'&&Number.isInteger(index)&&studioRows[index];
   if(f){setSelected('existing',f.path,f.name);$('prepareForm').requestSubmit()}
+  else browseExisting();
   return
  }
- if(action==='quick'&&!current.device.configured){gotoSection('setup');message(tr('Connect ngrok to use Quick start.','Hubungkan ngrok untuk Mulai cepat.'));return}
- choose('new');gotoSection('new');
- if(action==='quick'){$('name').value='';$('share').value='';$('prepareForm').requestSubmit()}
+ choose('new');gotoSection('new')
 });
 $('studioHome').onclick=()=>window.qpeoBack();
-gear.onclick=()=>optionsOpen(!projectOptions.open);
-$('newMode').onclick=()=>{choose('new');gotoSection('new')};
-$('existingMode').onclick=()=>{choose('existing');gotoSection('folder')};
-$('openSetup').onclick=()=>{returnTo=sectionName;gotoSection('setup')};
 $('next').onclick=async()=>{if(await act('reset')){$('name').value='';$('share').value='';choose('new');studio()}};
 $('back').onclick=async()=>{if(await act('discard'))studio()};
 settings.addEventListener('toggle',()=>{if(!settings.open&&sectionName==='settings'&&!inMenu)studio()});
@@ -124,8 +138,6 @@ body{background:radial-gradient(#42320a16 .85px,transparent 1px) center top/20px
 main{max-width:580px;padding:16px 6vw 32px;padding-inline:min(6vw,30px)}
 header{border:0;padding:0;margin:0 0 16px}.wordmark{font-size:36px;font-weight:900;letter-spacing:-2.6px}.wordmark span{color:#ef870f}
 .status{margin-left:auto;font-size:12px;color:#34332f}.dot{background:#30957a}
-#gear{border-radius:50%;width:42px;min-height:42px;padding:0;background:#ffffffa8}
-#gear svg{width:21px;height:21px}
 .stagebar{display:none}
 input,select,pre,textarea{background:#fffdf8;color:var(--ink);border-radius:11px}
 button,a.action{border-radius:12px;letter-spacing:-.025em;transition:transform .14s}
@@ -201,15 +213,12 @@ body{height:100dvh;overflow:hidden;background:#ffefce}
 main{position:fixed;z-index:2;inset:37% 3.5% 2.2%;max-width:620px;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;border-radius:18px 18px 38px 16px;padding:0 5.6vw 24px;background:linear-gradient(123deg,#fffdef,#fff7df 80%,#f8e6be);box-shadow:0 3px 0 #d29353,0 8px 16px #54291638;transition:opacity .2s,transform .32s cubic-bezier(.18,.83,.23,1);transform-origin:bottom center}
 body.inStudio main{opacity:0;transform:translateY(42px) rotate(-1deg);visibility:hidden}
 header{position:sticky;top:0;z-index:5;background:#fffbea;margin:0 0 15px;padding:10px 0;gap:8px;border-bottom:1.5px solid}
-#studioHome,#gear{border-radius:50%;height:40px;min-height:40px;width:40px;padding:0;background:#ffca43;color:#231b24;flex:none;border:0}
+#studioHome{border-radius:50%;height:40px;min-height:40px;width:40px;padding:0;background:#ffca43;color:#231b24;flex:none;border:0}
 #studioHome svg{width:21px;height:21px}
-#gear{background:none}
 #pageName{flex:1;font-size:clamp(18px,5.5vw,26px);line-height:1.05;letter-spacing:-.05em;font-weight:850}
 #status,.stagebar,#idle>.choices,#idle>h1,#idle>p,#manage,#prepareForm>#newFields>label:nth-of-type(2){display:none!important}
 #connectionHub>.panel{margin:0!important;padding:0;border:0}
-main:not([data-screen=setup]) #hubDetails,main:not([data-screen=setup]) #hubConnect,main:not([data-screen=setup]) #hubStatus,main:not([data-screen=setup]) #hubPending,main[data-screen=setup] #openSetup{display:none!important}
-main:is([data-screen=setup],[data-screen=settings])>section:not(#connectionHub),main[data-screen=settings] #connectionHub,main:not(:is([data-screen=setup],[data-screen=new],[data-screen=folder],[data-screen=active],[data-screen=prepared])) #connectionHub{display:none!important}
-#openSetup{font-size:13px;background:transparent;justify-content:flex-end;padding:0;border:0;min-height:40px}
+main:is([data-screen=setup],[data-screen=settings])>section:not(#connectionHub),main:not([data-screen=setup]) #connectionHub{display:none!important}
 #hubProvider{font-size:16px;min-height:42px}
 #connectionHub .row{flex-direction:row}
 #connectionHub .row>*{min-width:0}
@@ -249,12 +258,9 @@ header{background:var(--paper);isolation:isolate;display:flex;padding:16px 0 10p
 header:before,.dialogPaper:before{content:'';position:absolute;inset:0 -40px auto;height:6px;background:repeating-linear-gradient(120deg,#137981 0 13px,#fff9df 13px 22px,#ec7851 22px 35px,#fff9df 35px 44px)}
 header:before{left:0;right:0}
 #pageName{font-size:clamp(20px,5.9vw,27px);letter-spacing:-.045em;color:var(--ink)}
-#gear,#studioHome{height:42px;width:42px;min-height:42px;box-shadow:none;color:var(--ink)}
+#studioHome{height:42px;width:42px;min-height:42px;box-shadow:none;color:var(--ink)}
 #studioHome{background:#ffcc56;box-shadow:0 3px #d98b2c}
-#gear{background:#e3f0e9;color:#086b70;box-shadow:0 3px #afcec0}
-#gear svg{width:22px;height:22px}
 button svg{pointer-events:none}
-main[data-screen=settings] #gear{display:none}
 main button,main a.action,summary,#qpeoDialog button{touch-action:manipulation;transition:transform .18s cubic-bezier(.16,.83,.28,1.36),box-shadow .15s,background-color .2s;color:var(--ink);font-weight:720}
 main button:not(:disabled):active,main a.action:active,#qpeoDialog button:active,summary:active{transform:translateY(2px) scale(.97);box-shadow:none!important}
 main button:not(.change),main a.action{border-radius:13px}
@@ -265,7 +271,6 @@ main button:disabled{opacity:.48}
 #hubConnect{line-height:1.15;padding:8px 9px}
 #hubRevoke,#hubStop,#stop{color:#913523;background:#ffe2cd;box-shadow:0 2px #d89976;border:none}
 #exit{color:#993f28;font-weight:750;padding:8px 0}
-#openSetup{color:var(--sea);font-size:14px;white-space:nowrap}
 #settings>.row{gap:9px;flex-direction:row;margin:10px 0 20px}
 #settings>.row button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;line-height:1.12}
 #settings h2{display:flex;align-items:center;gap:9px;text-transform:none;font-size:18px;font-weight:830;letter-spacing:-.04em;margin:18px 0 3px;padding:0;color:var(--ink);border:0}
@@ -329,11 +334,28 @@ select[hidden],#qpeoDialog[hidden]{display:none!important}
 
 """
 STYLE+=r"""
-main:not([data-screen=new]):not([data-screen=folder]) #gear,#projectOptions>summary,#projectOptions:not([open]),#recent{display:none!important}
-#gear[aria-expanded=true]{background:#ffce59;box-shadow:0 3px #d39834;transform:rotate(-9deg);color:#352339}
-#projectOptions[open]{background:#f4ecd5;border-radius:9px 20px 15px 20px;padding:13px;margin:6px 0 16px}
-#projectOptions[open]:before{content:attr(data-label);display:block;font-size:18px;font-weight:800}
-#projectOptions label:first-of-type{margin-top:12px}
+#menuFallback{display:flex;flex-wrap:wrap;gap:8px}#menuFallback button{font-size:14px}
+main:not([data-screen=setup]) #connectionHub,main:not([data-screen=settings]) .foot,
+#recent,#hubChat,#pickerCancel,#manualEntry:not([open])>*:not(summary){display:none!important}
+#connectionHub #accountBox{margin:16px 0 8px;border-top:1px dashed var(--edge);padding-top:8px}
+#accountBox summary,#manualEntry summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;color:var(--sea);font-size:16px;font-weight:740;padding:10px 0}
+#accountBox summary:after,#manualEntry summary:after{content:'+';margin-left:auto;font-size:20px}
+#accountBox[open] summary:after,#manualEntry[open] summary:after{content:'−'}
+#accountBox p{font-size:14px}
+#accountBox .row button{flex:1;justify-content:center}
+#pickerRoots:empty{display:none}
+#pickerRoots button{display:flex;align-items:center;justify-content:space-between;width:100%;background:#d5eee4;color:#0d5357;min-height:48px;padding:0 14px}
+#pickerRoots button:after{content:'↗';font-size:20px}
+#pickerChoose{width:100%}
+#settings #scope{margin:0 0 16px}
+#setupHint{font-size:14px;color:var(--sea);line-height:1.4}
+#accountBox .sieveIcon{width:24px;height:24px}
+#pickFolder span{overflow-wrap:anywhere}
+#prepareForm #newFields>label:nth-of-type(2){display:block!important}
+#hubProviderPicker{flex:1}
+#settings[open] label[for=langPicker]{margin-top:0}
+#pickerCurrent{overflow-wrap:anywhere}
+
 #qpeoDialog .dialogOption,#qpeoDialog .dialogActions button{touch-action:none}
 @media(max-height:490px){#qpeoDialog .dialogOption{touch-action:pan-y}}
 main :is(button,summary,.check,a.action),.dialogPaper button{-webkit-tap-highlight-color:transparent}
@@ -344,7 +366,7 @@ main .tracking:not(:disabled),#qpeoDialog button.tracking{background-color:#b7ee
 @media(prefers-reduced-motion:no-preference){
  main .tracking,.dialogPaper button.tracking{animation:touchPop .24s cubic-bezier(.18,.76,.26,1) both}
  .tracking .sieveIcon,.tracking svg,.dialogOption.tracking:before,.paperSelect.tracking:after{animation:tiltInk .29s ease-out}
- #projectOptions[open]{animation:unfold .28s ease-out;transform-origin:top}
+ #accountBox[open]>:not(summary){animation:unfold .28s ease-out;transform-origin:top}
 }
 @keyframes tiltInk{40%{scale:1.24;rotate:-16deg}75%{rotate:6deg}}
 @keyframes touchPop{0%{translate:0 0}53%{translate:0 -3px;scale:1.016}100%{translate:0 -1px}}
@@ -354,43 +376,55 @@ JS=r"""
 const en=document.documentElement.lang==='en', tr=(a,b)=>en?a:b;
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 try{const font=new FontFace('DM',bytes(FONTDATA),{weight:'100 1000'});font.load().then(f=>document.fonts.add(f)).catch(()=>{})}catch{}
-const gear=$('gear'),settings=$('settings'),manage=$('manage'),hub=$('connectionHub');
-
-settings.ontoggle=()=>{settings.hidden=!settings.open};
-let expanded=false,providerSeen='',launchProject=false;
-const parentRow=$('hubProvider').parentNode;
-parentRow.append(manage);
-const setupLink=document.createElement('button');setupLink.id='openSetup';setupLink.textContent=tr('AI setup ↗','Koneksi AI ↗');parentRow.append(setupLink);
+const settings=$('settings'),hub=$('connectionHub');
+let launchProject=false;
 $('hubDetails').before($('hubPending'));
 $('recent').hidden=true;
+$('pickerCancel').hidden=true;
+$('activePath').after($('openNow'));
+const fileOptions=$('prepareForm').querySelector('details');
+fileOptions.querySelector('summary').textContent=tr('Limit shared files','Batasi file yang dibagikan');
+const manual=document.createElement('details');
+manual.id='manualEntry';
+manual.innerHTML='<summary></summary>';
+manual.firstChild.textContent=tr('Enter a path','Masukkan jalur');
+manual.append($('manualPath').closest('.copyrow'));
+$('manualPath').setAttribute('aria-label',manual.firstChild.textContent);
+fileOptions.querySelector('label[for=manualPath]').remove();
+$('picker').append(manual);
+$('manualUse').onclick=()=>{
+ const path=$('manualPath').value.trim();
+ if(!path||!pickerMode)return;
+ setSelected(pickerMode,path,path);closePicker()
+};
 const syncFolder=setSelected;
 setSelected=function(kind,path,label){
+ if(kind==='existing'&&path!==$('folder').value){$('share').value='';fileOptions.open=false}
  syncFolder(kind,path,label);
- if(kind==='existing')$('prepare').hidden=!path;
- if(projectOptions.open&&path)optionsOpen(false);
+ if(kind==='existing'){$('prepare').hidden=!path;fileOptions.hidden=!path}
 };
-$('pickFolder').querySelector('em').textContent=tr('Browse','Jelajah');
-text('folderLabel',tr('Qpeo folders','Folder Qpeo'));
-$('existingFields').append($('phoneFolder'));
-$('phoneFolder').onclick=()=>location.href='qpeo://storage';
-$('activePath').after($('openNow'));
-manage.onclick=()=>{
- if(!current.hub.running&&!expanded){connectAI();return}
- expanded=!expanded;drawHome(current)
-};
+$('pickFolder').querySelector('em').textContent=tr('Change','Ubah');
+$('pickFolder').onclick=browseExisting;
+$('savePrefs').before(fileOptions.querySelector('label[for=scope]'),$('scope'));
+$('readonly').closest('label').hidden=true;
+$('scope').required=true;
+const setupHint=document.createElement('p');
+setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
  const h=d.hub;if(!h)return;
- if(providerSeen!==h.provider){providerSeen=h.provider;expanded=false}
- if(h.pending?.length)expanded=true;
- const details=sectionName==='setup'||expanded||!!h.error;
- $('hubDetails').hidden=!h.ready||!details;
- $('hubConnect').hidden=!details&&d.device.configured;
- $('hubStatus').hidden=!details&&!h.running&&!h.error&&d.device.configured||(!details&&h.ready);
- manage.hidden=!d.device.configured;
- text('manage',details?tr('Close','Tutup'):h.ready?tr('MCP settings','Atur MCP'):h.running?tr('Connecting…','Menyambung…'):tr('Connect AI','Hubungkan AI'));
+ const configured=!!d.device.configured;
+ $('hubDetails').hidden=!h.ready;
+ $('hubChat').hidden=true;
+ $('hubConnect').hidden=!configured||(h.ready&&!h.oauth);
+ $('hubStatus').hidden=!configured;
+ if(configured&&!h.running&&!h.error&&!h.ready)text('hubStatus',tr('Connect to get your MCP URL.','Hubungkan untuk mendapatkan URL MCP.'));
  $('hubConnect').disabled=h.running&&!h.ready;
+ if(!configured)accountBox.open=true;
+ setupHint.hidden=configured;
+ setupHint.textContent=tr('Open AI connection from Home to set up ngrok, then resume this project.','Buka Koneksi AI dari beranda untuk mengatur ngrok, lalu lanjutkan proyek.');
+ $('start').hidden=!configured;
  $('hubStop').disabled=['connecting','active','stopping'].includes(d.phase);
- text('prepare',mode==='new'?tr('Create & activate','Buat & aktifkan'):tr('Review files','Tinjau file'));
+ text('prepare',mode==='new'?(configured?tr('Create with ','Buat dengan ')+h.label:tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
  text('openNow',tr('Open ','Buka ')+h.label);
  $('openNow').hidden=h.provider==='custom';
  if(! $('openNow').hidden)$('openNow').href=$('hubChat').href;
@@ -402,24 +436,19 @@ function drawHome(d){
  if(d.phase==='active')text('workHint',tr('Return here to review changes before saving.','Kembali ke sini untuk meninjau perubahan sebelum menyimpan.'));
  if(d.phase==='prepared')text('start',tr('Activate for ','Aktifkan untuk ')+h.label);
 }
-$('newMode').onclick=()=>{choose('new');drawHome(current);$('name').focus()};
-$('existingMode').onclick=()=>{choose('existing');drawHome(current)};
-const originalSubmit=$('prepareForm').onsubmit;
 $('prepareForm').onsubmit=async e=>{
  e.preventDefault();if(!current||locked)return;
- if(!current.device.configured){
-  returnTo=sectionName;gotoSection('setup');
-  message(tr('Connect ngrok to activate this project.','Hubungkan ngrok untuk mengaktifkan proyek ini.'));return
- }
- if(mode!=='new')return originalSubmit(e);
- if(!$('name').value.trim())$('name').value='Project-'+new Date().toISOString().replace(/[-:T]/g,'').slice(2,14);
- if(await act('prepare',{mode,name:$('name').value.trim(),parent:$('parent').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})){
-  if(current.phase==='prepared'&&current.files.length===0)await runProject()
- }
+ const create=mode==='new';
+ if(!create&&!$('folder').value){browseExisting();return}
+ if(create&&!$('name').value.trim())$('name').value='Project-'+new Date().toISOString().replace(/[-:T]/g,'').slice(2,14);
+ const args={mode,scope:current.prefs.scope||64,readonly:!!current.prefs.readOnly};
+ if(create)Object.assign(args,{name:$('name').value.trim(),parent:$('parent').value,share:[]});
+ else Object.assign(args,{path:$('folder').value,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)});
+ if(await act('prepare',args)&&create&&current.device.configured&&current.phase==='prepared'&&!current.files.length)await runProject()
 };
 async function runProject(){launchProject=true;if(!await act('start'))launchProject=false}
 $('start').onclick=runProject;
-$('next').onclick=async()=>{if(await act('reset')){$('name').value='';$('share').value='';choose('new');drawHome(current)}};
+
 """
 
 CONTROLS=r"""
@@ -438,11 +467,13 @@ function glyph(kind){
  path.setAttribute('d',iconPaths[kind]);svg.append(path);return svg
 }
 const [accountTitle,deviceTitle]=settings.querySelectorAll('h2');
-accountTitle.prepend(glyph('sky'));deviceTitle.prepend(glyph('phone'));
+const accountBox=document.createElement('details'),accountLabel=document.createElement('summary');
+accountBox.id='accountBox';accountLabel.textContent=accountTitle.textContent;
+accountBox.append(accountLabel,$('accountState'),$('accountState').nextElementSibling,$('login').parentElement);
+accountTitle.remove();hub.firstElementChild.append(accountBox);
+accountLabel.prepend(glyph('sky'));deviceTitle.prepend(glyph('phone'));
 $('login').prepend(glyph('plane'));$('token').prepend(glyph('key'));
-const info=$('accountState').nextElementSibling,help=document.createElement('details'),tip=document.createElement('summary');
-help.className='moreInfo';tip.textContent=tr('Connecting with ngrok','Cara terhubung dengan ngrok');
-info.before(help);help.append(tip,info);
+
 const soundLabel=document.createElement('label'),soundPref=document.createElement('input');
 soundLabel.className='check';soundPref.type='checkbox';soundPref.id='studioSound';soundPref.checked=true;
 soundLabel.append(soundPref,tr('Voice & sound effects','Suara & efek bunyi'));
@@ -459,7 +490,7 @@ document.addEventListener('click',e=>{
  if(!b||b.disabled||b===soundPref)return;
  const tone=b.matches('input')?(b.checked?'on':'off'):b.matches('#savePrefs,.dialogPrimary,#apply,#start,#prepare')?'save':
  b.matches('#studioHome,.dialogCancel,.dialogActions button:first-child')?'back':
- b.matches('summary,.paperSelect,#gear,#exit')?'open':'tap';
+ b.matches('summary,.paperSelect,#exit')?'open':'tap';
  cueUI(tone)
 },true);
 window.enterStudio=(muted=!soundPref.checked)=>{
@@ -586,28 +617,25 @@ def home(s,language):
     en=language=='en'
     s=s.replace("document.querySelectorAll('button')","document.querySelectorAll('main button')")
     s=s.replace('</style>',STYLE+'</style>').replace('#162b37','#f8f5eb')
-    s=s.replace('</header>','''<button id="gear" aria-label="Settings" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h6m5 0h7M3 17h10m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button></header>''')
     s=s.replace('<details id="settings"','<details hidden id="settings"')
-    s=s.replace('<section id="connectionHub"', '''<button id="manage" type="button"></button><section id="connectionHub"''')
 
-    s=s.replace('<div id="existingFields"', '<button type="button" class="wide" id="phoneFolder">'+('Open Android folder' if en else 'Buka folder Android')+'</button><div id="existingFields"')
     s=s.replace('<section id="active" hidden>', '<section id="active" hidden><a class="action wide" id="openNow" hidden></a>')
     s=s.replace('id="calls" class="metric">0 panggilan</div><p>', 'id="calls" class="metric">0 panggilan</div><p id="workHint">')
     s=s.replace('id="calls" class="metric">0 calls</div><p>', 'id="calls" class="metric">0 calls</div><p id="workHint">')
     s=s.replace('placeholder="Example: night-market"','placeholder="Optional · auto-name"').replace('placeholder="contoh: ruang-bermain"','placeholder="Opsional · nama otomatis"')
     s=s.replace('drawSettings(d);','drawSettings(d);drawHome(d);')
-    s=s.replace("setSelected('existing',f.path,f.name)", "choose('existing');setSelected('existing',f.path,f.name);drawHome(current);$('prepareForm').requestSubmit()")
-    s=s.replace("launchAI=true;act", "expanded=true;launchAI=true;act")
-    s=s.replace("$('settings').open=true;", "$('settings').hidden=false;$('settings').open=true;")
     s=s.replace("if(!secret)message",JS.replace('FONTDATA',json.dumps(font))+"\nif(!secret)message")
-    s=s.replace('<div class="wordmark">Qpeo<span>.</span></div>','<button class="wordmark" id="studioHome" aria-label="Qpeo home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button><strong id="pageName"></strong>')
+    s=s.replace('<div class="wordmark">Qpeo<span>.</span></div>','<button class="wordmark" id="studioHome" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button><strong id="pageName"></strong>')
     s=s.replace("const h=d.hub;if(!h)return;","const h=d.hub;if(!h)return;paintPage(d);")
     s=s.replace("pickerData=d;$('idle').hidden=true;", "pickerData=d;paintPage(current);$('idle').hidden=true;")
     s=s.replace("if(!secret)message",STUDIO+"\nif(!secret)message")
-    s=s.replace("if(!current?.device?.configured){","if(!current?.device?.configured){returnTo='setup';gotoSection('settings');")
-    s=s.replace("settings').open=false;connectAI()", "settings').open=false;gotoSection('setup');connectAI()")
     s=re.sub(r"\.onclick=\(\)=>\{if\(confirm\(", ".onclick=async()=>{if(await qpeoConfirm(",s)
     s=s.replace("if(!confirm(","if(!await qpeoConfirm(")
     s=s.replace("if(!secret)message",CONTROLS+"\nif(secret)loadStudio();"+"\nif(!secret)message")
+    # Each root has a single destination. Android storage only supports open, never create.
+    s=s.replace('for(const item of d.roots){', '''manual.open=false;$('manualPath').value='';
+    for(const item of d.roots){
+      if(!item.permission_needed||pickerMode==='new')continue;
+      item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.19.0')
+    return s.replace('Qpeo __VERSION__','Qpeo 0.20.0')
