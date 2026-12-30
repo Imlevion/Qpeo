@@ -44,7 +44,7 @@ def graphics_probe(env,profile="software"):
         stdbuf=shutil.which("stdbuf",path="/usr/bin:/bin")
         if not binary or not stdbuf:return {**result,"reason":"GL window probe not installed"}
         try:
-            r=subprocess.run([stdbuf,"-oL",binary,"-info","-geometry","128x128+0+0"],env=env,timeout=3,capture_output=True,text=True)
+            r=subprocess.run([stdbuf,"-oL",binary,"-info","-geometry","128x128+0+0"],env=env,timeout=9,capture_output=True,text=True)
             return {**result,"reason":"GL window exited prematurely","diagnostic":r.stderr[-400:].strip()}
         except subprocess.TimeoutExpired as e:
             # subprocess.run kills and reaps the probe on timeout; a running
@@ -69,6 +69,7 @@ def graphics_probe(env,profile="software"):
     for line in output.splitlines():
         key,sep,value=line.partition(separator)
         if sep and key.strip() in keys:result[keys[key.strip()]]=value.strip()[:240]
+    if "renderer" not in result:result["reason"]="GL renderer identity not emitted before probe deadline"
     if "renderer" in result:
         result["status"]="verified"
         result["bridge_verified"]=profile=="virgl" and "virgl" in result["renderer"].casefold()
