@@ -1,4 +1,4 @@
-# Qpeo-managed Android Linux runtime (development only)
+# Qpeo-managed Android Linux runtime (0.28.0 release candidate)
 
 The latest investigation separates **one workflow/UI** from **one Android package/UID**. A PRoot process is not a security boundary: if launched under the main Qpeo UID, AI-selected native code would share access to its provider credentials, app files and Keystore. The first managed implementation therefore uses an optional Qpeo-owned runtime package, `id.qpeo.runtime`, with a distinct UID. It does not require Termux, a terminal session, root, or cloud execution. It is not yet a single-APK solution.
 
@@ -20,9 +20,9 @@ Qpeo Runtime extension (UID B)
     staged artifacts only
 ```
 
-The APKs will eventually require the same release signature, but not a shared UID. The runtime Activity is signature-permission protected and checks the actual caller/package and UID. The main app checks the signature and different UID before starting and accepting pairing. No keys are displayed or returned through MCP; the pairing token is returned only to the authenticated main Qpeo caller. The existing native trust toggle remains a separate per-project owner decision.
+The APKs require the same release signature, but not a shared UID. The runtime Activity is signature-permission protected and checks the actual caller/package and UID. The main app checks the signature and different UID before starting and accepting pairing. No keys are displayed or returned through MCP; the pairing token is returned only to the authenticated main Qpeo caller. The existing native trust toggle remains a separate per-project owner decision.
 
-## Build/test plan — no APK packaging
+## Native integration test gate (no APK packaging in this workflow)
 
 - `android/build-native-host.sh`: fetches PRoot/talloc pinned by the published SHA-256 checksums, compiles Bionic ARM64 host binaries with NDK, disables 32-bit guest support, checks ELF architecture and dynamic dependencies. Later releases must include the applicable upstream licenses, exact corresponding source and patches. Do not distribute the development binaries as a release without that compliance.
 - `android/build-native-rootfs.sh`: build Debian bookworm ARM64 from signed distribution repositories on a disposable native ARM64 CI VM. Include Python, base and optional visual tools, no Blender or Godot preinstalled, and produce a checksum. No APK.
@@ -30,9 +30,13 @@ The APKs will eventually require the same release signature, but not a shared UI
 - `RunnerLaunch`: starts the bundled launcher from nativeLibraryDir, only a minimal explicit set of device/proc binds. No Android shared storage or Qpeo app-private directories. Runtime code still has runtime UID permissions and network; the extension is not a sandbox separating native jobs from each other.
 - `RuntimeService`: user starts from visible Activity, foreground notification with stop action, explicit lifecycle. Android background process limits and restarts need physical validation.
 - `SetupActivity`: user-controlled rootfs import/start/connect. The main settings link opens this managed flow. Manual Termux/Linux companion is retained as a separate optional compatibility route, never automatic fallback.
-- CI: source compile, Java importer tests, ARM64 image generation/probes. No assemble or APK packaging.
+- CI: source compile, Java importer tests and ARM64 image probes. No assembly in this test gate; the separate candidate workflow packages only after all jobs pass.
 
-## Scope of owner acceptance testing
+## Verification and owner field test
+
+See [current verified evidence and owner-reported first Blender workflow](verification.md). The rc2 candidate was packaged only after six successful native integration jobs.
+
+### Scope of testing
 
 The automated release-candidate gate covers Bionic compilation, full archive import, an actual ARM64 guest, package installation, visual input, GL transport, wire contract, and cleanup. A successful candidate is handed to the owner for their own acceptance testing. A correct ELF or Linux test is not proof of real Android guest launch. Xvfb software rendering is an initial path; GPU acceleration (device-specific Mesa/VirGL/Wayland alternatives) requires real renderer probes and explicit fallback. A continuous capture producer is not a guarantee that each AI provider consumes continuous video; typed frame/state sequences require provider validation.
 

@@ -1,0 +1,46 @@
+# Verification and field evidence
+
+Keep automated integration results, device observations, and roadmap claims separate.
+
+## Exact tested candidate
+
+- App: 0.28.0-rc1. Runtime extension: 0.28.0-rc2 (import fix).
+- [Native integration gate — 6/6 jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52823024199), source commit [d805d2a](https://github.com/Imlevion/Qpeo/commit/d805d2a4f87c1d757d9b22253b33e9cab7edf331).
+- [Candidate packaging — passed](https://github.com/Imlevion/Qpeo/actions/runs/52823736075). Both unsigned APKs assembled only after the exact commit passed the gate; privately signed runtime update and main app use the same Qpeo release certificate.
+- Exact distributed compressed Debian ARM64 image SHA-256: `fe91688b2826b233912226f31234c6f97c59f4e8f237a46a48177611367bd3a9`. rc2 uses the same archive as rc1.
+
+| Automated check | Evidence |
+|---|---|
+| Linux x86-64 and ARM64 | Native transport, viewport and regression tests |
+| Android compilation | Android Java integration and rootfs importer unit tests, no APK in test gate |
+| Android/Bionic PRoot and native loader | Cross-compiled and executed with real ARM64 Linux guest on CI |
+| Android VirGL host | Source-pinned cross-compilation |
+| Complete Debian archive | Full Java importer, 45 verified hardlink-to-symlink translations, executable guest Python |
+| Native packages | Actual APT installation and NumPy native shared-library execution |
+| Blender | Actual bpy save and artifact transfer |
+| Godot 3 | Actual headless script and artifact |
+| Viewport | Real X11 pixels, input, state, temporal watch, artifact transfer |
+| VirGL | Actual guest GL transport and colored GL viewport pixels over CI host software EGL |
+| Lifecycle and protocol | Authenticated HTTP image/state blocks, cancellation, checksum, reuse, graceful owner-pipe shutdown and closed port |
+
+CI is not equivalent to running Android on every device. The ARM64 integration exercise uses Linux runners, not a real handset. GPU performance and vendor drivers are not certified by cross-compilation.
+
+## Owner field test — first native creation workflow
+
+Reported by the project owner, 31 December 2026. Gemini Helium free tier, ordinary initial prompt. The owner selected an empty Android project folder; Gemini recognized the Debian ARM64 runtime and started installing Blender, created a robot construction script, later completed the task, and supplied a Blender model the owner opened in an external 3D viewer. The model had visible mechanical body geometry, articulated-looking components, colored materials, and details at multiple scales. The owner found the first-prompt output promising, with fingers and small surface details needing refinement.
+
+| Observation | Confidence |
+|---|---|
+| Workspace selection/recognition and native runtime discovery | Owner-reported live interaction |
+| Blender install, 3D creation and usable output | Owner-reported; exported model visibly inspected in an external viewer |
+| AI inspecting Blender viewport | Reported by the owner, not independently traced |
+| Gemini chat showing user-facing live preview | Did not display during this test |
+| Interruption and resume | Initial connection interrupted; task was later completed; precise cause unverified |
+| ChatGPT or Claude native creation | Not yet tested by owner |
+| Other libraries, modern Godot versions, hardware GPU acceleration | Not established by this field test |
+
+This establishes a useful real-device feasibility milestone, not a universal benchmark for model quality or engine compatibility. Private project files, screenshots, connector URLs and identifying session data are not included in this public repository.
+
+## Acceptance criteria for future changes
+
+Preserve the full runtime integration gate, verify real outputs rather than mock-only results, test workspace state transitions and long-running background/resume, and explicitly label provider-specific and device-dependent behavior. See [roadmap](roadmap.md).

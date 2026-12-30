@@ -1,0 +1,50 @@
+# Quickstart — from folder to completed artifact
+
+For Qpeo 0.28.0-rc1 and Qpeo Runtime 0.28.0-rc2. The native extension and rootfs are optional for non-native jobs.
+
+## 1. Connect your local Linux environment
+
+Install both signed APKs using the same release certificate. Do not uninstall an existing Qpeo installation merely to update it; Android private app storage can be lost. In Settings, select **Set up Qpeo local Linux runtime**. Import the provided `qpeo-debian-arm64.tar.gz` without extracting it. This is an operating-system filesystem archive, not a picture. The candidate pins the verified archive SHA-256 automatically. Start the local runtime and press **Connect to Qpeo**. Keep the runtime service running.
+
+The original rootfs used by rc1 is still accepted by rc2. The rc2 importer translates 45 hardlink records to checked relative symlinks in the installed tree because Android disallows native hardlinks for ordinary apps. If import fails, **Copy import diagnostic** copies the full error without needing a screenshot. Rootfs creation is described in [managed Linux](managed-linux-runtime.md).
+
+## 2. Choose the actual project
+
+- **New project:** create a folder for a new project.
+- **Open folder:** choose an existing local folder via Android's document picker; select the eligible project files Qpeo may share.
+- If you want the AI to edit, turn off read-only mode. Original files are not silently overwritten.
+- The selected folder is the authoritative project. Qpeo maintains a staged source snapshot and transfers relevant files to runtime jobs. It is not yet a live shared filesystem.
+
+## 3. Enable the right engine
+
+| Control | Use for |
+|---|---|
+| Enable local runtime | Python/WebAssembly, JavaScript worker and interactive WebView |
+| Enable trusted local companion | Managed Linux, native Python, APT, compatible Blender/Godot/CLI tools |
+| Use cloud runtime instead | Only a deliberately configured and authorized external runner |
+
+Current versions allow one mode per project. A label such as **Trusted local Linux · done** means that the last runtime job has completed, not necessarily succeeded. The AI should inspect the actual job result.
+
+## 4. Pair AI and start
+
+Configure the desired provider in AI connection. Pair the Qpeo MCP connector using the displayed URL and approval flow (only share your own authorized connector details). Select and start your project, then use **Copy prompt & open [provider]**. Enable the Qpeo connector in the chat. The handoff prompt includes the workspace identity, session identifier, scope and runtime instructions; it is not the sole enforcement mechanism.
+
+The provider first inspects the active workspace, confirms the expected folder and uses Qpeo tools. An example task:
+
+> Inspect the active Qpeo workspace and verify its name. Discover runtime capabilities and installed packages. If a compatible Blender is not installed, install it locally. Create an original mechanical robot, inspect its actual viewport from multiple angles, refine visible defects and export a .blend artifact. Report the saved/staged state accurately.
+
+The AI may also use supported visual feedback for websites, plots, data visualizations, or other tasks. A viewport is unnecessary for nonvisual work.
+
+## 5. Observe and save
+
+The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed.
+
+Source changes are staged. For generated model, image, document or data outputs, check **Generated outputs** and press **Save file**. The original folder receives an approved new file under `artifacts/`; existing files are not overwritten. Source reviews are separate. An output marked staged is not yet saved.
+
+After **Stop and review**, review any source and generated files. Save or discard them deliberately, then **Next project** returns to idle. The current navigation prevents opening another folder while an unfinished/reviewed session is still active; the confusing silent lock is tracked on the [roadmap](roadmap.md). Do not discard work merely to reopen a folder.
+
+## 6. Resume a task
+
+When switching to a chat, leave Qpeo and the runtime services running. Background restrictions, network relay availability or Android process termination may interrupt jobs. Return to Qpeo and check the same active workspace. Reconnect if necessary; use the same AI chat and ask it to inspect the current workspace and pending job status before restarting a task. Previous unsaved edits are not guaranteed to survive process death.
+
+Indonesian summary: pilih folder proyek → aktifkan companion untuk tugas native → mulai provider → aktifkan konektor Qpeo → AI cek workspace dan runtime → tinjau/simpan hasil. Jika koneksi putus, cek status job yang lama dulu; jangan langsung menjalankan instalasi kedua kali.

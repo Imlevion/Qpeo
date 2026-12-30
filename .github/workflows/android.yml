@@ -1,8 +1,7 @@
-name: Android release build
+name: Legacy stable Android release build
+# The default branch is current candidate source. No automatic APK build on main.
+# The native candidate workflow is the only candidate packaging path.
 on:
-  push:
-    branches: [main]
-    paths: ['android/**', 'qpeo-universal.py', 'devtools/test_android_adapter.py', 'devtools/test_connection_hub.py', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    if: github.ref_name == 'stable-0.27.0'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

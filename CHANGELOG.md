@@ -1,0 +1,37 @@
+# Changelog
+
+## 0.28.0-rc2 — Runtime extension hotfix (2026-12-31)
+
+- Android archive importer translates verified hardlink records to internal relative symlinks, compatible with Android's hardlink restriction and PRoot.
+- Import error messages identify processing phase, offending archive entry and exception. Added scrollable, selectable/copyable diagnostic UI.
+- Improved bounded VirGL cold-start renderer probe; fallback remains explicit.
+- Reran all six native gate jobs against the exact previously distributed rootfs; all passed, including real GL pixels.
+- Runtime extension versionCode 2, same signing certificate and existing rootfs digest. Main app remains 0.28.0-rc1.
+- Owner field-test milestone: an Android Gemini session produced an inspectable Blender robot model; provider-visible preview and connection recovery remain improvement areas.
+
+## 0.28.0-rc1 — Managed Linux candidate
+
+- Separate Qpeo-owned Android runtime extension with distinct UID and signature-scoped pairing.
+- Pinned Bionic ARM64 PRoot/loader; verified Debian Bookworm rootfs importer and APT-capable environment without Termux.
+- Native Bash/Python/compatible package execution, discovery, chunked project input/output transfer and verified artifacts.
+- On-demand private X11 viewport, continuous local capture, ordered image/state observations, input, and export.
+- Measured VirGL host bridge with software rendering fallback, not a universal hardware acceleration claim.
+- Exact-commit native integration release gate and signed candidate workflow.
+
+## 0.27.0 — Universal artifact exchange
+
+- Common verified artifact vault and scoped binary assets for Python, JavaScript and WebView runtime adapters.
+- Owner-approved create-only artifact saves, separate from staged source review.
+- Runtime capability and pinned Pyodide package discovery.
+
+## 0.26.0 — Interactive visual adapter
+
+- On-demand private WebView viewport, real frame capture and project state/input.
+- Bundled Three.js and official addons for compatible offline imports.
+
+## 0.25.0 — Local execution
+
+- On-device Python/WebAssembly and JavaScript worker support.
+- Explicit optional cloud runner retained; no automatic compute fallback.
+
+Earlier releases and research are accessible from repository history. [Stable 0.27.0 source](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0).

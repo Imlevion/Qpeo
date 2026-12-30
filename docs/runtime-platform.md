@@ -1,4 +1,4 @@
-# Qpeo universal local execution platform (0.27.0)
+# Qpeo universal local execution platform (0.27.0 baseline and 0.28.0 candidate)
 
 Qpeo is an Android workspace for AI-assisted creation, analysis and development. Games are one workflow, not the platform's scope. It keeps execution on the device by default, lets providers discover actual runtime support through one MCP connector, opens a visual session only when the task requires it, and never implicitly redirects work to cloud compute.
 
@@ -12,7 +12,7 @@ The provider uses one Qpeo MCP tool. Internal adapters implement execution, opti
 | javascript-worker | JS in WebView Worker | JS execution, byte inputs and outputs |
 | webview | Android compositor + bundled Three.js | On-demand interactive browser/3D viewport; DOM, console, optional scene telemetry; explicit artifact export |
 | optional external | User-configured runner | Separate opt-in, never automatic local fallback |
-| proposed native/compatibility | Android native engine, portable libraries, isolated runtime | Not available yet; capability/ABI/GPU verification required before advertising |
+| managed native/compatibility | Separate Android runtime UID, ARM64 Debian/PRoot | Actual guest package, Blender/Godot and GL transport CI; owner-reported real-device Blender output (see [verification](verification.md)) |
 
 The first three profiles use a common artifact exchange. Future adapters should use identical concepts (requested inputs, output manifest, immutable hash, local staging and explicit owner approval), but no unsupported desktop package is represented as working. The system does not turn any Linux/desktop wheel into Android code by declaration.
 
@@ -55,4 +55,4 @@ Limits: selected text 4 MiB; selected local asset inputs up to 64 MiB total, 16 
 
 Offline tests cover manifests, checksums, no overwrite, permissions, cross-adapter input and metadata. Android instrumentation uses identical production worker/viewport Java classes to test actual local execution, input asset requests, multi-chunk output transport, Pyodide execution, registry lookup, real viewport pixels, and viewport export. Separate ARM64 physical-device and actual provider tests are still required.
 
-Native Android library packaging and desktop compatibility deserve independent adapters, not insecure arbitrary loading into Qpeo's private app process. For each new capability, verify ABI, dependencies, GPU, memory, file access and actual workload before registration. Local libraries may require downloading verified packages; no execution quota from a compute service. The first native adapter and compatibility backend are future implementation work, not claimed as implemented here.
+Native Android library packaging and desktop compatibility deserve independent adapters, not insecure arbitrary loading into Qpeo's private app process. For each new capability, verify ABI, dependencies, GPU, memory, file access and actual workload before registration. Local libraries may require downloading verified packages; no execution quota from a compute service. The first managed native adapter is now available in the 0.28.0 candidate; see [managed Linux](managed-linux-runtime.md) and [verification](verification.md) for current evidence and limits.
