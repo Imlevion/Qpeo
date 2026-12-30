@@ -21,34 +21,11 @@ public class MainActivity extends Activity {
     private WebView view;
     private TextView status;
     private Button launch;
+    private android.animation.ObjectAnimator breath;
     private volatile String loaded;
-    private boolean pickingInitial;
-    private boolean homeStarted;
     private String studioUrl() {
         String entry=loaded;
         return entry==null ? "" : Uri.parse(entry).buildUpon().fragment(null).path("/studio.html").build().toString();
-    }
-    private void enterHome() {
-        if (loaded==null || isFinishing() || isDestroyed()) return;
-        homeStarted=true;
-        view.evaluateJavascript("window.qpeoWelcome && window.qpeoWelcome()",null);
-    }
-    private void initialFolder() {
-        if (homeStarted || pickingInitial) return;
-        for (UriPermission g : getContentResolver().getPersistedUriPermissions()) {
-            if (g.isReadPermission() && g.isWritePermission() && DocumentsContract.isTreeUri(g.getUri())) {
-                enterHome();return;
-            }
-        }
-        if(getPreferences(MODE_PRIVATE).getBoolean("privateProjects",false)){enterHome();return;}
-        boolean id="id".equals(java.util.Locale.getDefault().getLanguage());
-        new AlertDialog.Builder(this)
-            .setTitle(id?"Folder proyek Qpeo":"Qpeo project folder")
-            .setMessage(id?"Pilih satu folder untuk akses baca dan tulis. Qpeo mengingat izin ini. Akses AI baru aktif saat proyek diaktifkan.":"Choose one folder for read and write access. Qpeo remembers this permission. AI access starts only when you activate a project.")
-            .setPositiveButton(id?"Pilih folder":"Choose folder",(d,w)->{pickingInitial=true;requestStorage();})
-            .setNegativeButton(id?"Pakai ruang privat":"Use private storage",(d,w)->{
-                getPreferences(MODE_PRIVATE).edit().putBoolean("privateProjects",true).apply();enterHome();
-            }).setOnCancelListener(d->enterHome()).show();
     }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -57,19 +34,20 @@ public class MainActivity extends Activity {
         public void run() {
             String endpoint = QpeoService.url;
             if (endpoint != null && !endpoint.equals(loaded)) {
-                loaded = endpoint; status.setVisibility(android.view.View.GONE);
+                loaded = endpoint; status.setVisibility(android.view.View.GONE);breath.cancel();
                 launch.setVisibility(android.view.View.GONE); view.setVisibility(android.view.View.VISIBLE);
-                homeStarted=false;view.loadUrl(endpoint);
+                view.loadUrl(endpoint);
             } else if (endpoint == null && !QpeoService.started) {
                 loaded = null; view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
                 launch.setVisibility(android.view.View.VISIBLE);
                 status.setText(QpeoService.error == null ? "Qpeo is ready." : QpeoService.error);
             }
-            ui.postDelayed(this, 500);
+            ui.postDelayed(this, loaded==null?60:750);
         }
     };
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(!QpeoService.started)startForegroundService(new Intent(this,QpeoService.class));
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(248,245,235));
         // SDK 35 edge-to-edge: keep interactive controls clear of system bars and cutouts.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -81,7 +59,12 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
-        status = new TextView(this); status.setTextColor(Color.rgb(27,26,28)); status.setPadding(24,24,24,24); status.setText("Opening Qpeo…"); root.addView(status);
+        status = new TextView(this); status.setTextColor(Color.rgb(27,26,28)); status.setPadding(24,24,24,24); status.setText("Qpeo.");status.setTextSize(43);status.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        status.setLetterSpacing(-.065f);status.setGravity(android.view.Gravity.CENTER);
+        root.addView(status,new LinearLayout.LayoutParams(-1,0,1));
+        breath=android.animation.ObjectAnimator.ofFloat(status,"translationY",0f,-12f,0f);
+        breath.setDuration(950);breath.setRepeatCount(-1);breath.start();
+        status.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(loaded!=null)breath.cancel();});
         launch = new Button(this); launch.setText("Open Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
@@ -105,20 +88,14 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse("text/html","UTF-8",200,"OK",headers,getAssets().open("studio.html"));
                 } catch(IOException ex) { return null; }
             }
-            @Override public void onPageFinished(WebView w, String url) {
-                if (loaded!=null && url.split("#",2)[0].equals(loaded.split("#",2)[0])) initialFolder();
-            }
             @Override public boolean shouldOverrideUrlLoading(WebView w, String u) { return navigate(Uri.parse(u)); }
         });
         root.addView(view,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root); root.requestApplyInsets();
-        if(state!=null)pickingInitial=state.getBoolean("initialPicker");
-        startRuntime();
-    }
-    @Override protected void onSaveInstanceState(Bundle state){
-        state.putBoolean("initialPicker",pickingInitial);super.onSaveInstanceState(state);
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::onBackPressed);
     }
     @Override public void onBackPressed(){
-        if(loaded==null){super.onBackPressed();return;}
+        if(loaded==null){moveTaskToBack(true);return;}
         view.evaluateJavascript("window.qpeoBack ? window.qpeoBack() : false",result->{
             if(!"true".equals(result))moveTaskToBack(true);
         });
@@ -168,6 +145,7 @@ public class MainActivity extends Activity {
             dialog.getButton(-3).setOnClickListener(v->saveToken("",dialog));
             return true;
         }
+        if ("qpeo://minimize".equals(u.toString()) && loaded!=null){moveTaskToBack(true);return true;}
         if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
         if ("qpeo://export".equals(u.toString()) && loaded != null) {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"qpeo-project.zip");
@@ -192,15 +170,13 @@ public class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try { startActivityForResult(i,PICK_FOLDER); }
-        catch(ActivityNotFoundException ex){if(pickingInitial){pickingInitial=false;enterHome();}Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
+        catch(ActivityNotFoundException ex){Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
     }
     @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
-    @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { breath.cancel();ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
-        final boolean first=request==PICK_FOLDER && pickingInitial;
-        if(first){pickingInitial=false;if(result!=RESULT_OK || data==null || data.getData()==null){enterHome();return;}}
         if(request==PICK_FOLDER && result==RESULT_OK && data!=null && data.getData()!=null){
             Uri tree=data.getData();
             try{
@@ -215,10 +191,10 @@ public class MainActivity extends Activity {
                         String json=Python.getInstance().getModule("qpeo_android").callAttr("select_tree",tree.toString()).toString();
                         JSONObject selected=new JSONObject(json);
                         String js="androidStorageReady("+JSONObject.quote(selected.getString("path"))+","+JSONObject.quote(selected.getString("label"))+")";
-                        runOnUiThread(()->{if(first)enterHome();else if(loaded!=null)view.evaluateJavascript(js,null);});
-                    }catch(Exception ex){runOnUiThread(()->{if(first)enterHome();Toast.makeText(this,"Choose a local project folder.",Toast.LENGTH_LONG).show();});}
+                        runOnUiThread(()->{if(loaded!=null)view.evaluateJavascript(js,null);});
+                    }catch(Exception ex){runOnUiThread(()->{Toast.makeText(this,"Choose a local project folder.",Toast.LENGTH_LONG).show();});}
                 });
-            }catch(Exception ex){if(first)enterHome();Toast.makeText(this,"Choose a local folder with read and write access.",Toast.LENGTH_LONG).show();}
+            }catch(Exception ex){Toast.makeText(this,"Choose a local folder with read and write access.",Toast.LENGTH_LONG).show();}
             return;
         }
         if (request!=EXPORT || result!=RESULT_OK || data==null || data.getData()==null) return;

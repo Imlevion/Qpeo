@@ -3,69 +3,93 @@ from qpeo_font import DATA as font
 import json
 
 STUDIO=r"""
-document.body.classList.add('booting');
-let studioFrame=null,studioRows=[],welcomeTimer;
-function leaveStudio(){
- clearTimeout(welcomeTimer);
- studioFrame?.remove();studioFrame=null;
- document.body.classList.remove('inStudio');
- document.querySelector('main').inert=false;
- window.scrollTo(0,0)
-}
-function studio(menu=false){
- if(studioFrame||!current||current.phase!=='idle'||pickerMode||current.hub?.pending?.length)return;
- settings.open=false;settings.hidden=true;
+let studioFrame=null,studioRows=[],inMenu=true,sceneReady=false,sectionName='new',lastPhase='',pushedApproval=false;
+const page=document.querySelector('main');
+const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Project access','Akses proyek'],active:['In progress','Sedang aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Finished','Selesai'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
+const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
+function sendMenu(menu){
+ if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
- const frame=document.createElement('iframe');
- frame.id='studio';frame.title='Qpeo';frame.setAttribute('sandbox','allow-scripts');
- frame.allow='autoplay';frame.referrerPolicy='no-referrer';
- frame.src='/studio.html';studioFrame=frame;
- document.querySelector('main').inert=true;
- document.body.classList.add('inStudio');document.body.append(frame);
- welcomeTimer=setTimeout(()=>{if(studioFrame===frame)leaveStudio()},9000);
- studioFrame.menu=menu
+ const resume=current.phase==='idle'?'':tr(...(phaseNames[current.phase]||phaseNames.active));
+ postScene({home:true,menu,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume})
 }
-window.qpeoWelcome=async()=>{
- document.body.classList.remove('booting');
- if(!current||current.phase==='idle'){
-  shownPhase='';await refresh();studio(false)
+function togglePage(show){
+ inMenu=!show;
+ document.body.classList.toggle('inStudio',inMenu);
+ page.inert=inMenu;
+ if(studioFrame)studioFrame.inert=show;
+ if(show)postScene({cmd:'sheet'});
+ page.scrollTop=0;
+}
+function studio(){
+ if(!sceneReady)return;
+ if(pickerMode)closePicker();
+ settings.open=false;settings.hidden=true;expanded=false;
+ document.activeElement?.blur();
+ togglePage(false);sendMenu(true);
+}
+function gotoSection(name){
+ sectionName=name;expanded=name==='setup';
+ settings.hidden=name!=='settings';settings.open=!settings.hidden;
+ togglePage(true);
+ if(current)drawHome(current);
+}
+function paintPage(d){
+ const state=pickerMode?'picker':sectionName==='settings'||sectionName==='setup'?sectionName:d.phase==='idle'?sectionName:d.phase;
+ if(lastPhase!==state){
+  lastPhase=state;page.dataset.screen=state;
+  text('pageName',tr(...(phaseNames[state]||phaseNames.new)));
+  page.scrollTop=0
  }
-};
+ if(state==='new'||state==='folder')$('hubProvider').disabled=false;
+ if(d.hub?.pending?.length&&!pushedApproval){
+  pushedApproval=true;gotoSection('setup')
+ }else if(!d.hub?.pending?.length)pushedApproval=false;
+ if(sceneReady&&!page.dataset.ready){
+  page.dataset.ready='1';sendMenu(d.phase!=='idle');
+  if(d.phase!=='idle'||d.hub?.pending?.length)togglePage(true)
+ }
+ if(!inMenu&&d.phase==='idle'&&!pickerMode&&state==='folder')text('prepare',tr('Review files','Tinjau file'));
+}
+function loadStudio(){
+ const frame=document.createElement('iframe');
+ studioFrame=frame;frame.id='studio';frame.title='Qpeo';frame.setAttribute('sandbox','allow-scripts');
+ frame.allow='autoplay';frame.referrerPolicy='no-referrer';frame.src='/studio.html';
+ document.body.classList.add('inStudio');page.inert=true;document.body.append(frame);
+ setTimeout(()=>{if(!sceneReady){frame.remove();studioFrame=null;togglePage(true);document.body.classList.add('offlineScene')}},9000)
+}
 window.qpeoBack=()=>{
- if(studioFrame)return false;
+ if(inMenu){postScene({cmd:'back'});return true}
  if(pickerMode){closePicker();return true}
- if(settings.open){settings.open=false;return true}
- if(expanded){expanded=false;drawHome(current);return true}
- if(current?.phase==='idle'){studio(true);return true}
- if(current?.phase==='prepared'){act('discard');return true}
- return false
+ if(!sceneReady)return false;
+ studio();return true
 };
-window.addEventListener('message',async e=>{
+window.addEventListener('message',e=>{
  if(!studioFrame||e.source!==studioFrame.contentWindow||e.origin!=='null'||e.data?.qpeo!==true)return;
  const {action,index}=e.data;
- if(action==='ready'){
-  clearTimeout(welcomeTimer);
-  e.source.postMessage({home:true,menu:studioFrame.menu,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name)},'*');return
+ if(action==='ready'){sceneReady=true;if(current)paintPage(current);return}
+ if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
+ if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','quick'].includes(action))return;
+ if(action==='settings'||action==='setup'){gotoSection(action);return}
+ if(current.phase!=='idle'){gotoSection('session');return}
+ if(action==='folder'||action==='recent'){
+  choose('existing');gotoSection('folder');
+  const f=action==='recent'&&Number.isInteger(index)&&studioRows[index];
+  if(f){setSelected('existing',f.path,f.name);$('prepareForm').requestSubmit()}
+  return
  }
- if(!['new','folder','setup','settings','recent','quick'].includes(action))return;
- leaveStudio();
- if(current.phase!=='idle'||locked)return;
- if(action==='settings'){gear.click();return}
- if(action==='setup'){expanded=true;drawHome(current);return}
- if(action==='recent'){
-  const f=Number.isInteger(index)&&studioRows[index];
-  if(!f)return;
-  choose('existing');setSelected('existing',f.path,f.name);drawHome(current);
-  $('prepareForm').requestSubmit();return
- }
- if(action==='folder'){choose('existing');drawHome(current);return}
- choose('new');drawHome(current);
- if(action==='quick'){
-  $('name').value='';$('share').value='';
-  $('prepareForm').requestSubmit()
- }else $('name').focus()
+ choose('new');gotoSection('new');
+ if(action==='quick'){$('name').value='';$('share').value='';$('prepareForm').requestSubmit()}
 });
-$('studioHome').onclick=()=>studio(true);
+$('studioHome').onclick=studio;
+gear.onclick=()=>sectionName==='settings'?studio():gotoSection('settings');
+$('newMode').onclick=()=>{choose('new');gotoSection('new')};
+$('existingMode').onclick=()=>{choose('existing');gotoSection('folder')};
+$('openSetup').onclick=()=>gotoSection('setup');
+$('next').onclick=async()=>{if(await act('reset')){$('name').value='';$('share').value='';choose('new');studio()}};
+$('back').onclick=async()=>{if(await act('discard'))studio()};
+settings.addEventListener('toggle',()=>{if(!settings.open&&sectionName==='settings'&&!inMenu)studio()});
+if(secret)loadStudio();
 """
 STYLE="""
 :root{color-scheme:light;--base:#f8f5eb;--surface:#fffdf7;--line:#24211d33;--text:#1b1a1c;--ink:#1b1a1c;--muted:#605e56;--mint:#235d53;--amber:#993817}
@@ -145,6 +169,46 @@ header{border-bottom:1px solid var(--ink);padding-bottom:12px}
 #recent .change{word-break:break-word}
 #hubProvider{color:var(--ink)}
 @media(prefers-reduced-motion:no-preference){main>section:not([hidden]){animation:arrive .24s ease-out}}
+body{height:100dvh;overflow:hidden;background:#ffefce}
+#studio{z-index:0;background:#ffefce}
+main{position:fixed;z-index:2;inset:37% 3.5% 2.2%;max-width:620px;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;border-radius:18px 18px 38px 16px;padding:0 5.6vw 24px;background:linear-gradient(123deg,#fffdef,#fff7df 80%,#f8e6be);box-shadow:0 3px 0 #d29353,0 8px 16px #54291638;transition:opacity .2s,transform .32s cubic-bezier(.18,.83,.23,1);transform-origin:bottom center}
+body.inStudio main{opacity:0;transform:translateY(42px) rotate(-1deg);visibility:hidden}
+header{position:sticky;top:0;z-index:5;background:#fffbea;margin:0 0 15px;padding:10px 0;gap:8px;border-bottom:1.5px solid}
+#studioHome,#gear{border-radius:50%;height:40px;min-height:40px;width:40px;padding:0;background:#ffca43;color:#231b24;flex:none;border:0}
+#studioHome svg{width:21px;height:21px}
+#gear{background:none}
+#pageName{flex:1;font-size:clamp(18px,5.5vw,26px);line-height:1.05;letter-spacing:-.05em;font-weight:850}
+#status,.stagebar,#idle>.choices,#idle>h1,#idle>p,#manage,#prepareForm>#newFields>label:nth-of-type(2){display:none!important}
+#connectionHub>.panel{margin:0!important;padding:0;border:0}
+main:not([data-screen=setup]) #hubDetails,main:not([data-screen=setup]) #hubConnect,main:not([data-screen=setup]) #hubStatus,main:not([data-screen=setup]) #hubPending,main[data-screen=setup] #openSetup{display:none!important}
+main:is([data-screen=setup],[data-screen=settings])>section:not(#connectionHub),main[data-screen=settings] #connectionHub,main:not(:is([data-screen=setup],[data-screen=new],[data-screen=folder],[data-screen=active],[data-screen=prepared])) #connectionHub{display:none!important}
+#openSetup{font-size:13px;background:transparent;justify-content:flex-end;padding:0;border:0;min-height:40px}
+#hubProvider{font-size:16px;min-height:42px}
+#connectionHub .row{flex-direction:row}
+#connectionHub .row>*{min-width:0}
+#prepareForm label:not(.check),#settings label:not(.check),#hubDetails label,#recent label,#settings h2{font-size:11px;text-transform:uppercase;letter-spacing:.13em;font-weight:820;margin:12px 0 6px;color:#473724}
+input,select,textarea{border:0;border-bottom:1px solid #6a523d77;border-radius:0;background:#fffefa91;padding:10px 8px;min-height:44px}
+#name{font-size:21px;letter-spacing:-.04em}
+#pickParent,#pickFolder,#phoneFolder,.change{font-size:15px;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;justify-content:space-between;padding:9px 1px}
+#phoneFolder:after{content:'↗';font-size:20px}
+#prepare,#openNow,#start,#apply,#savePrefs,#hubConnect,#stop,.primary{background:#24202a;color:#fffbed;border-radius:12px;border:0;min-height:48px;font-weight:720}
+#start,#apply,#savePrefs,#hubConnect{background:#ffcb42;color:#23192b}
+#settings,.panel,#prepared .panel,#completeBody,#active .panel:not(#legacyConnection){background:none;border:none;padding:0;border-radius:0;box-shadow:none}
+#settings>summary,#prepared h1,#activeTitle,#review h1,#connecting h1,#stopping h1,#picker h1,#completeTitle{display:none}
+#settings h2{border-bottom:1px solid var(--ink);padding-bottom:6px;margin-top:20px}
+#settings p,#hubDetails p,#hubStatus,#workHint{font-size:14px}
+#deviceInfo{font-variant-numeric:tabular-nums;padding:8px 0}
+#calls,#scopeCount{font-size:32px;letter-spacing:-.055em;font-weight:840}
+#scopeCount:before,#calls:before{content:'';display:inline-block;width:14px;height:14px;margin-right:10px;background:#ffb824;border-radius:50%;box-shadow:inset -3px -3px 3px #e76a16}
+#calls:before{background:#68debe;box-shadow:inset -3px -3px 3px #159c86}
+.path{font:740 17px/1.25 DM,system-ui;letter-spacing:-.035em}
+.foot{padding-top:6px;margin-top:18px}
+#connecting p:before,#stopping p:before{content:'';display:block;width:32px;height:32px;background:#ffbe26;border-radius:50%;margin:22px 0 14px;animation:hop .8s ease-in-out infinite alternate}
+@keyframes hop{to{transform:translateX(52px) translateY(-8px)}}
+@media(min-aspect-ratio:1/1){main{inset:6% 51% 6% 4%;padding-inline:3vw}}
+@media(max-height:490px){main{inset:3%;max-width:580px}}
+@media(prefers-reduced-motion:reduce){main,main *{transition:none!important;animation:none!important}}
+.offlineScene main{inset:3%}.offlineScene #studioHome{display:none}
 """
 JS=r"""
 const en=document.documentElement.lang==='en', tr=(a,b)=>en?a:b;
@@ -156,6 +220,7 @@ settings.ontoggle=()=>{settings.hidden=!settings.open};
 let expanded=false,providerSeen='',launchProject=false;
 const parentRow=$('hubProvider').parentNode;
 parentRow.append(manage);
+const setupLink=document.createElement('button');setupLink.id='openSetup';setupLink.textContent=tr('AI setup ↗','Koneksi AI ↗');parentRow.append(setupLink);
 $('hubDetails').before($('hubPending'));
 $('prepareForm').after($('recent'));
 $('existingFields').append($('phoneFolder'));
@@ -169,7 +234,7 @@ function drawHome(d){
  const h=d.hub;if(!h)return;
  if(providerSeen!==h.provider){providerSeen=h.provider;expanded=false}
  if(h.pending?.length)expanded=true;
- const details=expanded||!!h.error;
+ const details=sectionName==='setup'||expanded||!!h.error;
  $('hubDetails').hidden=!h.ready||!details;
  $('hubConnect').hidden=!details&&d.device.configured;
  $('hubStatus').hidden=!details&&!h.running&&!h.error&&d.device.configured||(!details&&h.ready);
@@ -194,7 +259,7 @@ $('existingMode').onclick=()=>{choose('existing');drawHome(current)};
 const originalSubmit=$('prepareForm').onsubmit;
 $('prepareForm').onsubmit=async e=>{
  e.preventDefault();if(!current||locked)return;
- if(!current.device.configured){settings.hidden=false;settings.open=true;settings.scrollIntoView();return}
+ if(!current.device.configured){gotoSection('settings');return}
  if(mode!=='new')return originalSubmit(e);
  if(!$('name').value.trim())$('name').value='Project-'+new Date().toISOString().replace(/[-:T]/g,'').slice(2,14);
  if(await act('prepare',{mode,name:$('name').value.trim(),parent:$('parent').value,scope:Number($('scope').value),readonly:$('readonly').checked,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)})){
@@ -223,7 +288,9 @@ def home(s,language):
     s=s.replace("launchAI=true;act", "expanded=true;launchAI=true;act")
     s=s.replace("$('settings').open=true;", "$('settings').hidden=false;$('settings').open=true;")
     s=s.replace("if(!secret)message",JS.replace('FONTDATA',json.dumps(font))+"\nif(!secret)message")
-    s=s.replace('<div class="wordmark">Qpeo<span>.</span></div>','<button class="wordmark" id="studioHome" aria-label="Qpeo home">Qpeo<span>.</span></button>')
-    s=s.replace("const h=d.hub;if(!h)return;","const h=d.hub;if(!h)return;if(studioFrame&&(h.pending?.length||d.phase!=='idle'))leaveStudio();$('studioHome').disabled=d.phase!=='idle';")
+    s=s.replace('<div class="wordmark">Qpeo<span>.</span></div>','<button class="wordmark" id="studioHome" aria-label="Qpeo home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button><strong id="pageName"></strong>')
+    s=s.replace("const h=d.hub;if(!h)return;","const h=d.hub;if(!h)return;paintPage(d);")
     s=s.replace("if(!secret)message",STUDIO+"\nif(!secret)message")
-    return s.replace('Qpeo __VERSION__','Qpeo 0.15.0')
+    s=s.replace("if(!current?.device?.configured){","if(!current?.device?.configured){gotoSection('settings');")
+    s=s.replace("settings').open=false;connectAI()", "settings').open=false;gotoSection('setup');connectAI()")
+    return s.replace('Qpeo __VERSION__','Qpeo 0.16.0')
