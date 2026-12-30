@@ -6,13 +6,17 @@ import re
 STUDIO=r"""
 let studioFrame=null,studioRows=[],inMenu=true,sceneReady=false,sectionName='new',lastPhase='',pushedApproval=false;
 const page=document.querySelector('main');
-const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Project access','Akses proyek'],active:['In progress','Sedang aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Finished','Selesai'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
+const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Start project','Mulai proyek'],active:['Active project','Proyek aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Project result','Hasil proyek'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
 const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
+let menuKey='';
 function sendMenu(menu){
  if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
  const resume=current.phase==='idle'?'':tr(...(phaseNames[current.phase]||phaseNames.active));
- postScene({home:true,menu,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume})
+ const key=JSON.stringify([current.phase,current.hub.label,current.workspace?.name,studioRows.map(f=>f.name)]);
+ if(!menu&&key===menuKey)return;
+ menuKey=key;
+ postScene({home:true,menu,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume,project:current.workspace?.name||''})
 }
 function togglePage(show){
  inMenu=!show;
@@ -55,6 +59,7 @@ function paintPage(d){
   const dest=b.dataset.dest;
   b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&d.phase!=='idle')
  }
+ if(inMenu&&sceneReady)sendMenu(false);
  const folder=state==='folder'&&!!$('folder').value;
  $('prepare').hidden=state==='folder'&&!folder;
  fileOptions.hidden=!folder;
@@ -65,8 +70,8 @@ function paintPage(d){
   pushedApproval=true;gotoSection('setup')
  }else if(!d.hub?.pending?.length)pushedApproval=false;
  if(sceneReady&&!page.dataset.ready){
-  page.dataset.ready='1';sendMenu(d.phase!=='idle');
-  if(d.phase!=='idle'||d.hub?.pending?.length)togglePage(true)
+  page.dataset.ready='1';sendMenu(false);
+  if(d.phase!=='idle'||d.hub?.pending?.length){sectionName=d.hub?.pending?.length?'setup':'session';togglePage(true);drawHome(d)}
  }
  if(!inMenu&&d.phase==='idle'&&!pickerMode&&state==='folder')text('prepare',tr('Review files','Tinjau file'));
 }
@@ -334,6 +339,22 @@ select[hidden],#qpeoDialog[hidden]{display:none!important}
 
 """
 STYLE+=r"""
+#projectTask{width:100%;box-sizing:border-box;background:#fffdf6;border:1px solid #d4c7a8;border-radius:12px;padding:12px;color:var(--ink);font:inherit;resize:vertical;min-height:86px;margin-bottom:12px}
+#prepared label[for=projectTask]{display:block;font-size:15px;font-weight:800;margin:8px 0}
+#workspaceScope,#accessStatus,#handoffNote{font-size:14px;color:#27565b;line-height:1.4;overflow-wrap:anywhere}
+#workspaceScope,#accessStatus{background:#dcefe5;padding:10px 12px;border-radius:9px}
+#activePath,#selectedPath{overflow-wrap:anywhere}
+@media(min-width:600px) and (max-aspect-ratio:1/1){
+ main,main[data-screen=setup],main[data-screen=settings]{inset:30% max(5%,calc((100% - 700px)/2)) 3%;max-width:none;padding-inline:26px}
+ #pageName{font-size:28px}
+}
+@media(min-width:720px) and (min-aspect-ratio:1001/1000){
+ main,main[data-screen=setup],main[data-screen=settings]{inset:5% 51% 5% 3%;max-width:none;padding-inline:clamp(18px,2.5vw,35px)}
+ #pageName{font-size:clamp(23px,2.8vw,32px)}
+}
+@media(max-height:530px) and (min-aspect-ratio:1001/1000){
+ main,main[data-screen=setup],main[data-screen=settings]{inset:3% 47% 3% 2%;max-width:none;padding-inline:15px}
+}
 #menuFallback{display:flex;flex-wrap:wrap;gap:8px}#menuFallback button{font-size:14px}
 main:not([data-screen=setup]) #connectionHub,main:not([data-screen=settings]) .foot,
 #recent,#hubChat,#pickerCancel,#manualEntry:not([open])>*:not(summary){display:none!important}
@@ -409,6 +430,16 @@ $('pickFolder').onclick=browseExisting;
 $('savePrefs').before(fileOptions.querySelector('label[for=scope]'),$('scope'));
 $('readonly').closest('label').hidden=true;
 $('scope').required=true;
+const taskLabel=document.createElement('label'),taskField=document.createElement('textarea');
+taskField.id='projectTask';taskField.rows=3;taskField.maxLength=2400;
+taskField.placeholder=tr('e.g. Build a responsive game with touch controls…','mis. Buat game responsif dengan kontrol sentuh…');
+taskLabel.htmlFor=taskField.id;taskLabel.textContent=tr('What should the AI work on? (optional)','Apa yang ingin AI kerjakan? (opsional)');
+const intro=document.createElement('p');intro.id='workspaceScope';
+const access=document.createElement('p');access.id='accessStatus';
+const handoffNote=document.createElement('p');handoffNote.id='handoffNote';
+$('start').parentElement.before(intro,taskLabel,taskField);
+$('activePath').after(access);
+$('openNow').after(handoffNote);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
@@ -418,24 +449,33 @@ function drawHome(d){
  $('hubChat').hidden=true;
  $('hubConnect').hidden=!configured||(h.ready&&!h.oauth);
  $('hubStatus').hidden=!configured;
+ if(h.ready)text('hubStatus',tr('MCP URL is reachable. Pair or enable Qpeo in your AI app before starting.','URL MCP dapat dijangkau. Hubungkan atau aktifkan Qpeo di aplikasi AI sebelum mulai.'));
  if(configured&&!h.running&&!h.error&&!h.ready)text('hubStatus',tr('Connect to get your MCP URL.','Hubungkan untuk mendapatkan URL MCP.'));
  $('hubConnect').disabled=h.running&&!h.ready;
  if(!configured)accountBox.open=true;
  setupHint.hidden=configured;
- setupHint.textContent=tr('Open AI connection from Home to set up ngrok, then resume this project.','Buka Koneksi AI dari beranda untuk mengatur ngrok, lalu lanjutkan proyek.');
+ setupHint.textContent=tr('Set up ngrok in AI connection, then return to Current project.','Atur ngrok di Koneksi AI, lalu kembali ke Proyek saat ini.');
  $('start').hidden=!configured;
  $('hubStop').disabled=['connecting','active','stopping'].includes(d.phase);
- text('prepare',mode==='new'?(configured?tr('Create with ','Buat dengan ')+h.label:tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
- text('openNow',tr('Open ','Buka ')+h.label);
- $('openNow').hidden=h.provider==='custom';
- if(! $('openNow').hidden)$('openNow').href=$('hubChat').href;
+ const w=d.workspace;
+ if(w){
+  text('workspaceScope',h.label+' · '+w.file_count+' '+tr('selected files','file dipilih')+' · '+(w.readonly?tr('read only','baca saja'):tr('edits staged for review','edit masuk tinjauan')));
+  text('accessStatus',w.access?tr('Only this folder is available through '+h.label+'.','Hanya folder ini yang tersedia melalui '+h.label+'.'):'');
+ }
+ text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
+ text('openNow',h.provider==='custom'?tr('Copy project prompt','Salin prompt proyek'):tr('Copy prompt & open ','Salin prompt & buka ')+h.label);
+ $('openNow').hidden=d.phase!=='active';
+ $('openNow').href='qpeo://open-project';
+ text('handoffNote',h.provider==='gemini'?tr('Paste the copied prompt in a new chat. Select Qpeo with @ in Gemini.','Tempel prompt ke chat baru. Pilih Qpeo dengan @ di Gemini.'):h.provider==='custom'?tr('Paste into your MCP client.','Tempel ke klien MCP.'):tr('Paste the copied prompt in a new chat and enable the Qpeo connector.','Tempel prompt di chat baru dan aktifkan konektor Qpeo.'));
+ text('workHint',tr('Other chats using this connector can also reach this active folder. Return here to stop access and review changes.','Chat lain yang memakai konektor ini juga dapat mengakses folder aktif. Kembali ke sini untuk menghentikan akses dan meninjau perubahan.'));
+
  if(d.phase==='active'&&launchProject){
   launchProject=false;
   if(d.prefs.auto&&h.provider!=='custom'&&!document.hidden)$('openNow').click()
  }
  if(['review','complete','idle'].includes(d.phase))launchProject=false;
- if(d.phase==='active')text('workHint',tr('Return here to review changes before saving.','Kembali ke sini untuk meninjau perubahan sebelum menyimpan.'));
- if(d.phase==='prepared')text('start',tr('Activate for ','Aktifkan untuk ')+h.label);
+
+ if(d.phase==='prepared')text('start',tr('Start with ','Mulai dengan ')+h.label);
 }
 $('prepareForm').onsubmit=async e=>{
  e.preventDefault();if(!current||locked)return;
@@ -445,9 +485,9 @@ $('prepareForm').onsubmit=async e=>{
  const args={mode,scope:current.prefs.scope||64,readonly:!!current.prefs.readOnly};
  if(create)Object.assign(args,{name:$('name').value.trim(),parent:$('parent').value,share:[]});
  else Object.assign(args,{path:$('folder').value,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)});
- if(await act('prepare',args)&&create&&current.device.configured&&current.phase==='prepared'&&!current.files.length)await runProject()
+ if(await act('prepare',args))taskField.value=''
 };
-async function runProject(){launchProject=true;if(!await act('start'))launchProject=false}
+async function runProject(){launchProject=true;if(!await act('start',{task:taskField.value}))launchProject=false}
 $('start').onclick=runProject;
 
 """
@@ -639,4 +679,4 @@ def home(s,language):
       if(!item.permission_needed||pickerMode==='new')continue;
       item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.20.0')
+    return s.replace('Qpeo __VERSION__','Qpeo 0.21.0')

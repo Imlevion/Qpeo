@@ -2,7 +2,10 @@
 import http.server, threading, tempfile, subprocess, shutil, time
 from pathlib import Path
 
-def check():
+def check(size=None):
+    if size is None:
+        for viewport in ("420,900","800,1200","1200,800"):check(viewport)
+        return
     chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable')
     if not chrome:
         print("Studio browser test skipped: Chrome unavailable")
@@ -17,6 +20,10 @@ def check():
     setTimeout(()=>{document.querySelector('#new button').click()},1700);
     addEventListener('message',e=>{
       if(e.source!==parent)return;
+      if(e.data?.check==='busy'){
+        if(!document.body.classList.contains('busyProject')||!$('currentInfo').textContent.includes('Moon')||!all('#new button')[1].disabled||$('recover').getBoundingClientRect().width===0||$('recent').getBoundingClientRect().width===0)throw Error('Confusing current project state');
+        parent.postMessage({busyOk:true},'*')
+      }
       if(e.data?.check==='folder')document.querySelector('#new [data-preset="2"]').click();
       if(e.data?.check==='setup')document.querySelector('#new [data-preset="3"]').click();
       if(e.data?.check==='settings')$('recover').click()
@@ -32,7 +39,10 @@ def check():
     function hit(sel){
       const el=document.querySelector(sel);
       if(!el)throw Error('missing '+sel);
-      const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);
+      let b=el.getBoundingClientRect();
+      if(b.width>0&&(b.y<90||b.bottom>innerHeight-12))el.scrollIntoView({block:'center',inline:'nearest'});
+      b=el.getBoundingClientRect();
+      const x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);
       if(b.width<30||b.height<25||!top||!el.contains(top)||el.disabled||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))
         throw Error('not tappable '+sel+' at '+Math.round(x)+','+Math.round(y)+' top '+top?.tagName+' '+top?.id);
       return el
@@ -44,6 +54,7 @@ def check():
       if(e.origin!=='null')return;
       if(e.data.err)return report(e.data.err);
       if(e.data.played){played++;return}
+      if(e.data.busyOk){window.busyVerified=true;return}
       const a=e.data.action;
       if(a==='ready'){
         if(sessionStorage.getItem('replay')){
@@ -68,6 +79,16 @@ def check():
       if(a==='new'){
         await sleep(600);
         hit('#name');hit('#pickParent');hit('#prepare');
+        const original=current;
+        const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
+        render(fake);await sleep(350);
+        hit('#projectTask');hit('#start');
+        studio();await sleep(280);
+        document.getElementById('studio').contentWindow.postMessage({check:'busy'},'*');
+        await sleep(350);
+        if(!window.busyVerified)throw Error('Current project not verified');
+        render(original);gotoSection('new');await sleep(400);
+
         exclude('#gear','#hubProviderPicker','#langPicker','#exit','#pickFolder','#phoneFolder','#accountBox','#scope');
         await next('folder')
       }
@@ -150,13 +171,13 @@ def check():
             self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     with http.server.ThreadingHTTPServer(('127.0.0.1',0),H) as server,tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size=420,900','--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             until=time.monotonic()+40
             while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
             assert events==['ready','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]
-            print('Studio: PASS (sandboxed Chrome, portrait, visible hit targets, touch slide, distinct new/folder/AI/settings controls, provider, language, SFX, confirm cancel, back, save replay)')
+            print('Studio: PASS (sandboxed Chrome, '+size+', visible hit targets, touch slide, distinct new/folder/AI/settings controls, provider, language, SFX, confirm cancel, back, save replay)')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)
             server.shutdown()

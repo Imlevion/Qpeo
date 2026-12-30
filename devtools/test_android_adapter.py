@@ -111,13 +111,25 @@ with tempfile.TemporaryDirectory() as d:
         raise AssertionError("Panel state did not settle")
     call("hub_connect")
     first=wait_for(lambda d:d["hub"]["ready"])["hub"]
+    session_ids=set()
     for name in ("Hub First","Hub Second"):
         call("prepare",mode="new",name=name,parent="~/Projects")
-        call("start")
+        try:app.project_handoff();raise AssertionError("Prompt before activation")
+        except RuntimeError:pass
+        call("start",task="Implement touch controls")
         active=wait_for(lambda d:d["phase"]=="active")
         assert active["hub"]["url"]==first["url"] and active["hub"]["key"]==first["key"]
+        w=active["workspace"]
+        assert w["name"]==name and w["access"] and w["id"] not in session_ids
+        session_ids.add(w["id"])
+        handoff=json.loads(app.project_handoff())
+        assert handoff["provider"]=="claude" and name in handoff["prompt"] and w["id"] in handoff["prompt"] and "Implement touch controls" in handoff["prompt"]
+        assert first["key"] not in handoff["prompt"] and str(base) not in handoff["prompt"]
+        assert app._panel.project.workspace_id==w["id"] and w["id"] in app._panel.project.instructions
         call("stop")
         wait_for(lambda d:d["phase"]=="review")
+        try:app.project_handoff();raise AssertionError("Prompt after stopping")
+        except RuntimeError:pass
         call("discard")
     other=call("hub_select",provider="gemini")["hub"]
     assert urllib.parse.urlsplit(other["url"]).netloc==urllib.parse.urlsplit(first["url"]).netloc

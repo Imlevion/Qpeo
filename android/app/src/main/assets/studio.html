@@ -237,7 +237,19 @@ html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit)
 #list,#note,#objects,#rails{transition:opacity .21s ease}
 .sheet :is(#list,#note,#repeat,#objects,#rails,#edition,#plane,#skip){visibility:hidden!important;opacity:0!important}
 .sheet #sound{visibility:hidden}
-.busyProject :is(#recent,#shortcuts){display:none}
+#new .row:disabled,#recent .row:disabled{opacity:.43;cursor:default}
+#currentInfo{font-size:clamp(11px,1.55vh,15px);color:#80522d;margin:0;padding:5px 1px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:600px) and (max-aspect-ratio:1/1){
+ #note{left:max(4%,calc((100% - 780px)/2));width:min(92%,780px)}
+ #list{left:max(9%,calc((100% - 680px)/2));width:min(82%,680px);max-width:680px}
+ #new .row{font-size:clamp(20px,2.65vh,28px);height:clamp(46px,5.25vh,64px)}
+ #recent .row{font-size:clamp(17px,2vh,22px)}
+}
+@media(min-width:600px) and (min-aspect-ratio:1001/1000){
+ #new .row{font-size:clamp(16px,2.1vw,27px);min-height:40px}
+ #recent .row{font-size:clamp(13px,1.6vw,19px);min-height:35px}
+}
+
 #new .row.chosen{background:#ffbf2850;border-radius:8px}
 #new .row.chosen span{transform:translateX(6px)}
 @media(max-aspect-ratio:1/1){#note{top:53%;height:44%}#list{top:55.2%;max-height:40.4%}#new .row{height:min(5.25vh,12vw)}}
@@ -251,7 +263,7 @@ html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit)
 <main id="panel" inert><div id="edition"><svg viewBox="0 0 36 28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2"><path fill="#ffbf27" d="M6 17a11 11 0 0 1 22 0"/><path d="M2 17q4 -3 8 0t8 0t8 0t8 0 M7 22q4 -3 8 0t8 0t7 -.6"/></svg>Qpeo</div>
  <button id="repeat" aria-label="Replay intro" title="Replay intro"><svg viewBox="0 0 24 24"><path d="M4 5v5h5M4 10a8.5 8.5 0 1 1 1 7"/><path d="m11 9 4 3-4 3z"/></svg><span>Replay intro</span></button><div id="hero"></div>
  <div id="list">
-  <div class="cols"><section id="new" aria-label="Workspace"><h2>Workspace</h2></section><section id="recent"><h2>Recent Projects</h2><p id="empty">No projects yet.</p><div id="recentRows"></div></section></div>
+  <div class="cols"><section id="new" aria-label="Workspace"><h2>Workspace</h2><p id="currentInfo" hidden></p></section><section id="recent"><h2>Recent Projects</h2><p id="empty">No projects yet.</p><div id="recentRows"></div></section></div>
   <footer id="shortcuts"><h2>Quick Access</h2>
    <button id="recover"><svg viewBox="0 0 24 24"><path d="M3 7h7m4 0h7M3 17h10m4 0h4M10 4v6m7 4v6"/></svg><span>Settings</span></button>
    
@@ -1783,10 +1795,11 @@ function clearLens(){
  $('links').style.opacity='';$('list').style.boxShadow='';
 }
 function activate(item,source,point){
- if(phase!=='menu'||onSheet)return;
+ if(phase!=='menu'||onSheet||source?.disabled)return;
  if(item.kind==='new'){
   const busy=document.body.classList.contains('busyProject');
-  item={...item,name:source?.title||item.name,kind:busy?({0:'resume',2:'setup',3:'settings'})[item.preset]:'new'};
+  if(source?.disabled)return;
+  item={...item,name:source?.title||item.name,kind:busy&&item.preset===0?'resume':'new'};
  }
  wake();choice=item;selected=item.preset;hover=-1;drag=null;scanCue=0;
  const ticket=++run;
@@ -1995,7 +2008,7 @@ addEventListener('message',e=>{
  if(e.data?.cmd==='sheet'){goMenu();sheet(true);return}
  if(!e.data?.home)return;
  const d=e.data;
- setRecent(d.names.map((name,id)=>({name,id,preset:[0,2,3][id%3]})));
+ if(JSON.stringify(d.names)!==JSON.stringify(shelf.map(f=>f.name)))setRecent(d.names.map((name,id)=>({name,id,preset:[0,2,3][id%3]})));
  $('new').querySelector('h2').textContent='Qpeo · '+d.provider;
  all('#new button span').forEach((el,i)=>el.textContent=NEW_LIST[i].name);
  if(d.id){
@@ -2010,10 +2023,14 @@ addEventListener('message',e=>{
  document.body.classList.toggle('busyProject',!!d.resume);
  if(d.resume){
   $('new').querySelector('h2').textContent=d.provider+' · '+d.resume;
-  all('#new button span').forEach((el,i)=>el.textContent=(d.id?['Lanjutkan','Koneksi AI','Pengaturan']:['Resume project','AI connection','Settings'])[i])
+  all('#new button span')[0].textContent=d.id?'Proyek saat ini':'Current project';
  }
+ $('currentInfo').hidden=!d.resume;
+ $('currentInfo').textContent=d.resume?(d.project+' · '+d.resume+(d.id?' · Selesaikan untuk mengganti':' · Finish to switch')):'';
+ all('#new button')[1].disabled=!!d.resume;
+ all('#recent button').forEach(b=>b.disabled=!!d.resume);
  all('#new button').forEach((b,i)=>{
-  const icon=d.resume?['clock','nodes','preferences'][i]:NEW_LIST[i].icon;
+  const icon=d.resume?['clock','folder','nodes'][i]:NEW_LIST[i].icon;
   b.title=b.querySelector('span').textContent;
   b.querySelector('svg').innerHTML=ICONS[icon];
  });

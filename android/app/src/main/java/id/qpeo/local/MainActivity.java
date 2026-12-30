@@ -151,6 +151,25 @@ public class MainActivity extends Activity {
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
             return true;
         }
+        if ("qpeo://open-project".equals(u.toString()) && loaded!=null) {
+            try {
+                JSONObject data=new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("project_handoff").toString());
+                String provider=data.getString("provider"),prompt=data.getString("prompt");
+                ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                ClipData clip=ClipData.newPlainText("Qpeo project prompt",prompt);
+                if(Build.VERSION.SDK_INT>=33){
+                    PersistableBundle extras=new PersistableBundle();
+                    extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
+                    clip.getDescription().setExtras(extras);
+                }
+                clipboard.setPrimaryClip(clip);
+                String url="claude".equals(provider)?"https://claude.ai/new":"chatgpt".equals(provider)?"https://chatgpt.com/":"gemini".equals(provider)?"https://gemini.google.com/app":null;
+                Toast.makeText(this,"Project prompt copied. Paste in a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
+                if(url!=null) startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+            }catch(ActivityNotFoundException ex){Toast.makeText(this,"Prompt copied. Open your AI app manually.",Toast.LENGTH_LONG).show();}
+            catch(Exception ex){Toast.makeText(this,"Activate your project before opening AI.",Toast.LENGTH_LONG).show();}
+            return true;
+        }
         if ("qpeo://account".equals(u.toString()) && loaded!=null) {
             try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://dashboard.ngrok.com/get-started/your-authtoken"))); }
             catch(ActivityNotFoundException ex){Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show();}

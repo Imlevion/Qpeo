@@ -172,7 +172,7 @@ def make_panel(runtime):
         def __init__(self):
             super().__init__()
             self.bridge=None
-            self.external_rows=[]
+            self.external_rows=[];self.task="";self.recent_cache=[]
             def probe(url,method,token,body):
                 from java import jclass
                 result=json.loads(str(jclass("id.qpeo.local.PublicProbe").request(url,method,token or "",body or "")))
@@ -195,6 +195,12 @@ def make_panel(runtime):
             d["device"]=device();d["prefs"]=self.prefs
             d["hub"]=self.hub.status(self.selected_provider)
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
+            if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
+            else:d["recent"]=[dict(row) for row in self.recent_cache]
+            if self.project:
+                d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
+                    "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
+                    "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
             for row in d.get("recent",[]):
                 if row["path"] in _links:row["name"]=_links[row["path"]]["label"]
             return d
@@ -221,6 +227,10 @@ def make_panel(runtime):
                     self.bridge=None
                     raise runtime.Fail("Folder HP tidak dapat dibaca: "+str(ex)[:150]) from ex
             super().prepare(a)
+            self.task=""
+            self.project.workspace_id=__import__("secrets").token_hex(4)
+            label=_links.get(str(self.folder),{}).get("label",self.folder.name)
+            self.project.instructions+=" Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
@@ -259,6 +269,11 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="start":
+                    if self.phase!="prepared":raise runtime.Fail("Choose a project first")
+                    task=a.get("task","")
+                    if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Task must be at most 2400 characters")
+                    self.task=task.strip()
                 if name=="settings":
                     lang=a.get("language")
                     if lang not in ("en","id") or any(type(a.get(k)) is not bool for k in ("auto","readOnly")):raise runtime.Fail("Invalid settings")
@@ -384,3 +399,19 @@ def connection_value(kind):
         status=_panel.hub.status(_panel.selected_provider)
         if kind not in ("url","key") or not status.get("ready"):raise RuntimeError("Koneksi belum siap")
         return status[kind]
+
+def project_handoff():
+    """Only the Android UI can ask for this; never a remote MCP tool."""
+    if not _panel:raise RuntimeError("Activate a project first")
+    with _panel.lock:
+        d=_panel.status();w=d.get("workspace",{})
+        if not w.get("access"):raise RuntimeError("Activate a project first")
+        name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
+        prompt="Work with my Qpeo workspace "+json.dumps(name,ensure_ascii=False)+" (session "+w["id"]+")."
+        prompt+=" Use the Qpeo connected app to inspect the active workspace first. Confirm the workspace and files before starting; stop if the workspace does not match."
+        if w["readonly"]:
+            prompt+=" This session is read-only. Analyze and suggest changes without editing."
+        else:
+            prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
+        prompt+="\n\n"+(_panel.task or ("Help me plan and build this project. Ask what I want to create if the folder is empty." if not w["file_count"] else "Review the project structure, explain how to run it, and ask what I want to change."))
+        return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
