@@ -7,16 +7,23 @@ permissions:
   contents: read
 jobs:
   local-linux:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install actual virtual display and system Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender
+          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender proot
       - name: Native transport and actual display tests
         run: QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
+      - name: ARM64 Linux PRoot compatibility (not Android)
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: QPEO_REQUIRE_DISPLAY=1 proot -R / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
       - name: Existing runtime regression tests
         run: |
           /usr/bin/python3 devtools/test_local_runtime.py
