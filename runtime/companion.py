@@ -107,12 +107,25 @@ class Session:
             if any(type(x) is not int or not 320<=x<=900 for x in (width,height)):raise ValueError("Invalid dimensions")
             self.authority=self.root/"xauthority";self.authority.touch(mode=0o600);cookie=secrets.token_hex(16)
             subprocess.run(["xauth","-f",str(self.authority),"add",":0",".",cookie],check=True,capture_output=True,timeout=3)
-            read,write=os.pipe();self.display=subprocess.Popen(["Xvfb","-displayfd",str(write),"-screen","0",f"{width}x{height}x24","-nolisten","tcp","-auth",str(self.authority)],pass_fds=(write,),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True);os.close(write)
+            read,write=os.pipe()
+            display_log=self.root/"xvfb.log"
+            try:
+                with display_log.open("wb") as diagnostic:
+                    self.display=subprocess.Popen(["Xvfb","-displayfd",str(write),"-screen","0",f"{width}x{height}x24","-nolisten","tcp","-auth",str(self.authority)],pass_fds=(write,),stdout=subprocess.DEVNULL,stderr=diagnostic,start_new_session=True)
+            except BaseException:
+                os.close(read)
+                raise
+            finally:os.close(write)
+            def display_error(reason):
+                with display_log.open("rb") as f:
+                    f.seek(max(0,display_log.stat().st_size-400))
+                    details=f.read(400).decode("utf-8","replace").strip()
+                return ValueError(reason+(": "+details if details else ""))
             try:
                 import select
-                if not select.select([read],[],[],8)[0]:raise ValueError("Virtual display startup timed out")
+                if not select.select([read],[],[],12)[0]:raise display_error("Virtual display startup timed out")
                 n=os.read(read,16).decode().strip()
-                if not n.isdigit():raise ValueError("Virtual display unavailable")
+                if not n.isdigit():raise display_error("Virtual display unavailable")
             finally:os.close(read)
             self.display_name=":"+n;self.width=width;self.height=height
             subprocess.run(["xauth","-f",str(self.authority),"add",self.display_name,".",cookie],check=True,capture_output=True,timeout=3)

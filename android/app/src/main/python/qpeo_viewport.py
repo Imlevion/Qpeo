@@ -17,6 +17,9 @@ class Viewport:
     def _call(self,op,**args):
         if not self.request:raise ValueError("Viewport adapter unavailable on this device.")
         try:r=self.request({"op":op,"workspace":self.runtime.workspace,**args})
+        except ValueError as exc:
+            if self.engine=="native":raise ValueError(str(exc)[:180]) from None
+            raise ValueError("Android viewport adapter failed.") from None
         except Exception:raise ValueError("Android viewport adapter failed.") from None
         if not isinstance(r,dict):raise ValueError("Invalid viewport reply.")
         if r.get("error"):raise ValueError(str(r["error"])[:180])
