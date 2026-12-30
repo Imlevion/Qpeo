@@ -479,7 +479,7 @@ function runtimeControl(id){
  btn.onclick=async()=>{
    if(!current?.runtime)return;
    const enable=!current.runtime.enabled||current.runtime.mode!=='local';
-   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally on your phone? Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal di HP? Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
+   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally, use eligible local game assets, and open, observe and test an isolated project viewport on demand? It cannot view other apps. Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal, menggunakan aset game lokal yang memenuhi syarat, dan membuka, melihat, serta menguji viewport proyek saat dibutuhkan? AI tidak dapat melihat aplikasi lain. Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
    await act('runtime_enable',{enable,mode:'local',confirm:enable});
  };
  const cloud=document.createElement('button');cloud.id=id+'Cloud';cloud.type='button';cloud.className='wide secondary';

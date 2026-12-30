@@ -199,6 +199,11 @@ def local_runtime_request(body):
     from java import jclass
     return json.loads(str(jclass("id.qpeo.local.LocalRuntimeHost").request(_context,json.dumps(body,ensure_ascii=False,separators=(",",":")))))
 
+def viewport_request(body):
+    if _context is None:raise RuntimeError("Android viewport unavailable.")
+    from java import jclass
+    return json.loads(str(jclass("id.qpeo.local.LiveViewport").request(_context,json.dumps(body,ensure_ascii=False,separators=(",",":")))))
+
 def make_panel(runtime):
     from qpeo_hub import Hub, PROVIDERS
     class AndroidPanel(runtime.LocalPanel):
@@ -267,8 +272,9 @@ def make_panel(runtime):
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
+            from qpeo_assets import AssetResolver
             self.project.runtime_bridge=RuntimeManager(
-                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard),
+                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir())),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
@@ -469,7 +475,7 @@ def project_handoff():
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
         if d.get("runtime",{}).get("enabled"):
             if d["runtime"].get("mode")=="local":
-                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. No native shell, bpy, Godot engine, or automatic cloud fallback. Keep persistent source edits via Qpeo."
+                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual web/game tasks only, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. The preview does not support native bpy/Godot yet. No native shell or automatic cloud fallback. Keep persistent source edits via Qpeo."
             else:
                 prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
         if getattr(_panel,"previous_provider",None):
@@ -533,6 +539,13 @@ def visual_runtime_frame(expected):
         p=_visual_project(expected)
         bridge=p.runtime_bridge
         with bridge.lock:
+            if bridge.enabled and bridge.active is bridge.local and bridge.local.viewport.revision is not None:
+                try:
+                    frame=bridge.local.viewport.operation("viewport_observe",{})
+                    if len(frame["content"])==2:
+                        meta=json.loads(frame["content"][0]["text"])
+                        return json.dumps({"data":frame["content"][1]["data"],"live":True,"sequence":meta.get("sequence",0),"stale":False,"path":meta.get("entry","viewport")})
+                except ValueError:pass
             if not bridge.enabled or not bridge.frame:raise RuntimeError("No runtime render available yet")
             content=bridge.frame["content"]
             meta=json.loads(content[0]["text"])

@@ -14,6 +14,7 @@ import java.util.*;
 /** Exactly one user-granted local document tree; no broad storage access. */
 public final class SafFolder {
     private final ContentResolver resolver;
+    private final File cache;
     private final Uri tree;
     private final String root;
     private static final String[] COLS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE};
@@ -23,7 +24,7 @@ public final class SafFolder {
                 !DocumentsContract.isTreeUri(tree)) throw new IllegalArgumentException("Pilih folder penyimpanan lokal HP");
         root=DocumentsContract.getTreeDocumentId(tree);
         if(root.endsWith(":")||root.matches("(?i)^[^:]+:Android(?:/.*)?$")) throw new IllegalArgumentException("Pilih folder proyek tertentu, bukan root atau folder Android");
-        resolver=context.getContentResolver();
+        resolver=context.getContentResolver();cache=context.getCacheDir();
         boolean granted=false;
         for(UriPermission p:resolver.getPersistedUriPermissions())
             if(p.getUri().equals(tree)&&p.isReadPermission()&&p.isWritePermission()) granted=true;
@@ -97,6 +98,19 @@ public final class SafFolder {
     }
     public String read(String path)throws Exception{
         Entry e=file(path);return e==null?null:Base64.encodeToString(readEntry(e),Base64.NO_WRAP);
+    }
+    /** Copy a specifically selected project asset into Qpeo's private ephemeral viewport cache. */
+    public void copyAsset(String path,String output,int limit)throws Exception{
+        if(limit<1||limit>16*1024*1024)throw new IOException("Invalid asset limit");
+        File dest=new File(output).getCanonicalFile(),cacheDir=cache.getCanonicalFile();
+        String prefix=cacheDir.getPath()+File.separator+"qpeo-viewport-assets-";
+        if(!dest.getPath().startsWith(prefix)||dest.exists()||!dest.getParentFile().isDirectory())throw new IOException("Invalid asset destination");
+        Entry e=file(path);if(e==null||e.dir())throw new IOException("Asset not found");
+        try(InputStream in=resolver.openInputStream(doc(e.id));OutputStream out=new FileOutputStream(dest)){
+            if(in==null)throw new IOException("Asset not readable");
+            byte[] b=new byte[65536];int n,total=0;
+            while((n=in.read(b))!=-1){total+=n;if(total>limit)throw new IOException("Asset exceeds budget");out.write(b,0,n);}
+        }catch(Exception ex){dest.delete();throw ex;}
     }
     public void write(String path,String encoded,String expected)throws Exception{
         // Before modifying, compare the exact expected revision again.

@@ -33,7 +33,7 @@ public final class PreviewActivity extends Activity {
     private volatile String workspace=null,provider="";
     private String entry=null;
     private int revision=-1,rendered=-1,importedRevision=-1;
-    private boolean stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,polling=false;
+    private boolean stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,liveMode=false,polling=false;
     private Object python(String name,Object...args) {
         return Python.getInstance().getModule("qpeo_android").callAttr(name,args);
     }
@@ -60,7 +60,7 @@ public final class PreviewActivity extends Activity {
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh);
         root.addView(top);
-        runtimeFrame=button("Runtime frame",this::showRuntimeFrame);
+        runtimeFrame=button("Runtime / interactive viewport",this::showRuntimeFrame);
         root.addView(runtimeFrame,new LinearLayout.LayoutParams(-1,dp(44)));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");root.addView(status);
         stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
@@ -177,6 +177,7 @@ public final class PreviewActivity extends Activity {
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }
+                    if(runtimeMode&&liveMode&&!busy)showRuntimeFrame();
                     ui.postDelayed(this,1600);
                 });
             }catch(Exception ex){ui.post(()->{polling=false;if(!stopped){workspace=null;loading=true;autoShare.setChecked(false);status.setText("Workspace closed. Return to Qpeo.");updateButtons();web.stopLoading();}});}
@@ -212,20 +213,21 @@ public final class PreviewActivity extends Activity {
         if(workspace==null||busy)return;
         final String id=workspace;busy=true;updateButtons();autoShare.setChecked(false);
         io.execute(()->{
-            Bitmap bmp=null;String description="No runtime frame yet. Ask the AI to run a renderer and request runtime_preview.";
+            Bitmap bmp=null;boolean live=false;String description="No runtime frame yet. Ask the AI to open an interactive viewport or run a renderer.";
             try{
                 JSONObject result=new JSONObject(python("visual_runtime_frame",id).toString());
                 byte[] jpg=android.util.Base64.decode(result.getString("data"),android.util.Base64.DEFAULT);
                 bmp=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
-                description="External runtime · "+result.getString("path")+(result.optBoolean("stale")?" · source changed":"");
+                live=result.optBoolean("live");description=(live?"Interactive project viewport · frame "+result.optInt("sequence")+" · ":"Runtime render · ")+result.getString("path")+(result.optBoolean("stale")?" · source changed":"");
             }catch(Exception ex){}
-            final Bitmap frame=bmp;final String message=description;
+            final Bitmap frame=bmp;final String message=description;final boolean isLive=live;
             ui.post(()->{
                 busy=false;if(isDestroyed()||!Objects.equals(id,workspace)){if(frame!=null)frame.recycle();return;}
                 if(frame!=null){
-                    releaseImport();imported=frame;runtimeMode=true;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
+                    releaseImport();imported=frame;runtimeMode=true;liveMode=isLive;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
                     image.setImageBitmap(frame);image.setVisibility(View.VISIBLE);
                 }
+                if(frame==null&&liveMode){liveMode=false;releaseImport();}
                 status.setText(message);updateButtons();
             });
         });

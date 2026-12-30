@@ -13,3 +13,4 @@ auth.json
 
 # Generated pinned local runtime assets
 /android/app/src/main/assets/localruntime/pyodide/
+/android/app/src/main/assets/viewport-libs/three/

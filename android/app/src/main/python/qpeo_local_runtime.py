@@ -1,16 +1,19 @@
 """Local-first runtime manager. Local scripts execute in a WebView Worker, not the app UID."""
 import base64,hashlib,json,re,secrets,threading,time
 from qpeo_external import ExternalRuntime,valid_render_path,MAX_JOBS,MAX_SCRIPT
+from qpeo_viewport import Viewport
 
 class LocalRuntime(ExternalRuntime):
-    def __init__(self,project,request,configured,secret_guard):
+    def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None):
         super().__init__(project,request,configured,secret_guard)
+        self.viewport=Viewport(self,viewport_request,assets)
     def status(self):
-        return {**super().status(),"mode":"local","engines":["python","javascript"],"cloud_compute":False}
+        return {**super().status(),"mode":"local","engines":["python","javascript"],"cloud_compute":False,"viewport_adapters":["webview"] if self.viewport.request else [],"viewport_on_demand":True}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
         super().enable(value)
     def close(self):
+        self.viewport.close()
         super().close()
         try:self.request({"op":"close","workspace":self.workspace})
         except Exception:pass
@@ -30,6 +33,8 @@ class LocalRuntime(ExternalRuntime):
         return script,seconds,engine,packages,frame
     def operation(self,name,args):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
+        if name.startswith("viewport_"):
+            with self.lock:return self.viewport.operation(name,args)
         if name!="runtime_run":return super().operation(name,args)
         with self.lock:
             if not self.enabled:raise ValueError("Enable local runtime for this project in Qpeo.")
@@ -80,6 +85,7 @@ class LocalRuntime(ExternalRuntime):
 class RuntimeManager:
     def __init__(self,local,cloud):
         self.local=local;self.cloud=cloud;self.active=local
+        self.viewport_capable=bool(local.viewport.request)
     @property
     def frame(self):return self.active.frame
     @property
@@ -98,5 +104,6 @@ class RuntimeManager:
     def close(self):self.local.close();self.cloud.close()
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())
+        if name.startswith("viewport_") and self.active is not self.local:raise ValueError("Interactive viewport requires local runtime.")
         # No implicit cloud fallback; user must explicitly select cloud in the app.
         return self.active.operation(name,args)

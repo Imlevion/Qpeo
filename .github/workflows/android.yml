@@ -38,6 +38,7 @@ jobs:
           python devtools/test_account_relay.py
           python devtools/test_external_runtime.py
           python devtools/test_local_runtime.py
+          python devtools/test_live_viewport.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,6 +46,7 @@ jobs:
         run: |
           node devtools/test_local_worker.cjs
           bash android/build-local-runtime.sh
+          bash android/build-web-engine.sh
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
@@ -60,6 +62,7 @@ jobs:
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -l "$apk" | grep 'lib/arm64-v8a/libqpeorelay.so'
           unzip -l "$apk" | grep 'assets/localruntime/pyodide/pyodide.asm.wasm'
+          unzip -l "$apk" | grep 'assets/viewport-libs/three/build/three.module.js'
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > APKINFO.txt
           grep "package: name='id.qpeo.app'" APKINFO.txt
@@ -77,3 +80,37 @@ jobs:
             APKINFO.txt
             SHA256SUMS
           if-no-files-found: error
+  viewport-device-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bundle same Three.js engine for emulator
+        run: bash android/build-web-engine.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real Android WebView compositor and touch/asset smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: cd android && gradle --no-daemon -Pandroid.useAndroidX=true :viewport-smoke:connectedDebugAndroidTest

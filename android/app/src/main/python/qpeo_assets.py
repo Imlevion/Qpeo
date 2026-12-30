@@ -1,0 +1,79 @@
+"""Local-only game asset inventory and snapshot; no raw asset bytes through MCP."""
+import os,re,stat,tempfile,shutil
+from pathlib import Path
+import json
+
+ASSET_EXTS={".png",".jpg",".jpeg",".webp",".ktx2",".glb",".bin",".wav",".ogg",".mp3",".woff",".woff2",".wasm"}
+SKIP={".git","node_modules","__pycache__","venv","dist","build","vendor","site-packages","target","coverage"}
+MAX_ASSET=16*1024*1024
+MAX_TOTAL=64*1024*1024
+MAX_COUNT=128
+
+def safe_part(x):return bool(x and x.isprintable() and not x.startswith(".") and x not in SKIP and "/" not in x and "\\" not in x and not re.search(r"(?i)(credential|secret|password|token|private[_-]?key|auth\.json)",x))
+def valid_asset(p):
+    return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and Path(p).suffix.lower() in ASSET_EXTS
+
+class AssetResolver:
+    def __init__(self,root,bridge=None,cache=None):
+        self.root=Path(root).resolve();self.bridge=bridge;self.cache=cache
+    def inventory(self):
+        rows=[];count=0;truncated=False
+        stack=[("",0)]
+        while stack:
+            prefix,depth=stack.pop()
+            if depth>20:continue
+            if self.bridge is not None:
+                entries=json.loads(str(self.bridge.list(prefix)))
+            else:
+                with os.scandir(self.root/prefix) as it:
+                    entries=[]
+                    for e in it:
+                        if not safe_part(e.name) or e.is_symlink():continue
+                        st=e.stat(follow_symlinks=False)
+                        if stat.S_ISREG(st.st_mode) and st.st_nlink!=1:continue
+                        if not stat.S_ISDIR(st.st_mode) and not stat.S_ISREG(st.st_mode):continue
+                        entries.append({"name":e.name,"dir":stat.S_ISDIR(st.st_mode),"size":st.st_size})
+            for item in entries:
+                count+=1
+                if count>10000 or len(rows)>=MAX_COUNT:truncated=True;return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
+                name=item["name"]
+                if not isinstance(name,str) or not safe_part(name):continue
+                p=prefix+"/"+name if prefix else name
+                if len(p)>240:continue
+                if item["dir"]:stack.append((p,depth+1));continue
+                size=item["size"]
+                if valid_asset(p) and type(size) is int and 0<size<=MAX_ASSET:rows.append({"path":p,"bytes":size})
+        return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
+    def snapshot(self,paths):
+        if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local game asset paths.")
+        if not paths:return None,[]
+        allowed={r["path"]:r["bytes"] for r in self.inventory()["assets"]}
+        if any(p not in allowed for p in paths):raise ValueError("Asset not in local inventory.")
+        if sum(allowed[p] for p in paths)>MAX_TOTAL:raise ValueError("Local asset budget exceeds 64 MiB.")
+        temp=tempfile.TemporaryDirectory(prefix="qpeo-viewport-assets-",dir=self.cache)
+        try:
+            total=0
+            for p in paths:
+                dest=Path(temp.name)/p;dest.parent.mkdir(parents=True,exist_ok=True)
+                if self.bridge is not None:
+                    self.bridge.copyAsset(p,str(dest),min(MAX_ASSET,MAX_TOTAL-total))
+                else:
+                    source=self.root/p
+                    if source.resolve()!=source or not source.is_file():raise ValueError("Linked or missing asset.")
+                    fd=os.open(source,os.O_RDONLY|os.O_NOFOLLOW)
+                    with os.fdopen(fd,"rb") as f,dest.open("xb") as out:
+                        s=os.fstat(f.fileno())
+                        if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_size>min(MAX_ASSET,MAX_TOTAL-total):raise ValueError("Asset changed or exceeded limits.")
+                        copied=0
+                        while True:
+                            block=f.read(65536)
+                            if not block:break
+                            copied+=len(block)
+                            if copied>min(MAX_ASSET,MAX_TOTAL-total):raise ValueError("Asset exceeds budget.")
+                            out.write(block)
+                actual=dest.stat().st_size
+                if not 0<actual<=MAX_ASSET or total+actual>MAX_TOTAL:raise ValueError("Asset exceeds budget.")
+                total+=actual
+            return temp,paths
+        except Exception:
+            temp.cleanup();raise

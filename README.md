@@ -2,7 +2,11 @@
 
 **A local-first AI development workspace for Android.** Qpeo connects supported AI chats to a selected project folder through one reusable MCP connection, with staged edits, review before save, and visual feedback from real rendering code. It is not a model, a cloud IDE, or a separate MCP server for every third-party library.
 
-**Current Android source: 0.25.0** · Universal runtime: 0.13.3. Local execution is now the default runtime choice; device and provider interoperability must be tested separately from offline protocol checks.
+**Current Android experimental source: 0.26.0** · Universal runtime: 0.13.3. Local execution is the default runtime choice; device and provider interoperability must be tested separately from offline protocol checks.
+
+## Game development direction
+
+Qpeo now has an experimental on-demand interactive visual adapter: a persistent, private Android virtual display for the selected project, repeated actual frames, page/scene telemetry, scoped input and local binary asset selection. Three.js r178 and official addons are bundled for offline imports. No viewport for nonvisual tasks. The model still consumes requested images and structured metadata via MCP, not a continuous video stream. See [game development architecture and test gates](docs/game-development-runtime.md). Godot/Blender native adapters and binary artifact persistence are not supported yet.
 
 ## What Qpeo does
 
@@ -106,6 +110,7 @@ python devtools/check.py
 python devtools/test_android_adapter.py
 python devtools/test_connection_hub.py
 python devtools/test_local_runtime.py
+python devtools/test_live_viewport.py
 node devtools/test_local_worker.cjs
 python qpeo-universal.py --help
 ```

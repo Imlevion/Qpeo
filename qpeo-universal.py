@@ -1514,16 +1514,21 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'runtime_capable',False) or hasattr(self.trial,'runtime_bridge'):
                 names.extend(['runtime_status','runtime_run','runtime_poll','runtime_preview','runtime_cancel'])
                 props.update(script=st('Python or JavaScript on-device; Bash only in explicitly selected cloud mode'),seconds=num(10,900,120),job=st('Runtime job ID'),engine={'type':'string','enum':['python','javascript']},packages={'type':'array','maxItems':12,'items':{'type':'string'}},frame_path=st('Local output path, e.g. renders/frame.png'))
+            if getattr(getattr(self.trial,'runtime_bridge',None),'viewport_capable',False):
+                names.extend(['viewport_status','viewport_assets','viewport_open','viewport_observe','viewport_input','viewport_close'])
+                props.update(entry=st('Staged HTML entry'),assets={'type':'array','maxItems':128,'items':{'type':'string'}},width=num(320,900,720),height=num(320,900,480),action={'type':'string','enum':['tap','swipe','key']},x={'type':'number'},y={'type':'number'},end_x={'type':'number'},end_y={'type':'number'},key=st('Viewport input key'),hold_ms=num(20,1000,100))
+                props['engine']={'type':'string','enum':['python','javascript','webview']}
             if getattr(self.trial,'allow_create',False):props['column']=num(1,MAX_FILE+1,1)
             desc=getattr(self.trial,'tool_description','Disposable local fixture only. Use read {path,query?} for exact source and SHA-256, then edit {path,sha256,changes:[{old,new}]}. Up to 4 independent read operations per batch. No shell, private files, or arbitrary repair. Report remote_trial, challenge, actual_file_edit and unit_tests.')
             if getattr(self.trial,'preview_capable',False):desc+=' Visual check: call preview {} alone to retrieve the latest locally shared real image; inspect its revision and origin. If absent or stale, ask the user to open Preview and share a frame. Never claim a visual test without an image.'
             if 'runtime_run' in names:desc+=' Execution runtime (owner opt-in, local by default): runtime_status {}; runtime_run {script,engine?,packages?,frame_path?,seconds?} executes Python or JavaScript on the phone (10–300 seconds, compatible Pyodide packages only; no native shell). Python writes real images under /work/renders; JavaScript uses writeFrame(path,bytes). runtime_preview {path:"renders/frame.png"} and runtime_poll {job} deliver actual image blocks; runtime_cancel {job}. Cloud mode only if the owner explicitly selects it: runtime_run {script,seconds?} uses Bash (60–900 seconds). No automatic fallback. Each runtime operation must be alone. Edit persistent source via Qpeo; runtime-only changes do not save to Android.' 
+            if 'viewport_open' in names:desc+=' On-demand interactive visual development: for tasks requiring a visual check, viewport_assets {} lists eligible local binary assets; viewport_open {entry?,assets?,width?,height?,engine?:"webview"} starts a persistent local GPU-composited project-only WebView. viewport_observe {} returns the latest actual frame plus document state, interactive element coordinates, canvas info, optional window.qpeoVisualState project telemetry, console and frame age. viewport_input {action:"tap",x,y} or {action:"swipe",x,y,end_x,end_y} or {action:"key",key,hold_ms?} tests the running app; observe again to verify. Reopen current source after edits; viewport_close when finished. Bundled offline Three.js r178: root HTML import map "three":"./_qpeo/three/build/three.module.js", "three/addons/":"./_qpeo/three/examples/jsm/". Import {inspectScene} from "./_qpeo/scene-state.mjs" and optionally set window.qpeoVisualState=inspectScene(scene,camera,renderer,{game metrics}) periodically, for structured meshes, bones and performance alongside frames. Adjust relative path for nested HTML. Do not open for nonvisual tasks. Each viewport call alone. Never claim live video or desktop engine access.'
             return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),not any(n in names for n in ('edit','runtime_run')))]})
         if meth=='tools/call':
             try:
                 if params.get('name')!='qpeo':fail('Only qpeo is exposed')
                 packet=params.get('arguments',{})
-                if hasattr(self.trial,'runtime_bridge') and isinstance(packet,dict) and isinstance(packet.get('ops'),list) and any(isinstance(op,dict) and str(op.get('tool','')).startswith('runtime_') for op in packet['ops']):
+                if hasattr(self.trial,'runtime_bridge') and isinstance(packet,dict) and isinstance(packet.get('ops'),list) and any(isinstance(op,dict) and str(op.get('tool','')).startswith(('runtime_','viewport_')) for op in packet['ops']):
                     if set(packet)-{'ops','budget_bytes'} or len(packet['ops'])!=1:fail('Runtime operation must be alone')
                     op=packet['ops'][0]
                     if not isinstance(op,dict) or set(op)!={'tool','args'}:fail('Invalid runtime operation')
@@ -1610,7 +1615,7 @@ def remote_trial(port,local_only=False):
     print('Remote trial stopped; temporary fixture removed.',flush=True)
 
 
-REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md','.txt','.json'}
+REMOTE_EXTS={'.js','.mjs','.cjs','.jsx','.ts','.tsx','.html','.css','.py','.md','.txt','.json','.gltf','.svg','.glsl','.vert','.frag','.gd','.tscn','.tres','.godot','.gdshader'}
 def remote_project_root(root,require_exists=True):
     """Scope a user-selected ordinary directory without making a repository."""
     root=root.expanduser().resolve();home=Path.home().resolve();base=BASE.resolve();legacy=(BASE/'workspace').resolve()

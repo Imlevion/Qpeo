@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'id.qpeo.viewporttest'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'id.qpeo.viewporttest'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    sourceSets.main.assets.srcDirs += ['../app/src/main/assets']
+    sourceSets.main.java.srcDirs += [layout.buildDirectory.dir('generated/viewport/java').get().asFile]
+}
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+def copyViewport = tasks.register('copyViewport', Copy) {
+    from '../app/src/main/java/id/qpeo/local/LiveViewport.java'
+    into layout.buildDirectory.dir('generated/viewport/java/id/qpeo/local')
+}
+tasks.named('preBuild').configure { dependsOn copyViewport }
