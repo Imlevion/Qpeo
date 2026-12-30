@@ -24,6 +24,8 @@ with tempfile.TemporaryDirectory() as tmp:
         key=line.split(": ",1)[1];assert len(key)==43
         assert "127.0.0.1" in runner.stdout.readline()
         native=NativeBridge(lambda:key,cache);caps=native.capabilities();assert caps["execution"]
+        if os.environ.get("QPEO_COMPANION_COMMAND"):
+            assert caps["installed"]["blender"] and caps["installed"]["godot3-server"],caps
         refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())
         project=q.RemoteProject(q.Engine(src,root/"state",False),["main.py"],stage,True)
         vault=ArtifactVault(stage/"vault",cache);assets=AssetResolver(src,cache=cache,vault=vault)

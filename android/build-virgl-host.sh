@@ -7,13 +7,21 @@ tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 out="$root/runtime-host/src/main/jniLibs/arm64-v8a"; mkdir -p "$out"
 cd "$work"
-curl -fsSL --retry 3 'https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/virglrenderer-1.3.0/virglrenderer-virglrenderer-1.3.0.tar.gz' -o virgl.tar.gz || curl -fsSL --retry 3 "https://github.com/AndronixApp/andronix/releases/download/standalone-2.1.4/virglrenderer-1.3.0.tar.gz" -o virgl.tar.gz
+# GitLab can regenerate archives of the same tag with different bytes.
+# The pinned Andronix release asset advertises this exact SHA-256 in GitHub's API.
+virgl_sha=56170f8caa1bb642a2624b649e3bcca095ec2834814e5c308efc8a85a709e4ce
+if ! { curl -fsSL --retry 3 'https://github.com/AndronixApp/andronix/releases/download/standalone-2.1.4/virglrenderer-1.3.0.tar.gz' -o virgl.tar.gz &&
+       printf '%s  %s\n' "$virgl_sha" virgl.tar.gz | sha256sum -c -; }; then
+    rm -f virgl.tar.gz
+    curl -fsSL --retry 3 'https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/virglrenderer-1.3.0/virglrenderer-virglrenderer-1.3.0.tar.gz' -o virgl.tar.gz
+    printf '%s  %s\n' "$virgl_sha" virgl.tar.gz | sha256sum -c -
+fi
 curl -fsSL --retry 3 'https://github.com/anholt/libepoxy/archive/refs/tags/1.5.10.tar.gz' -o epoxy.tar.gz
 # MIT Android portability patch from Andronix, itself adapted from Termux.
 # https://github.com/AndronixApp/andronix/blob/84f12074d8415a1c0b106432965223a6869c796a/standalone/virgl/LICENSES
 curl -fsSL --retry 3 'https://raw.githubusercontent.com/AndronixApp/andronix/84f12074d8415a1c0b106432965223a6869c796a/standalone/virgl/android.patch' -o android.patch
 printf '%s  %s\n' \
-  56170f8caa1bb642a2624b649e3bcca095ec2834814e5c308efc8a85a709e4ce virgl.tar.gz \
+  "$virgl_sha" virgl.tar.gz \
   a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15 epoxy.tar.gz \
   860e82f0efdae414311aae85e21ce6ac27905a9dae79a863d54583f7573c4ad9 android.patch | sha256sum -c -
 tar -xzf epoxy.tar.gz; tar -xzf virgl.tar.gz
