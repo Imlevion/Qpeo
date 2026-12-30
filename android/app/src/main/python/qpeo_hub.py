@@ -231,6 +231,7 @@ class Hub:
             replacement=Backend(self.runtime,self.project)
             old=self.backend
             self.project.known.clear()
+            self.project.preview_frame=None
             self.project.refresh()
             self.backend=replacement;self.provider=provider
             old.close()

@@ -463,9 +463,11 @@ taskLabel.htmlFor=taskField.id;taskLabel.textContent=tr('What should the AI work
 const intro=document.createElement('p');intro.id='workspaceScope';
 const access=document.createElement('p');access.id='accessStatus';
 const handoffNote=document.createElement('p');handoffNote.id='handoffNote';
+const visualPreview=document.createElement('a');visualPreview.className='action wide';visualPreview.href='qpeo://visual-preview';visualPreview.textContent=tr('Preview & share visual','Pratinjau & bagikan visual');
+visualPreview.id='visualPreview';visualPreview.style.margin='8px 0';
 $('start').parentElement.before(intro,taskLabel,taskField);
 $('activePath').after(access);
-$('openNow').after(handoffNote);
+$('openNow').after(handoffNote,visualPreview);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
@@ -726,4 +728,4 @@ def home(s,language):
       if(!item.permission_needed||pickerMode==='new')continue;
       item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.22.0')
+    return s.replace('Qpeo __VERSION__','Qpeo 0.23.0')

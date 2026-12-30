@@ -126,8 +126,35 @@ with tempfile.TemporaryDirectory() as d:
         assert handoff["provider"]=="claude" and name in handoff["prompt"] and w["id"] in handoff["prompt"] and "Implement touch controls" in handoff["prompt"]
         assert first["key"] not in handoff["prompt"] and str(base) not in handoff["prompt"]
         assert app._panel.project.workspace_id==w["id"] and w["id"] in app._panel.project.instructions
+        # A preview is a real image content block, not a text/base64 substitute.
+        state=json.loads(app.visual_state(w["id"]))
+        assert state["entry"] is None and state["revision"]==0
+        project=app._panel.project
+        server=engine.RemoteTrialServer(project);server.initialized=True
+        def frame():
+            return server.message({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qpeo","arguments":{"ops":[{"tool":"preview","args":{}}]}}})["result"]
+        assert frame()["isError"]
+        project.run({"ops":[{"tool":"write","args":{"path":"index.html","text":"<h1>Preview</h1>"}}]})
+        state=json.loads(app.visual_state(w["id"]))
+        assert state["revision"]==1 and state["entry"]=="index.html"
+        assert base64.b64decode(json.loads(app.visual_file(w["id"],"index.html"))["data"])==b"<h1>Preview</h1>"
+        # Minimal markers isolate the transport validation from native Android decoding.
+        jpg=base64.b64encode(b"\xff\xd8fixture\xff\xd9").decode()
+        for args in ((w["id"],"gemini",1,"web",1,1,jpg),(w["id"],"claude",0,"web",1,1,jpg),(w["id"],"claude",1,"web",1,1,"bad")):
+            try:app.visual_publish(*args);raise AssertionError("Invalid frame accepted")
+            except (RuntimeError,ValueError):pass
+        for path in ("../index.html","secret.txt"):
+            try:app.visual_file(w["id"],path);raise AssertionError("Out-of-scope preview accepted")
+            except RuntimeError:pass
+        app.visual_publish(w["id"],"claude",1,"web",1,1,jpg)
+        result=frame()
+        assert not result["isError"] and result["content"][1]=={"type":"image","mimeType":"image/jpeg","data":jpg}
+        assert not json.loads(result["content"][0]["text"])["stale"]
+        project.run({"ops":[{"tool":"write","args":{"path":"style.css","text":"h1{color:red}\n"}}]})
+        assert json.loads(frame()["content"][0]["text"])["stale"]
         switched=call("hub_select",provider="gemini",confirm=True)
         assert switched["workspace"]["id"]==w["id"] and switched["workspace"]["access"]
+        assert project.preview_frame is None
         handoff=json.loads(app.project_handoff())
         assert handoff["provider"]=="gemini" and "switching from Claude" in handoff["prompt"] and "Implement touch controls" in handoff["prompt"]
         switched=call("hub_select",provider="claude",confirm=True)

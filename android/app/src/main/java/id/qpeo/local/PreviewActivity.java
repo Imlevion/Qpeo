@@ -1,0 +1,247 @@
+package id.qpeo.local;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import com.chaquo.python.Python;
+import org.json.JSONObject;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Real local rendering, with explicit user consent before a frame is sent to MCP. */
+public final class PreviewActivity extends Activity {
+    private static final String HOST="qpeo-preview.invalid";
+    private static final int PICK_RENDER=41, INK=0xff24202a, PAPER=0xfffff5df;
+    private static final String CSP="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private TextView status;
+    private Button share,refresh,importImage;
+    private CheckBox autoShare;
+    private long nextAutoCapture=0;
+    private WebView web;
+    private FrameLayout stage;
+    private ImageView image;
+    private Bitmap imported;
+    private volatile String workspace=null,provider="";
+    private String entry=null;
+    private int revision=-1,rendered=-1,importedRevision=-1;
+    private boolean stopped=true,loading=true,busy=false,importMode=false,polling=false;
+    private Object python(String name,Object...args) {
+        return Python.getInstance().getModule("qpeo_android").callAttr(name,args);
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private Button button(String text,Runnable action){
+        Button b=new Button(this);
+        b.setText(text);b.setTextColor(INK);b.setAllCaps(false);b.setTextSize(14);
+        b.setOnClickListener(v->action.run());return b;
+    }
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        getWindow().setStatusBarColor(PAPER);getWindow().setNavigationBarColor(PAPER);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(PAPER);
+        root.setOnApplyWindowInsetsListener((v,ins)->{
+            android.graphics.Insets bars=Build.VERSION.SDK_INT>=30?ins.getInsets(WindowInsets.Type.systemBars()):android.graphics.Insets.of(ins.getSystemWindowInsetLeft(),ins.getSystemWindowInsetTop(),ins.getSystemWindowInsetRight(),ins.getSystemWindowInsetBottom());
+            if(Build.VERSION.SDK_INT>=35)v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+            return ins;
+        });
+        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(4),dp(8),0);
+        top.addView(button("‹  Qpeo",this::finish),new LinearLayout.LayoutParams(-2,dp(48)));
+        TextView title=new TextView(this);title.setText("Visual preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        refresh=button("Refresh",()->{importMode=false;releaseImport();loadEntry();});top.addView(refresh);
+        root.addView(top);
+        status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");root.addView(status);
+        stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
+        web=new WebView(this);web.setBackgroundColor(0xffffffff);
+        WebSettings settings=web.getSettings();
+        settings.setJavaScriptEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(false);settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest r){r.deny();}
+            @Override public boolean onJsAlert(WebView v,String u,String m,JsResult r){r.cancel();return true;}
+            @Override public boolean onJsConfirm(WebView v,String u,String m,JsResult r){r.cancel();return true;}
+            @Override public boolean onJsPrompt(WebView v,String u,String m,String d,JsPromptResult r){r.cancel();return true;}
+        });
+        web.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                Uri u=r.getUrl();String id=workspace;
+                if(id==null||!"GET".equals(r.getMethod())||!valid(u,id))return blocked();
+                try{
+                    String path=u.getPath().substring(id.length()+2);
+                    JSONObject data=new JSONObject(python("visual_file",id,path).toString());
+                    byte[] raw=android.util.Base64.decode(data.getString("data"),android.util.Base64.DEFAULT);
+                    Map<String,String> headers=new HashMap<>();headers.put("Content-Security-Policy",CSP);
+                    headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");
+                    return new WebResourceResponse(data.getString("mime"),"UTF-8",200,"OK",headers,new ByteArrayInputStream(raw));
+                }catch(Exception ex){return blocked();}
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !valid(r.getUrl(),workspace)||!"GET".equals(r.getMethod());}
+            @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return !valid(Uri.parse(url),workspace);}
+            @Override public void onPageFinished(WebView v,String url){
+                if(!importMode&&valid(Uri.parse(url),workspace)&&String.valueOf(revision).equals(Uri.parse(url).getQueryParameter("rev"))&&rendered==revision&&!loadFailed){loading=false;updateStatus();}
+            }
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){
+                if(r.isForMainFrame()&&!importMode){loadFailed=true;loading=true;status.setText("Preview could not load. Try Refresh or import a real render.");updateButtons();}
+            }
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){
+                if(r.isForMainFrame()&&!importMode){loadFailed=true;loading=true;status.setText("Preview resource is unavailable.");updateButtons();}
+            }
+        });
+        stage.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setVisibility(View.GONE);stage.addView(image,new FrameLayout.LayoutParams(-1,-1));
+        root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout bottom=new LinearLayout(this);bottom.setPadding(dp(8),dp(6),dp(8),dp(6));
+        importImage=button("Import render",()->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            try{importedRevision=revision;startActivityForResult(i,PICK_RENDER);}catch(Exception ex){status.setText("No image picker available.");}
+        });
+        share=button("Share frame with AI",this::capture);
+        bottom.addView(importImage,new LinearLayout.LayoutParams(0,dp(52),1));
+        bottom.addView(share,new LinearLayout.LayoutParams(0,dp(52),1.4f));root.addView(bottom);
+        autoShare=new CheckBox(this);
+        autoShare.setText("Auto-share latest preview while open");autoShare.setTextColor(INK);
+        autoShare.setPadding(dp(8),0,dp(8),dp(6));root.addView(autoShare);
+        autoShare.setOnClickListener(v->{
+            if(!autoShare.isChecked())return;
+            autoShare.setChecked(false);
+            final String id=workspace,target=provider;
+            new AlertDialog.Builder(this).setTitle("Enable visual feedback?")
+                .setMessage("Only this project's rendered WebView frames will be made available to "+target+
+                    " while Preview is open. No device screen, other apps or imported images. The last shared frame remains available until replaced or the project closes. You can stop future captures anytime.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Enable",(d,w)->{
+                    if(!stopped&&Objects.equals(id,workspace)&&Objects.equals(target,provider)&&!importMode){
+                        autoShare.setChecked(true);nextAutoCapture=0;
+                    }
+                }).show();
+        });
+        setContentView(root);root.requestApplyInsets();updateButtons();
+    }
+    private boolean loadFailed=false;
+    private static boolean valid(Uri u,String id){
+        return id!=null&&"https".equals(u.getScheme())&&HOST.equals(u.getHost())&&u.getPort()==-1&&u.getUserInfo()==null&&u.getPath()!=null&&u.getPath().startsWith("/"+id+"/");
+    }
+    private static WebResourceResponse blocked(){
+        Map<String,String> h=new HashMap<>();h.put("Content-Security-Policy","default-src 'none'");h.put("Cache-Control","no-store");
+        return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",h,new ByteArrayInputStream(new byte[0]));
+    }
+    private void updateButtons(){
+        share.setEnabled(workspace!=null&&!busy&&!loading&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
+        refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
+        if(autoShare!=null)autoShare.setEnabled(workspace!=null&&!importMode&&entry!=null);
+    }
+    private void updateStatus(){
+        if(importMode)status.setText(importedRevision==revision?"Imported render · not verified against the source · sharing to "+provider:"Project changed. Import a new render before sharing.");
+        else if(entry==null)status.setText("No HTML entry. Import a rendered image from your renderer.");
+        else if(!loadFailed)status.setText((loading?"Rendering…":"Live local preview")+" · revision "+revision+" · "+provider+"\n"+entry);
+        updateButtons();
+    }
+    private void loadEntry(){
+        loading=true;loadFailed=false;rendered=revision;image.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);
+        if(entry==null){web.setVisibility(View.INVISIBLE);updateStatus();return;}
+        Uri.Builder u=new Uri.Builder().scheme("https").authority(HOST).appendPath(workspace);
+        for(String part:entry.split("/"))u.appendPath(part);
+        web.loadUrl(u.appendQueryParameter("rev",String.valueOf(revision)).build().toString());updateStatus();
+    }
+    private final Runnable poll=new Runnable(){public void run(){
+        if(stopped||polling)return;polling=true;
+        final String expected=workspace;
+        io.execute(()->{
+            try{
+                JSONObject d=new JSONObject((expected==null?python("visual_state"):python("visual_state",expected)).toString());
+                ui.post(()->{
+                    polling=false;if(stopped)return;
+                    String id=d.optString("id");int next=d.optInt("revision");String nextEntry=d.isNull("entry")?null:d.optString("entry");
+                    String nextProvider=d.optString("provider");
+                    boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
+                    if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
+                    workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
+                    if(changed&&!importMode)loadEntry();else updateStatus();
+                    if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
+                        nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
+                    }
+                    ui.postDelayed(this,1600);
+                });
+            }catch(Exception ex){ui.post(()->{polling=false;if(!stopped){workspace=null;loading=true;autoShare.setChecked(false);status.setText("Workspace closed. Return to Qpeo.");updateButtons();web.stopLoading();}});}
+        });
+    }};
+    @Override protected void onResume(){super.onResume();stopped=false;if(web!=null)web.onResume();ui.removeCallbacks(poll);ui.post(poll);}
+    @Override protected void onPause(){stopped=true;autoShare.setChecked(false);ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onDestroy(){stopped=true;ui.removeCallbacksAndMessages(null);io.shutdownNow();releaseImport();if(web!=null){stage.removeView(web);web.destroy();}super.onDestroy();}
+    private void releaseImport(){image.setImageDrawable(null);if(imported!=null){imported.recycle();imported=null;}}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=PICK_RENDER||result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();busy=true;updateButtons();
+        io.execute(()->{
+            Bitmap bitmap=null;
+            try{
+                BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+                try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,o);}
+                if(o.outWidth<1||o.outHeight<1||o.outWidth>16384||o.outHeight>16384)throw new IOException("Unsupported image dimensions");
+                o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;
+                try(InputStream in=getContentResolver().openInputStream(uri)){bitmap=BitmapFactory.decodeStream(in,null,o);}
+            }catch(Exception|OutOfMemoryError ex){}
+            final Bitmap decoded=bitmap;
+            ui.post(()->{
+                busy=false;if(isFinishing()||isDestroyed()){if(decoded!=null)decoded.recycle();return;}
+                if(decoded==null){status.setText("Could not open image.");updateButtons();return;}
+                autoShare.setChecked(false);releaseImport();imported=decoded;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
+                image.setImageBitmap(decoded);image.setVisibility(View.VISIBLE);updateStatus();
+            });
+        });
+    }
+    private static Bitmap scaled(Bitmap b,int max){
+        double scale=Math.min(1.0,max/(double)Math.max(b.getWidth(),b.getHeight()));
+        return Bitmap.createScaledBitmap(b,Math.max(1,(int)(b.getWidth()*scale)),Math.max(1,(int)(b.getHeight()*scale)),true);
+    }
+    private void capture(){
+        if(!share.isEnabled()||stopped)return;
+        final String id=workspace,target=provider,kind=importMode?"imported_render":"web";final int rev=revision;
+        busy=true;updateButtons();
+        if(importMode){Bitmap copy=scaled(imported,900).copy(Bitmap.Config.ARGB_8888,false);publish(copy,id,target,rev,kind);return;}
+        int[] point=new int[2];web.getLocationInWindow(point);
+        int w=web.getWidth(),h=web.getHeight();
+        if(w<1||h<1){busy=false;updateButtons();return;}
+        double scale=Math.min(1.0,900.0/Math.max(w,h));
+        Bitmap frame=Bitmap.createBitmap(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),Bitmap.Config.ARGB_8888);
+        try{PixelCopy.request(getWindow(),new Rect(point[0],point[1],point[0]+w,point[1]+h),frame,result->{
+            if(result==PixelCopy.SUCCESS&&!stopped&&rev==revision){publish(frame,id,target,rev,kind);}
+            else{frame.recycle();busy=false;status.setText("Frame changed or was unavailable. Try sharing again.");updateButtons();}
+        },ui);}catch(Exception ex){frame.recycle();busy=false;status.setText("Could not capture a rendered frame.");updateButtons();}
+    }
+    private void publish(Bitmap frame,String id,String target,int rev,String kind){
+        io.execute(()->{
+            Bitmap work=frame;boolean success=false;
+            try{
+                byte[] out=null;
+                for(int size=900;size>=360;size-=135){
+                    Bitmap next=scaled(work,size);if(next!=work){work.recycle();work=next;}
+                    for(int quality:new int[]{82,65,48,33}){
+                        ByteArrayOutputStream bytes=new ByteArrayOutputStream();work.compress(Bitmap.CompressFormat.JPEG,quality,bytes);
+                        if(bytes.size()<=42000){out=bytes.toByteArray();break;}
+                    }
+                    if(out!=null)break;
+                }
+                if(out==null)throw new IOException("Frame exceeds transport budget");
+                python("visual_publish",id,target,rev,kind,work.getWidth(),work.getHeight(),android.util.Base64.encodeToString(out,android.util.Base64.NO_WRAP));
+                success=true;
+            }catch(Exception ex){}finally{work.recycle();}
+            final boolean shared=success;
+            ui.post(()->{busy=false;if(!isDestroyed()){status.setText(shared?"Frame shared. AI can inspect it using Qpeo.":"Frame was not shared. Refresh or check project access.");updateButtons();}});
+        });
+    }
+}

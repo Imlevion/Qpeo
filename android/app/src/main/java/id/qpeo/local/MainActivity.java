@@ -151,6 +151,9 @@ public class MainActivity extends Activity {
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
             return true;
         }
+        if ("qpeo://visual-preview".equals(u.toString()) && loaded!=null) {
+            startActivity(new Intent(this,PreviewActivity.class));return true;
+        }
         if ("qpeo://open-project".equals(u.toString()) && loaded!=null) {
             try {
                 JSONObject data=new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("project_handoff").toString());

@@ -27,6 +27,7 @@ checks = [
     ["devtools/test_web.py"],
     ["devtools/test_approval.py"],
     ["devtools/test_context.py"],
+    ["devtools/test_visual_feedback.py"],
 ]
 with tempfile.TemporaryDirectory(prefix="qpeo-check-") as home:
     env = dict(os.environ, HOME=home, PYTHONDONTWRITEBYTECODE="1")

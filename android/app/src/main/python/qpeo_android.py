@@ -229,9 +229,10 @@ def make_panel(runtime):
             super().prepare(a)
             self.task=""
             self.previous_provider=None
-            self.project.workspace_id=__import__("secrets").token_hex(4)
+            self.project.workspace_id=__import__("secrets").token_hex(8)
+            self.project.preview_capable=True
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
-            self.project.instructions+=" Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
+            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
@@ -425,3 +426,51 @@ def project_handoff():
             prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
         prompt+="\n\n"+(_panel.task or ("Help me plan and build this project. Ask what I want to create if the folder is empty." if not w["file_count"] else "Review the project structure, explain how to run it, and ask what I want to change."))
         return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
+
+
+# Android-only, user-initiated visual feedback. No MCP operation can read an
+# arbitrary render path, launch a WebView, request device screenshots or run code.
+def _visual_project(expected=None):
+    import time
+    if not _panel or _panel.phase!="active" or not _panel.project:
+        raise RuntimeError("Activate a project first")
+    p=_panel.project
+    if (expected is not None and p.workspace_id!=expected) or _panel.hub.project is not p or not _panel.hub.ready or p.session.armed_until<=time.monotonic():
+        raise RuntimeError("Preview workspace is no longer active")
+    return p
+
+def visual_state(expected=None):
+    if not _panel:raise RuntimeError("Activate a project first")
+    with _panel.lock, _panel.hub.lock:
+        p=_visual_project(expected)
+        entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
+        entry="index.html" if "index.html" in entries else next(iter(entries),None)
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider})
+
+def visual_file(expected,path):
+    if not _panel:raise RuntimeError("No active workspace")
+    with _panel.lock, _panel.hub.lock:
+        p=_visual_project(expected)
+        if path not in p.baseline:raise RuntimeError("Resource not selected")
+        # No file, path, credentials, or data from the original device is exposed.
+        ext=Path(path).suffix.lower()
+        types={".html":"text/html",".css":"text/css",".js":"application/javascript",".mjs":"application/javascript",".json":"application/json",".txt":"text/plain"}
+        if ext not in types:raise RuntimeError("Not a preview resource")
+        raw,text=p.e.data(p.e.path(path))
+        return json.dumps({"mime":types[ext],"data":base64.b64encode(raw).decode("ascii")})
+
+def visual_publish(expected,provider,revision,kind,width,height,encoded):
+    if not _panel:raise RuntimeError("No active workspace")
+    with _panel.lock, _panel.hub.lock:
+        p=_visual_project(expected)
+        if provider!=_panel.selected_provider:raise RuntimeError("Provider changed; share again")
+        if type(revision) is not int or revision!=p.preview_revision:
+            raise RuntimeError("Project changed. Refresh and share again.")
+        if kind not in ("web","imported_render") or type(width) is not int or type(height) is not int or not (1<=width<=900 and 1<=height<=900):
+            raise RuntimeError("Invalid frame")
+        if not isinstance(encoded,str) or len(encoded)>56000:raise RuntimeError("Frame too large")
+        raw=base64.b64decode(encoded,validate=True)
+        if not (4<=len(raw)<=42000 and raw[:2]==b"\xff\xd8" and raw[-2:]==b"\xff\xd9"):raise RuntimeError("Expected compressed JPEG")
+        p.preview_frame={"origin":kind,"revision":revision,"width":width,"height":height,"captured_at":__import__("time").time(),"data":encoded,
+                         "note":"User-selected external render; not independently verified as generated from this code." if kind=="imported_render" else "Actual locally captured WebView frame; user shared."}
+        return json.dumps({"shared":True,"revision":revision})

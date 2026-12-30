@@ -89,8 +89,71 @@ TOOLS.extend([
     tool('edit_batch','Edit 2-4 known existing files together. Preflight all exact unique edits before any writes; each file atomic, not a multi-file transaction. Optional local syntax checks; no code execution.',schema({'files':{'type':'array','minItems':2,'maxItems':4,'items':EDIT_SCHEMA},'check':{'type':'boolean','default':True}},['files']),False),
 ])
 RUN_TOOL = tool('bash_run','Run one trusted Bash script in the workspace; batch build/test. Same Android UID, NOT a security sandbox. No detached processes. Result is compact; log for details.',schema({'script':st(),'path':P,'seconds':num(1,300,60),'output_bytes':num(256,6000,1600)},['script']),False,True)
+VISUAL_TOOL = tool('visual_preview','Inspect an actual image produced by any runtime in renders/. Call separately after rendering or again for a newer frame. PNG/JPEG/WebP, no desktop capture. Requires trusted execution opt-in and Pillow.',schema({'path':P},['path']),False)
 def batch_tool(names):
     return tool('batch','Execute 1-12 tools sequentially; combine known edits and tests in one call. Example: ops=[{"tool":"status","args":{}},{"tool":"tree","args":{}}]. Use bare tool names, not MCP prefixes. Stops on error or output budget.',schema({'ops':{'type':'array','minItems':1,'maxItems':MAX_BATCH,'items':schema({'tool':{'type':'string','enum':names},'args':{'type':'object','additionalProperties':True}},['tool'])}},['ops']),False,True)
+
+def render_frame(root,relative_path):
+    """Read one explicit renderer output, never capture the host desktop or execute a renderer."""
+    import base64
+    import io
+    import warnings
+    try:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError as exc:
+        raise ValueError("Visual preview requires Pillow in this runtime; install it once.") from exc
+    if not isinstance(relative_path,str) or not 1<=len(relative_path)<=240 or "\\" in relative_path:
+        raise ValueError("Expected renders/<image file>")
+    parts=relative_path.split("/")
+    if len(parts)<2 or parts[0]!="renders" or any(not x or x.startswith(".") or not x.isprintable() for x in parts):
+        raise ValueError("Only explicit, non-hidden files under renders/ are allowed")
+    if Path(parts[-1]).suffix.lower() not in (".png",".jpg",".jpeg",".webp"):
+        raise ValueError("Expected a PNG, JPEG or WebP render")
+    root=Path(root).resolve()
+    target=root
+    for part in parts:
+        target=target/part
+        if target.is_symlink():raise ValueError("Symlink render paths are not allowed")
+    # O_NONBLOCK prevents an untrusted FIFO from blocking; O_NOFOLLOW rejects a symlink at open.
+    fd=os.open(target,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+    with os.fdopen(fd,"rb") as f:
+        before=os.fstat(f.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or not 1<=before.st_size<=32*1024*1024:
+            raise ValueError("Expected one regular render file, max 32 MiB")
+        raw=f.read(32*1024*1024+1)
+        after=os.fstat(f.fileno())
+    if len(raw)!=before.st_size or before.st_mtime_ns!=after.st_mtime_ns:
+        raise ValueError("Render changed during read; retry after it finishes")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error",Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(raw),formats=["PNG","JPEG","WEBP"]) as img:
+                if img.width*img.height>24_000_000 or img.width<1 or img.height<1:
+                    raise ValueError("Render pixel budget exceeded")
+                original_dimensions=[img.width,img.height]
+                img.thumbnail((900,900))
+                rgba=img.convert("RGBA")
+                out=Image.new("RGB",rgba.size,(255,255,255))
+                out.paste(rgba,mask=rgba.getchannel("A"))
+    except (UnidentifiedImageError,Image.DecompressionBombError,Image.DecompressionBombWarning,OSError) as exc:
+        raise ValueError("Render is not a complete supported image") from exc
+    jpeg=None
+    for limit in (900,765,630,495,360):
+        out.thumbnail((limit,limit))
+        for quality in (82,65,48,33):
+            buf=io.BytesIO()
+            out.save(buf,format="JPEG",quality=quality)
+            if buf.tell()<=42000:
+                jpeg=buf.getvalue()
+                break
+        if jpeg is not None:break
+    if jpeg is None:raise ValueError("Frame exceeds transport budget")
+    info={"origin":"renderer_output","path":relative_path,"source_sha256":hashlib.sha256(raw).hexdigest(),
+          "frame_sha256":hashlib.sha256(jpeg).hexdigest(),"source_dimensions":original_dimensions,
+          "width":out.width,"height":out.height,"source_mtime_ns":before.st_mtime_ns,"captured_at":time.time()}
+    return {"content":[{"type":"text","text":json.dumps(info,separators=(",",":"))},
+        {"type":"image","mimeType":"image/jpeg","data":base64.b64encode(jpeg).decode("ascii")}],"isError":False}
+
 
 class Engine:
     def __init__(self,root,base,exec_enabled=False):
@@ -101,6 +164,7 @@ class Engine:
         self.stats={'requests':0,'request_bytes':0,'response_bytes':0,'operations':0,'unchanged_reads':0,'run_log_bytes':0,'run_output_bytes':0,'edit_delta_bytes':0,'edit_full_write_bytes':0,'edit_net_saved_bytes':0,'conditional_read_net_saved_bytes':0,'context_calls':0,'context_scanned_bytes':0,'context_payload_bytes':0,'context_unchanged':0,'context_conditional_saved_bytes':0,'read_batch_calls':0,'read_batch_ranges':0,'edit_batch_calls':0,'edit_batch_files':0,'local_checks':0}
         self.tools=TOOLS+([RUN_TOOL] if exec_enabled else [])
         self.tools.append(batch_tool([t['name'] for t in self.tools]))
+        if exec_enabled:self.tools.append(VISUAL_TOOL)
         self.catalog={t['name']:t for t in self.tools}
         self.compact_http=False
     def path(self, rel='.', missing=False):
@@ -528,6 +592,7 @@ class Engine:
         sc=self.catalog[name]['inputSchema']; allowed=set(sc['properties']); required=set(sc['required'])
         if set(args)-allowed or required-set(args): fail('Invalid argument names or missing required argument')
         if name=='batch': return self.batch(**args)
+        if name=='visual_preview':fail('Call visual_preview directly through MCP; not inside text-only batches')
         self.stats['operations']+=1
         result=getattr(self,name)(**args)
         if name=='bash_run':
@@ -541,7 +606,7 @@ class Engine:
             try:
                 if not isinstance(op,dict) or 'tool' not in op or set(op)-{'tool','args'}: fail('Invalid nested operation')
                 name=self.normalize_name(op['tool'])
-                if name=='batch': fail('Nested batch is not supported')
+                if name in ('batch','visual_preview'): fail('Call visual_preview separately; nested batch is not supported')
                 r=self.invoke(name,op.get('args',{})); row={'tool':name,'result':r}; results.append(row); size+=len(compact(row))
                 if name=='edit_batch' and 'reason' in r: return {'results':results,'stopped_at':i+1,'reason':'edit_batch failed'}
                 if name=='bash_run' and r['exit_code']!=0: return {'results':results,'stopped_at':i+1,'reason':'command failed'}
@@ -620,6 +685,13 @@ class Server:
                 name=p.get('name'); args=p.get('arguments',{});
                 if not isinstance(name,str): fail('Invalid tool name')
                 with self.e.lock():
+                    if name=='visual_preview':
+                        if not self.e.exec_enabled or self.e.compact_http or name not in self.e.catalog:fail('Visual preview disabled')
+                        if not isinstance(args,dict) or set(args)!={'path'}:fail('Expected path')
+                        frame=render_frame(self.e.root,args['path'])
+                        self.e.stats['operations']+=1
+                        self.e.record({'tool':name,'args':args},frame)
+                        return response(frame)
                     if self.e.compact_http:
                         if name!='qpeo':fail('Only qpeo is exposed in compact profile')
                         r=compact_dispatch(self.e,args)
@@ -1438,13 +1510,19 @@ class RemoteTrialServer(Server):
             props={}
             for name in names:
                 props.update(self.e.catalog[name]['inputSchema']['properties'])
+            if getattr(self.trial,'preview_capable',False):names.append('preview')
             if getattr(self.trial,'allow_create',False):props['column']=num(1,MAX_FILE+1,1)
             desc=getattr(self.trial,'tool_description','Disposable local fixture only. Use read {path,query?} for exact source and SHA-256, then edit {path,sha256,changes:[{old,new}]}. Up to 4 independent read operations per batch. No shell, private files, or arbitrary repair. Report remote_trial, challenge, actual_file_edit and unit_tests.')
+            if getattr(self.trial,'preview_capable',False):desc+=' Visual check: call preview {} alone to retrieve the latest locally shared real image; inspect its revision and origin. If absent or stale, ask the user to open Preview and share a frame. Never claim a visual test without an image.'
             return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),'edit' not in names)]})
         if meth=='tools/call':
             try:
                 if params.get('name')!='qpeo':fail('Only qpeo is exposed')
-                r=self.trial.run(params.get('arguments',{}));bad=bool(r.get('error') or r.get('reason') or r.get('remote_trial')=='FAIL')
+                packet=params.get('arguments',{})
+                if getattr(self.trial,'preview_capable',False) and isinstance(packet,dict) and any(isinstance(op,dict) and op.get('tool')=='preview' for op in (packet.get('ops') or [])):
+                    if set(packet)-{'ops','budget_bytes'} or packet.get('ops')!=[{'tool':'preview','args':{}}]:fail('Preview must be a single operation with empty args')
+                    return respond(self.trial.preview_content())
+                r=self.trial.run(packet);bad=bool(r.get('error') or r.get('reason') or r.get('remote_trial')=='FAIL')
                 return respond({'content':[{'type':'text','text':compact(r)}],'isError':bad})
             except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:return respond({'content':[{'type':'text','text':str(ex)[:180]}],'isError':True})
         return error(-32601,'Method not found')
@@ -1580,6 +1658,16 @@ class RemoteProject:
         self.session=WorkspaceSession(self.e,self.e.state/'staging-backups')
         self.session.arm(write_enabled);self.session.max_calls=None;self.refresh()
         self.stage_bytes=total
+        self.preview_revision=0;self.preview_frame=None;self.preview_capable=False
+    def preview_content(self):
+        if self.session.armed_until<=time.monotonic():fail('Access expired or stopped')
+        frame=self.preview_frame
+        if not frame:
+            return {'content':[{'type':'text','text':'No frame shared. Ask the user to open Preview in Qpeo, render and tap Share frame. No visual test performed.'}],'isError':True}
+        info={k:v for k,v in frame.items() if k!='data'}
+        info.update(current_revision=self.preview_revision,stale=frame['revision']!=self.preview_revision,workspace=getattr(self,'workspace_id',''))
+        self.session.calls+=1;self.refresh()
+        return {'content':[{'type':'text','text':compact(info)},{'type':'image','mimeType':'image/jpeg','data':frame['data']}],'isError':False}
     def refresh(self):
         self.deadline=time.monotonic()+self.idle_seconds;self.session.armed_until=self.deadline
     def create_files(self,ops):
@@ -1601,6 +1689,7 @@ class RemoteProject:
                 self.e.save(dest,raw,False);actual,_=self.e.data(dest);rev=digest(actual)
                 self.baseline[label]=None;self.known[label]=rev;self.stage_bytes+=len(actual)
                 rows.append({'tool':'write','result':{'path':label,'sha256':rev,'bytes':len(actual),'created':True,'verified':actual==raw,'syntax':check['status']}})
+        self.preview_revision+=1
         self.session.calls+=1;self.refresh()
         result={'results':rows,'receipt':uuid.uuid4().hex[:8],'call':self.session.calls,'stage_only':True,'applied_to_project':False,'stopped_at':None}
         print(compact({'remote_project_call':self.session.calls,'receipt':result['receipt'],'stage_only':True,'staged_creates':len(rows)}),flush=True)
@@ -1636,7 +1725,8 @@ class RemoteProject:
             if path in self.baseline:
                 if row['tool']=='read' and r.get('text') and r.get('sha256'):self.known[path]=r['sha256']
                 elif row['tool']=='edit':
-                    if r.get('verified') and r.get('sha256'):self.known[path]=r['sha256']
+                    if r.get('verified') and r.get('sha256'):
+                        self.known[path]=r['sha256'];self.preview_revision+=1
                     else:self.known.pop(path,None)
         print(compact({'remote_project_call':result.get('call'),'receipt':result.get('receipt'),'stage_only':True,'request_bytes':len(compact(packet).encode()),'response_bytes':len(compact(result).encode()),'staged_edits':sum(r.get('tool')=='edit' and bool(r.get('result',{}).get('verified')) for r in result.get('results',[]))}),flush=True)
         return result
