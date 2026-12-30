@@ -19,7 +19,7 @@ final class RunnerLaunch {
     static boolean graphicsAvailable(Context c){return new File(c.getApplicationInfo().nativeLibraryDir,"libqpeovirgl.so").canExecute();}
     static Process startGraphics(Context c)throws IOException{
         if(!graphicsAvailable(c))throw new IOException("VirGL server not installed");
-        Path socket=graphicsDir(c).resolve("virgl.sock");Files.deleteIfExists(socket);
+        Path socket=graphicsDir(c).resolve(".virgl_test");Files.deleteIfExists(socket);
         ProcessBuilder pb=new ProcessBuilder(new File(c.getApplicationInfo().nativeLibraryDir,"libqpeovirgl.so").getAbsolutePath(),
             "--no-fork","--use-egl-surfaceless","--use-gles","--socket-path",socket.toString());
         pb.redirectErrorStream(true);pb.directory(c.getCacheDir());
@@ -43,19 +43,18 @@ final class RunnerLaunch {
             "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion","--stop-on-stdin"));
         boolean gpu=graphicsAvailable(c);
         if(gpu){
-            Path guest=dir.resolve("gfx");
-            if(Files.exists(guest,LinkOption.NOFOLLOW_LINKS)&&(!Files.isDirectory(guest,LinkOption.NOFOLLOW_LINKS)||Files.isSymbolicLink(guest)))throw new IOException("Invalid guest graphics directory");
-            Files.createDirectories(guest);
-            Files.deleteIfExists(graphicsDir(c).resolve("virgl.sock"));
+            // Stock Mesa vtest clients use /tmp/.virgl_test. Bind a private
+            // runtime-owned temporary directory (not Android shared storage).
+            Files.deleteIfExists(graphicsDir(c).resolve(".virgl_test"));
             int command=args.indexOf("/usr/bin/python3");
-            args.add(command,"-b");args.add(command+1,graphicsDir(c)+":/opt/qpeo/gfx");
+            args.add(command,"-b");args.add(command+1,graphicsDir(c)+":/tmp");
         }
         ProcessBuilder pb=new ProcessBuilder(args);pb.directory(c.getFilesDir());pb.redirectErrorStream(true);
         Map<String,String> env=pb.environment();env.clear();
         env.put("PROOT_LOADER",nativeDir+"/libqpeoproot-loader.so");
         env.put("PROOT_TMP_DIR",c.getCacheDir().getAbsolutePath());
         env.put("HOME","/root");env.put("PATH","/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-        if(gpu)env.put("QPEO_VIRGL_SOCKET","/opt/qpeo/gfx/virgl.sock");
+        if(gpu)env.put("QPEO_VIRGL_SOCKET","/tmp/.virgl_test");
         env.put("LANG","C.UTF-8");env.put("TMPDIR","/tmp");
         return pb.start();
     }

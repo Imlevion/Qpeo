@@ -41,7 +41,7 @@ def graphics_probe(env,profile="software"):
     if not binary:return {**result,"reason":"glxinfo not installed"}
     try:
         r=subprocess.run([binary,"-B"],env=env,timeout=6,capture_output=True,text=True)
-        if r.returncode:return {**result,"reason":"GLX probe failed"}
+        if r.returncode:return {**result,"reason":"GLX probe failed","diagnostic":r.stderr[-400:].strip()}
         for line in r.stdout.splitlines():
             key,sep,value=line.partition(":")
             if sep and key.strip() in ("OpenGL renderer string","OpenGL vendor string","OpenGL version string"):
@@ -127,7 +127,9 @@ class Session:
                     measured=graphics_probe(attempt,"virgl")
                     if measured["bridge_verified"]:
                         env=attempt;self.graphics=measured
-                    else:self.graphics["fallback_reason"]="VirGL GLX probe could not verify bridge"
+                    else:
+                        self.graphics["fallback_reason"]="VirGL GLX probe could not verify bridge"
+                        self.graphics["bridge_probe"]=measured
                 else:self.graphics["fallback_reason"]="VirGL server unavailable"
 
             self.start_capture(env)
