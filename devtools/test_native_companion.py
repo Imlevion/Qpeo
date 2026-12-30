@@ -109,6 +109,23 @@ EOF
             assert r["exit_code"]==0,r
             assert vault.get("artifacts/godot.csv")[0].read_text()=="engine,ready"
             print("Actual Godot headless script and artifact: PASS",flush=True)
+        if caps["installed"].get("godot3-server"):
+            script="""printf '[application]\nconfig/name=\"QpeoProbe\"\n' > project.godot
+cat > probe.gd <<'EOF'
+extends SceneTree
+func _init():
+ var f = File.new()
+ f.open(OS.get_environment("QPEO_OUTPUT_DIR") + "/godot3.csv", File.WRITE)
+ f.store_string("engine,ready")
+ f.close()
+ quit()
+EOF
+godot3-server --path . --script probe.gd
+"""
+            r=wait(call("runtime_run",engine="native",script=script,seconds=90,outputs=["godot3.csv"]))
+            assert r["exit_code"]==0,r
+            assert vault.get("artifacts/godot3.csv")[0].read_text()=="engine,ready"
+            print("Actual Godot 3 headless script and artifact: PASS",flush=True)
         if caps["display"]:
             script="""python3 - <<'PYVIS'
 import os,json,tkinter as tk

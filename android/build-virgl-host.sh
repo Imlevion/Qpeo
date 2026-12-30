@@ -54,3 +54,10 @@ licenses="$root/runtime-host/src/main/assets/licenses"; mkdir -p "$licenses"
 cp libepoxy-1.5.10/COPYING "$licenses/libepoxy-1.5.10.txt"
 cp "$virgl/COPYING" "$licenses/virglrenderer-1.3.0.txt"
 curl -fsSL --retry 3 'https://raw.githubusercontent.com/AndronixApp/andronix/84f12074d8415a1c0b106432965223a6869c796a/standalone/virgl/LICENSES' -o "$licenses/virgl-android-patch.txt"
+
+sources="$root/native-source-bundle/virgl"; mkdir -p "$sources"
+cp virgl.tar.gz "$sources/virglrenderer-1.3.0.tar.gz"
+cp epoxy.tar.gz "$sources/libepoxy-1.5.10.tar.gz"
+cp android.patch "$sources/virglrenderer-android.patch"
+cp "$root/build-virgl-host.sh" "$licenses/"*.txt "$sources/"
+(cd "$sources" && sha256sum *.tar.gz *.patch > SHA256SUMS)

@@ -33,5 +33,13 @@ for f in "$out/libqpeoproot.so" "$out/libqpeoproot-loader.so"; do
     "$tc/llvm-readelf" -l "$f"
     if "$tc/llvm-readelf" -d "$f" | grep -q '(NEEDED)'; then echo "Unexpected dynamic dependency"; exit 1; fi
 done
-# Retain exact upstream source and license obligations in a later distribution; no APK here.
+# Keep exact upstream source archives, Qpeo build recipe and notices for distribution.
+sources="$root/native-source-bundle/proot"; mkdir -p "$sources"
+cp "$work/proot.zip" "$sources/proot-5.1.107.105.zip"
+cp "$work/talloc.tar.gz" "$sources/talloc-2.5.0.tar.gz"
+cp "$root/build-native-host.sh" "$root/native-host/talloc-config.h" "$root/native-host/talloc-compat.c" "$sources/"
+cp "$work/proot-5.1.107.105/COPYING" "$sources/COPYING.proot"
+find "$t" -maxdepth 2 -type f \( -iname 'COPYING*' -o -iname 'LICENSE*' \) -exec cp {} "$sources/" \;
+(cd "$sources" && sha256sum proot-5.1.107.105.zip talloc-2.5.0.tar.gz > SHA256SUMS)
+
 sha256sum "$out"/libqpeoproot*.so

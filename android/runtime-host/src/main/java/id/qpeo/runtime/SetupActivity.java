@@ -26,6 +26,14 @@ public final class SetupActivity extends Activity {
              &&getPackageManager().getApplicationInfo(p,0).uid!=android.os.Process.myUid();}
         catch(Exception e){return false;}
     }
+    private String packagedChecksum(){
+        // Release workflow inserts the checksum of the exact CI-tested image.
+        // Developer builds can still import a separately trusted SHA-256.
+        try(BufferedReader r=new BufferedReader(new InputStreamReader(getAssets().open("qpeo-rootfs.sha256"),java.nio.charset.StandardCharsets.US_ASCII))){
+            String line=r.readLine();if(line!=null&&line.trim().matches("[a-fA-F0-9]{64}"))return line.trim();
+        }catch(IOException ignored){}
+        return null;
+    }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);if(!callerTrusted()){finish();return;}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -33,7 +41,7 @@ public final class SetupActivity extends Activity {
         TextView heading=new TextView(this);heading.setText("Local Linux runtime");heading.setTextSize(25);l.addView(heading);
         TextView note=new TextView(this);note.setText("Dedicated Qpeo runtime UID. No provider credentials or shared storage. Use only a verified Linux image. Native execution is trusted within this environment.");l.addView(note);
         status=new TextView(this);l.addView(status);
-        digest=new EditText(this);digest.setHint("Trusted rootfs SHA-256");digest.setSingleLine();digest.setSaveEnabled(false);l.addView(digest);
+        digest=new EditText(this);digest.setHint("Trusted rootfs SHA-256");digest.setSingleLine();digest.setSaveEnabled(false);String pinned=packagedChecksum();if(pinned!=null){digest.setText(pinned);digest.setEnabled(false);}l.addView(digest);
         importButton=new Button(this);importButton.setText("Import verified Linux image");l.addView(importButton);
         importButton.setOnClickListener(v->{if(!digest.getText().toString().trim().matches("[a-fA-F0-9]{64}")){Toast.makeText(this,"Enter the published checksum first.",Toast.LENGTH_LONG).show();return;}
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});

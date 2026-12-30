@@ -42,6 +42,7 @@ def graphics_probe(env,profile="software"):
     try:
         r=subprocess.run([binary,"-B"],env=env,timeout=6,capture_output=True,text=True)
         if r.returncode:return {**result,"reason":"GLX probe failed","diagnostic":r.stderr[-400:].strip()}
+        if r.stderr.strip():result["diagnostic"]=r.stderr[-400:].strip()
         for line in r.stdout.splitlines():
             key,sep,value=line.partition(":")
             if sep and key.strip() in ("OpenGL renderer string","OpenGL vendor string","OpenGL version string"):
@@ -213,7 +214,7 @@ class Runner:
     def call(self,a):
         op=a.get("op")
         with self.lock:
-            if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True,"persistent_package_directory":True,"python_venv":(self.packages/"venv/bin/python").is_file()}
+            if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","godot3","godot3-server","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True,"persistent_package_directory":True,"python_venv":(self.packages/"venv/bin/python").is_file()}
             if op=="packages":
                 query=a.get("query","");offset=a.get("offset",0)
                 if not isinstance(query,str) or len(query)>80 or type(offset) is not int or not 0<=offset<=5000:raise ValueError("Invalid package query")

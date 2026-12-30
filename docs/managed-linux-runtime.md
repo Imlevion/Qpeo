@@ -32,9 +32,9 @@ The APKs will eventually require the same release signature, but not a shared UI
 - `SetupActivity`: user-controlled rootfs import/start/connect. The main settings link opens this managed flow. Manual Termux/Linux companion is retained as a separate optional compatibility route, never automatic fallback.
 - CI: source compile, Java importer tests, ARM64 image generation/probes. No assemble or APK packaging.
 
-## Remaining device gates
+## Scope of owner acceptance testing
 
-Actual Android Bionic executable/guest loader startup, W^X behavior, kernel tracing, rootfs import on Android storage/SELinux, service lifecycle and reliable shutdown must be tested on a stock ARM64 phone. No claim that a correct ELF or Linux test proves a real Android guest launch. Xvfb software rendering is an initial path; GPU acceleration (device-specific Mesa/VirGL/Wayland alternatives) requires real renderer probes and explicit fallback. A continuous capture producer is not a guarantee that each AI provider consumes continuous video; typed frame/state sequences require provider validation.
+The automated release-candidate gate covers Bionic compilation, full archive import, an actual ARM64 guest, package installation, visual input, GL transport, wire contract, and cleanup. A successful candidate is handed to the owner for their own acceptance testing. A correct ELF or Linux test is not proof of real Android guest launch. Xvfb software rendering is an initial path; GPU acceleration (device-specific Mesa/VirGL/Wayland alternatives) requires real renderer probes and explicit fallback. A continuous capture producer is not a guarantee that each AI provider consumes continuous video; typed frame/state sequences require provider validation.
 
 ## Graphics compatibility beyond CPU rendering
 
@@ -49,3 +49,7 @@ The owner stop pipe is independent of the AI-facing protocol. PRoot does not rel
 ## Provider-facing verification
 
 The compact tool catalog explicitly accepts the native engine and temporal watch arguments. The test uses the authenticated Streamable HTTP endpoint, not an internal direct function alone, and checks the ordered image/state blocks plus input. This validates the wire contract; it does not use any model inference. The rootfs test runs the same Java importer and pinned Commons Compress dependency against the complete Debian archive before starting the Bionic PRoot launcher.
+
+## Automated candidate gate
+
+The runtime-candidate workflow checks for a successful native-platform workflow on the **identical commit** before packaging. It downloads the exact tested Bionic binaries and rootfs artifact, includes the rootfs digest as an immutable asset (the owner only selects the matching archive), and retains upstream source/notice artifacts. Both unsigned packages must be privately signed with the same Qpeo release key to allow signature-scoped pairing. The stable release branch remains unchanged. The rootfs is optional static data; running tasks requires neither a cloud service nor a third-party terminal.

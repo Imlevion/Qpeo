@@ -2,11 +2,11 @@
 
 **A local-first AI development workspace for Android.** Qpeo connects supported AI chats to a selected project folder through one reusable MCP connection, with staged edits, review before save, and visual feedback from real rendering code. It is not a model, a cloud IDE, or a separate MCP server for every third-party library.
 
-**Current Android experimental source: 0.27.0** · Universal runtime: 0.13.3. Local execution is the default runtime choice; device and provider interoperability must be tested separately from offline protocol checks.
+**Stable Android release: 0.27.0 · Runtime development candidate: 0.28.0-rc1** · Universal runtime: 0.13.3. Local execution is the default runtime choice; device and provider interoperability must be tested separately from offline protocol checks.
 
 ## Universal local execution and creation platform
 
-Qpeo now has an experimental on-demand interactive visual adapter: a persistent, private Android virtual display for the selected project, repeated actual frames, page/scene telemetry, scoped input and local binary asset selection. Three.js r178 and official addons are bundled for offline imports. No viewport for nonvisual tasks. The model still consumes requested images and structured metadata via MCP, not a continuous video stream. See [game development architecture and test gates](docs/game-development-runtime.md). Native Godot/Blender adapters are not supported yet. Version 0.27.0 adds shared verified local artifact outputs, cross-adapter inputs, user-approved create-only file persistence, and actual Pyodide package discovery. See the [universal runtime platform documentation](docs/runtime-platform.md). Games are one use case, not a scope restriction.
+Qpeo now has an experimental on-demand interactive visual adapter: a persistent, private Android virtual display for the selected project, repeated actual frames, page/scene telemetry, scoped input and local binary asset selection. Three.js r178 and official addons are bundled for offline imports. No viewport for nonvisual tasks. The model still consumes requested images and structured metadata via MCP, not a continuous video stream. See [game development architecture and test gates](docs/game-development-runtime.md). The stable 0.27.0 release does not include managed Linux; the runtime-next branch develops general native execution and a measured graphics bridge. Version 0.27.0 adds shared verified local artifact outputs, cross-adapter inputs, user-approved create-only file persistence, and actual Pyodide package discovery. See the [universal runtime platform documentation](docs/runtime-platform.md). Games are one use case, not a scope restriction.
 
 ## What Qpeo does
 
@@ -122,6 +122,6 @@ The automated suite uses local fixtures and simulated provider connections, not 
 
 Qpeo is experimental. It does not bypass provider quotas, install arbitrary desktop packages on Android, promise perpetual free inference, or guarantee a stable tunnel. Public repositories contain only project source, documentation, and reproducible tests: no credentials, private signing material, personal projects, or real session data.
 
-Development branch: [native local compatibility and release gate](docs/native-companion.md). The stable APK remains 0.27.0 until Android device validation passes.
+Development branch: [native local compatibility and release gate](docs/native-companion.md). The stable APK remains 0.27.0 while the automated development gate is incomplete.
 
-Development research: [Qpeo-managed Android Linux runtime](docs/managed-linux-runtime.md) — optional separate-UID extension without Termux; no APK release until physical device gates pass.
+Development research: [Qpeo-managed Android Linux runtime](docs/managed-linux-runtime.md) — optional separate-UID extension without Termux. No candidate APK is assembled until the full automated integration gate passes. A candidate is for owner acceptance testing, not an automatic stable release.

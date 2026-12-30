@@ -88,6 +88,11 @@ jobs:
           name: android-arm64-native-host-test-binaries
           path: android/runtime-host/src/main/jniLibs/arm64-v8a/libqpeoproot*.so
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-proot-corresponding-source
+          path: android/native-source-bundle/proot
+          if-no-files-found: error
       - name: Compile runtime host and test archive validation without packaging an APK
         working-directory: android
         run: gradle --no-daemon :runtime-host:compileReleaseJavaWithJavac :runtime-host:testReleaseUnitTest :app:compileReleaseJavaWithJavac
@@ -103,6 +108,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y meson ninja-build pkg-config python3-yaml python3-mako patch
       - name: Cross-compile Android VirGL server (no APK)
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash android/build-virgl-host.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-virgl-test-binary
+          path: android/runtime-host/src/main/jniLibs/arm64-v8a/libqpeovirgl.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-virgl-corresponding-source
+          path: android/native-source-bundle/virgl
+          if-no-files-found: error
   native-rootfs:
     needs: native-host-source
     runs-on: ubuntu-24.04-arm
@@ -112,7 +127,7 @@ jobs:
       - name: Install signed distribution builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server maven default-jdk-headless
+          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri maven default-jdk-headless
       - name: Build and verify native ARM64 Linux image (not APK)
         run: sudo bash android/build-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs"
       - name: Verify compressed image checksum
@@ -124,3 +139,9 @@ jobs:
           path: ${{ runner.temp }}/qpeo-host
       - name: Exercise Bionic PRoot plus actual ARM64 rootfs and viewport
         run: QPEO_TEST_VIRGL=1 bash android/test-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs/qpeo-debian-arm64.tar.gz" "$RUNNER_TEMP/qpeo-host"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-qpeo-debian-arm64-rootfs
+          path: ${{ runner.temp }}/qpeo-rootfs
+          if-no-files-found: error
+          compression-level: 0
