@@ -388,8 +388,9 @@ const manual=document.createElement('details');
 manual.id='manualEntry';
 manual.innerHTML='<summary></summary>';
 manual.firstChild.textContent=tr('Enter a path','Masukkan jalur');
-manual.append($('manualPath').closest('.copyrow'));
-$('manualPath').setAttribute('aria-label',manual.firstChild.textContent);
+const pathInput=$('manualPath');
+pathInput.setAttribute('aria-label',manual.firstChild.textContent);
+manual.append(pathInput.closest('.copyrow'));
 fileOptions.querySelector('label[for=manualPath]').remove();
 $('picker').append(manual);
 $('manualUse').onclick=()=>{
