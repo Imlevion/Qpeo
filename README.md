@@ -2,7 +2,7 @@
 
 **A local-first AI development workspace for Android.** Qpeo connects supported AI chats to a selected project folder through one reusable MCP connection, with staged edits, review before save, and visual feedback from real rendering code. It is not a model, a cloud IDE, or a separate MCP server for every third-party library.
 
-**Current Android source and packaged release: 0.24.0** · Universal runtime: 0.13.3. The ARM64 release was built and verified with the existing release certificate. Device and provider interoperability must be tested separately from offline protocol checks.
+**Current Android source: 0.25.0** · Universal runtime: 0.13.3. Local execution is now the default runtime choice; device and provider interoperability must be tested separately from offline protocol checks.
 
 ## What Qpeo does
 
@@ -38,9 +38,10 @@ MCP is the communication layer between the AI provider and Qpeo. A library or en
 | Android app | Scoped HTML/CSS/JS staged source | Local WebView, refresh on source revision, manual share or session-only automatic frame capture while Preview is open |
 | Android app, external renderer | User-selected actual rendered image | Import render and explicitly share; source relationship is not verified |
 | Universal Python runtime, trusted execution enabled | Any supported rendering package or command, saving a PNG/JPEG/WebP under `renders/` | `visual_preview` returns a real JPEG MCP content block with source and frame hashes, dimensions, and capture time |
-| Android external runtime (0.24.0) | User-configured [Modal runner](https://github.com/Imlevion/qpeo-modal-runner), selected staged text snapshot | Integrated asynchronous execution, per-run render directory, real JPEG MCP images; requires deployed compatible runner |
+| Android local runtime (0.25.0) | Python (Pyodide/WASM), JavaScript worker | On-device execution and actual image snapshots via the same MCP tool; no compute service |
+| Android optional cloud runtime | User-configured [Modal runner](https://github.com/Imlevion/qpeo-modal-runner), selected staged text snapshot | Integrated asynchronous execution, per-run render directory, real JPEG MCP images; requires deployed compatible runner |
 
-The Android app does not execute arbitrary native libraries in the phone process or launch desktop applications. Version 0.24.0 connects an optional external execution backend through the same provider MCP connection. A compatible Linux/desktop/cloud runtime is required for native packages such as bpy or a rendering-enabled Godot executable. Android WebView preview is scoped to eligible staged text resources, blocks external network access, and does not automatically load external CDNs or binary assets. The runtime image channel sends refreshed snapshots, not a continuous desktop stream or remote control.
+The Android local runtime is intentionally not a full Linux distribution. Pyodide runs compatible Python packages in WebAssembly; JavaScript runs in a dedicated worker. Both use the phone's CPU/RAM, a restricted virtual file system, and no arbitrary network or native Android shell. Desktop bpy, native Godot, Node.js native modules and arbitrary pip wheels are **not supported** locally by this implementation. The optional external backend remains a separate explicit choice. The runtime image channel sends actual snapshots, not a continuous desktop stream or remote control.
 
 For a visual Android project, open **Preview & share visual**. Tap **Share frame with AI**, or explicitly enable the optional auto-share checkbox while the view is open. The AI reads the latest shared frame via the existing single MCP tool:
 
@@ -52,11 +53,31 @@ For a supported Linux/Termux/desktop runtime, install Pillow once, start the CLI
 
 Typical output producers include Blender bpy's render-to-file API, a rendering-enabled Godot viewport saved as PNG, a browser screenshot, or a Python plotting library. They all share the same frame protocol. Blender image transport was exercised with an actual bpy-generated render locally; Godot viewport capture, Android native capture, live Modal deployment, and live provider image handling still need verification.
 
-## Android external runtime (optional)
+## Android local runtime (0.25.0)
+
+1. Open a project and select **Enable local runtime**. No Modal account, deployment or runner key is needed. Consent applies to the selected workspace.
+2. Start the AI session using the existing Qpeo connection. The AI requests `runtime_status`, then calls the existing Qpeo tool with a single runtime operation.
+3. For Python, choose `engine: "python"` (default), `packages: ["pillow"]`, and a script that produces a real image. For example:
+
+```python
+from PIL import Image, ImageDraw
+import os
+im = Image.new("RGB", (640, 480), "#132432")
+ImageDraw.Draw(im).ellipse((160, 80, 480, 400), fill="#ffa84d")
+im.save(os.path.join(os.environ["QPEO_RENDER_DIR"], "frame.png"))
+```
+
+   Use `runtime_run {engine,script,packages?,frame_path?,seconds?}`; poll its job with `runtime_poll {job}`. Then call `runtime_preview {path:"renders/frame.png"}` and poll the preview job. The same image is available in the app's Runtime frame view. JavaScript workers can use `readText(path)`, `writeFrame(path, bytes)` and browser APIs supported by the WebView (e.g. OffscreenCanvas where available).
+4. The pinned Pyodide engine is included in the APK. Compatible packages listed in its release lockfile may be downloaded from the official release CDN, checked against SHA-256 and cached on the device. The first package download needs internet; cached packages do not need cloud compute. Each execution starts with a fresh worker and selected source snapshot; installed archive files, not the interpreter state, are cached. There is no implicit cloud fallback.
+5. Limits: one job at a time, 10–300 seconds, 4 MiB selected UTF-8 source (up to 1000 files), 2 MiB input image converted to at most 42 KB JPEG, cache around 256 MiB, and low-memory/thermal checks. The assistant should reduce workload or choose a compatible library when the phone cannot run a job. Changes made inside the runtime are temporary; persist source via staged Qpeo edits.
+
+The local routing and image contract are covered by automated fixture tests; actual Android WebView loading, package requests, rendering and provider image support still require real-device testing. This is the initial runtime adapter, not full native engine support.
+
+## Android cloud runtime (optional, not a fallback)
 
 1. Deploy the current [Qpeo Modal Runner](https://github.com/Imlevion/qpeo-modal-runner) to your own Modal account. Keep its runner access key private. A cloud runtime is optional and may incur resource costs.
-2. In Qpeo Settings, choose **Configure external runtime**. Enter the HTTPS Modal endpoint and its access key in the local Android dialog once; both are encrypted using Android Keystore. No credentials are passed to the AI provider.
-3. Create or open a project and explicitly **Enable external runtime**. The selected text source can now be synchronized to the external sandbox, and the selected AI is allowed to execute commands there. Without this consent, the phone remains in local staging mode.
+2. In Qpeo Settings, choose **Configure optional cloud runner**. Enter the HTTPS Modal endpoint and its access key in the local Android dialog once; both are encrypted using Android Keystore. No credentials are passed to the AI provider.
+3. Create or open a project and explicitly **Use cloud runtime instead**. The selected text source can now be synchronized to the external sandbox, and the selected AI is allowed to execute commands there. Without this consent, the phone remains in local staging mode.
 4. Start your usual AI session. The same Qpeo MCP tool supports a single operation per call:
 
    - `runtime_status {}`: current runtime availability.
@@ -84,6 +105,8 @@ python -m pip install Pillow  # only for renderer-output preview
 python devtools/check.py
 python devtools/test_android_adapter.py
 python devtools/test_connection_hub.py
+python devtools/test_local_runtime.py
+node devtools/test_local_worker.cjs
 python qpeo-universal.py --help
 ```
 

@@ -10,3 +10,6 @@ __pycache__/
 workspace/
 credentials.json
 auth.json
+
+# Generated pinned local runtime assets
+/android/app/src/main/assets/localruntime/pyodide/

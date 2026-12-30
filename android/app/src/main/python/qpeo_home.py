@@ -469,7 +469,7 @@ const runtimeSettings=document.createElement('div');runtimeSettings.className='p
 const runtimeTitle=document.createElement('h2');runtimeTitle.textContent=tr('Execution runtime','Runtime eksekusi');
 const runtimeConfigState=document.createElement('p');runtimeConfigState.id='runtimeConfigState';
 const runtimeConfig=document.createElement('a');runtimeConfig.className='action wide';runtimeConfig.href='qpeo://runtime-config';
-runtimeConfig.textContent=tr('Configure external runtime','Atur runtime eksternal');
+runtimeConfig.textContent=tr('Configure optional cloud runner','Atur cloud runner opsional');
 runtimeSettings.append(runtimeTitle,runtimeConfigState,runtimeConfig);
 settings.append(runtimeSettings);
 function runtimeControl(id){
@@ -478,11 +478,17 @@ function runtimeControl(id){
  const btn=document.createElement('button');btn.id=id;btn.type='button';btn.className='wide';
  btn.onclick=async()=>{
    if(!current?.runtime)return;
-   const enable=!current.runtime.enabled;
-   if(enable&&!await qpeoConfirm(tr('Allow this project’s selected source files to be uploaded to your external runner and allow AI to run code there? Cloud resource costs may apply.','Izinkan file sumber terpilih proyek ini diunggah ke runtime eksternal dan AI menjalankan kode di sana? Biaya cloud mungkin berlaku.')))return;
-   await act('runtime_enable',{enable,confirm:enable});
+   const enable=!current.runtime.enabled||current.runtime.mode!=='local';
+   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally on your phone? Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal di HP? Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
+   await act('runtime_enable',{enable,mode:'local',confirm:enable});
  };
- wrap.append(label,btn);return wrap;
+ const cloud=document.createElement('button');cloud.id=id+'Cloud';cloud.type='button';cloud.className='wide secondary';
+ cloud.onclick=async()=>{
+   const enable=!current?.runtime?.enabled||current.runtime.mode!=='cloud';
+   if(enable&&!await qpeoConfirm(tr('Explicitly upload selected source to your configured cloud runner? Cloud costs or limits may apply.','Unggah sumber terpilih ke cloud runner yang kamu atur? Biaya atau batas cloud mungkin berlaku.')))return;
+   await act('runtime_enable',{enable,mode:'cloud',confirm:enable});
+ };
+ wrap.append(label,btn,cloud);return wrap;
 }
 const runtimePrepared=runtimeControl('runtimePreparedButton');
 const runtimeActive=runtimeControl('runtimeActiveButton');
@@ -496,12 +502,13 @@ function drawHome(d){
  const h=d.hub;if(!h)return;
  const configured=!!d.device.configured;
  const rt=d.runtime||{};
- text('runtimeConfigState',rt.configured?tr('External runner configured.','Runtime eksternal siap diatur untuk proyek.'):tr('Optional · no runner configured.','Opsional · runtime belum diatur.'));
+ text('runtimeConfigState',rt.cloud_configured?tr('Local runtime first · optional cloud configured.','Runtime lokal utama · cloud opsional sudah diatur.'):tr('Local runtime first · no cloud runner needed.','Runtime lokal utama · tidak perlu cloud runner.'));
  runtimeConfig.hidden=d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
-   const b=$(id);b.disabled=!rt.configured;
-   b.textContent=rt.enabled?tr('Disable external runtime','Nonaktifkan runtime eksternal'):tr('Enable external runtime','Aktifkan runtime eksternal');
-   text(id+'State',rt.enabled?tr('External runtime · ','Runtime eksternal · ')+(rt.state||'idle'):rt.configured?tr('Local source only until enabled.','Source tetap lokal hingga diaktifkan.'):tr('Configure a runner in Settings first.','Atur runtime di Pengaturan dahulu.'));
+   const b=$(id),cloud=$(id+'Cloud');b.disabled=!rt.local_available;
+   b.textContent=rt.enabled&&rt.mode==='local'?tr('Disable local runtime','Nonaktifkan runtime lokal'):tr('Enable local runtime','Aktifkan runtime lokal');
+   cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.enabled&&rt.mode==='cloud'?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
+   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.'));
  }
 
  $('hubDetails').hidden=!h.ready;

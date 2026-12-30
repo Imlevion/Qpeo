@@ -36,6 +36,15 @@ jobs:
           python devtools/test_android_adapter.py
           python devtools/test_connection_hub.py
           python devtools/test_account_relay.py
+          python devtools/test_external_runtime.py
+          python devtools/test_local_runtime.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bundle and smoke-test local Python engine
+        run: |
+          node devtools/test_local_worker.cjs
+          bash android/build-local-runtime.sh
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
@@ -50,6 +59,7 @@ jobs:
         run: |
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -l "$apk" | grep 'lib/arm64-v8a/libqpeorelay.so'
+          unzip -l "$apk" | grep 'assets/localruntime/pyodide/pyodide.asm.wasm'
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > APKINFO.txt
           grep "package: name='id.qpeo.app'" APKINFO.txt

@@ -194,6 +194,11 @@ def runtime_request(body):
     try:return json.loads(str(jclass("id.qpeo.local.RuntimeHttp").request(config[0],config[1],json.dumps(body,ensure_ascii=False,separators=(",",":")))))
     except Exception:raise RuntimeError("External runtime request failed; check connection and endpoint.") from None
 
+def local_runtime_request(body):
+    if _context is None:raise RuntimeError("Android local runtime unavailable.")
+    from java import jclass
+    return json.loads(str(jclass("id.qpeo.local.LocalRuntimeHost").request(_context,json.dumps(body,ensure_ascii=False,separators=(",",":")))))
+
 def make_panel(runtime):
     from qpeo_hub import Hub, PROVIDERS
     class AndroidPanel(runtime.LocalPanel):
@@ -222,7 +227,7 @@ def make_panel(runtime):
             d=super().status()
             d["device"]=device();d["prefs"]=self.prefs
             d["hub"]=self.hub.status(self.selected_provider)
-            d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":bool(runtime_config()),"enabled":False,"state":"idle"}
+            d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"mode":"local","enabled":False,"state":"idle"}
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
             else:d["recent"]=[dict(row) for row in self.recent_cache]
@@ -261,9 +266,12 @@ def make_panel(runtime):
             self.project.workspace_id=__import__("secrets").token_hex(8)
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
-            self.project.runtime_bridge=ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard)
+            from qpeo_local_runtime import LocalRuntime, RuntimeManager
+            self.project.runtime_bridge=RuntimeManager(
+                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard),
+                ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
-            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; external runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
+            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
@@ -310,8 +318,8 @@ def make_panel(runtime):
                     self.task=task.strip()
                 if name=="runtime_enable":
                     if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
-                    if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm the external execution and source upload.")
-                    try:self.project.runtime_bridge.enable(a["enable"])
+                    if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
+                    try:self.project.runtime_bridge.enable(a["enable"],a.get("mode","local"))
                     except ValueError as ex:raise runtime.Fail(str(ex)) from None
                     return self.status()
                 if name=="settings":
@@ -460,7 +468,10 @@ def project_handoff():
         else:
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
         if d.get("runtime",{}).get("enabled"):
-            prompt+=" External runtime is enabled for this project. Use runtime_run to execute or install compatible packages, then runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
+            if d["runtime"].get("mode")=="local":
+                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. No native shell, bpy, Godot engine, or automatic cloud fallback. Keep persistent source edits via Qpeo."
+            else:
+                prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
         if getattr(_panel,"previous_provider",None):
             from qpeo_hub import PROVIDERS
             prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
