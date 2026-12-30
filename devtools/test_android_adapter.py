@@ -126,6 +126,12 @@ with tempfile.TemporaryDirectory() as d:
         assert handoff["provider"]=="claude" and name in handoff["prompt"] and w["id"] in handoff["prompt"] and "Implement touch controls" in handoff["prompt"]
         assert first["key"] not in handoff["prompt"] and str(base) not in handoff["prompt"]
         assert app._panel.project.workspace_id==w["id"] and w["id"] in app._panel.project.instructions
+        switched=call("hub_select",provider="gemini",confirm=True)
+        assert switched["workspace"]["id"]==w["id"] and switched["workspace"]["access"]
+        handoff=json.loads(app.project_handoff())
+        assert handoff["provider"]=="gemini" and "switching from Claude" in handoff["prompt"] and "Implement touch controls" in handoff["prompt"]
+        switched=call("hub_select",provider="claude",confirm=True)
+        assert switched["workspace"]["id"]==w["id"] and switched["workspace"]["access"]
         call("stop")
         wait_for(lambda d:d["phase"]=="review")
         try:app.project_handoff();raise AssertionError("Prompt after stopping")

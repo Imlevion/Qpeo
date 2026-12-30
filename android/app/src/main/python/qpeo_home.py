@@ -59,7 +59,7 @@ function paintPage(d){
   const dest=b.dataset.dest;
   b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&d.phase!=='idle')
  }
- if(inMenu&&sceneReady)sendMenu(false);
+ if(inMenu&&sceneReady&&!providerLaunch)sendMenu(false);
  const folder=state==='folder'&&!!$('folder').value;
  $('prepare').hidden=state==='folder'&&!folder;
  fileOptions.hidden=!folder;
@@ -67,7 +67,7 @@ function paintPage(d){
  if(state==='picker'&&pickerMode==='existing')text('pageName',tr('Open folder','Buka folder'));
  if(state==='folder')text('pageName',folder?tr('Choose files','Pilih file'):tr('Open folder','Buka folder'));
  if(d.hub?.pending?.length&&!pushedApproval&&veilDialog.hidden){
-  pushedApproval=true;gotoSection('setup')
+  pushedApproval=true;cancelProviderLaunch();gotoSection('setup')
  }else if(!d.hub?.pending?.length)pushedApproval=false;
  if(sceneReady&&!page.dataset.ready){
   page.dataset.ready='1';sendMenu(false);
@@ -111,6 +111,8 @@ window.qpeoBack=()=>{
 window.addEventListener('message',e=>{
  if(!studioFrame||e.source!==studioFrame.contentWindow||e.origin!=='null'||e.data?.qpeo!==true)return;
  const {action,index}=e.data;
+ if(action==='provider'){finishProviderLaunch(index);return}
+ if(providerLaunch)return;
  if(action==='soundState'){
   soundState(!!e.data.muted);
   if(secret!=='test')location.href=e.data.muted?'qpeo://sound-off':'qpeo://sound-on';
@@ -374,6 +376,7 @@ main:not([data-screen=setup]) #connectionHub,main:not([data-screen=settings]) .f
 #pickFolder span{overflow-wrap:anywhere}
 #prepareForm #newFields>label:nth-of-type(2){display:block!important}
 #hubProviderPicker{flex:1}
+.providerChoice{display:flex;gap:12px;align-items:center;margin:12px 0}.providerChoice span{font-size:13px;font-weight:700}.providerChoice .paperSelect{min-width:140px}
 #settings[open] label[for=langPicker]{margin-top:0}
 #pickerCurrent{overflow-wrap:anywhere}
 
@@ -398,7 +401,30 @@ const en=document.documentElement.lang==='en', tr=(a,b)=>en?a:b;
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 try{const font=new FontFace('DM',bytes(FONTDATA),{weight:'100 1000'});font.load().then(f=>document.fonts.add(f)).catch(()=>{})}catch{}
 const settings=$('settings'),hub=$('connectionHub');
-let launchProject=false;
+let launchProject=false, providerLaunch=null;
+function cancelProviderLaunch(){
+ if(!providerLaunch)return false;
+ clearTimeout(providerLaunch.timer);providerLaunch=null;
+ gotoSection('session');return true
+}
+function finishProviderLaunch(id){
+ if(!providerLaunch||providerLaunch.id!==id)return;
+ const launch=providerLaunch;clearTimeout(launch.timer);providerLaunch=null;
+ gotoSection('session');
+ if(!current?.workspace?.access||current.workspace.id!==launch.workspace||current.hub.provider!==launch.provider)return;
+ if(secret==='test')window.dispatchEvent(new CustomEvent('qpeo:provider-launch',{detail:launch.provider}));
+ else location.href='qpeo://open-project'
+}
+function beginProviderLaunch(){
+ if(providerLaunch||!current?.workspace?.access)return;
+ const id=String(performance.now()),h=current.hub;
+ providerLaunch={id,workspace:current.workspace.id,provider:h.provider,timer:null};
+ if(!sceneReady||!studioFrame||h.provider==='custom'){finishProviderLaunch(id);return}
+ togglePage(false);
+ postScene({cmd:'launch-provider',id,label:h.label});
+ providerLaunch.timer=setTimeout(()=>finishProviderLaunch(id),8000)
+}
+$('openNow').onclick=e=>{e.preventDefault();beginProviderLaunch()};
 $('hubDetails').before($('hubPending'));
 $('recent').hidden=true;
 $('pickerCancel').hidden=true;
@@ -458,9 +484,16 @@ function drawHome(d){
  $('start').hidden=!configured;
  $('hubStop').disabled=['connecting','active','stopping'].includes(d.phase);
  const w=d.workspace;
+ const select=$('hubProvider'),picker=$('hubProviderPicker');
+ select.disabled=['connecting','stopping'].includes(d.phase);
+ if(picker){
+  const host=!['settings','setup'].includes(sectionName)&&['active','prepared'].includes(d.phase)?(d.phase==='active'?activeProvider:preparedProvider):select.parentElement;
+  if(picker.parentElement!==host){if(host===select.parentElement)select.before(picker);else host.append(picker)}
+  syncSelectors()
+ }
  if(w){
   text('workspaceScope',h.label+' · '+w.file_count+' '+tr('selected files','file dipilih')+' · '+(w.readonly?tr('read only','baca saja'):tr('edits staged for review','edit masuk tinjauan')));
-  text('accessStatus',w.access?tr('Only this folder is available through '+h.label+'.','Hanya folder ini yang tersedia melalui '+h.label+'.'):'');
+  text('accessStatus',w.access?tr(h.label+' has access to this workspace. Switch AI without losing staged edits.',h.label+' memiliki akses ke proyek ini. Ganti AI tanpa kehilangan edit sementara.'):'');
  }
  text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
  text('openNow',h.provider==='custom'?tr('Copy project prompt','Salin prompt proyek'):tr('Copy prompt & open ','Salin prompt & buka ')+h.label);
@@ -471,7 +504,7 @@ function drawHome(d){
 
  if(d.phase==='active'&&launchProject){
   launchProject=false;
-  if(d.prefs.auto&&h.provider!=='custom'&&!document.hidden)$('openNow').click()
+  if(d.prefs.auto&&h.provider!=='custom'&&!document.hidden&&!['settings','setup'].includes(sectionName)&&!h.pending?.length)beginProviderLaunch()
  }
  if(['review','complete','idle'].includes(d.phase))launchProject=false;
 
@@ -594,6 +627,20 @@ for(const id of ['hubProvider','lang']){
  b.setAttribute('aria-haspopup','dialog');b.id=id+'Picker';select.hidden=true;select.before(b);selectors.push([select,b])
 }
 function syncSelectors(){for(const [s,b] of selectors){b.textContent=s.selectedOptions[0]?.textContent||'';b.disabled=s.disabled||locked}}
+const activeProvider=document.createElement('div'),preparedProvider=document.createElement('div');
+for(const [host,anchor] of [[activeProvider,$('openNow')],[preparedProvider,taskLabel]]){
+ host.className='providerChoice';const label=document.createElement('span');
+ label.textContent=tr('AI provider','Penyedia AI');host.append(label);anchor.before(host)
+}
+$('hubProvider').onchange=async()=>{
+ const p=$('hubProvider').value,old=current.hub.provider;
+ if(p===old)return;
+ if(current.phase==='active'&&!await qpeoConfirm(tr('Transfer this workspace to the selected AI? The previous AI loses access. Your staged files and task stay here.','Alihkan proyek ke AI pilihan? AI sebelumnya kehilangan akses. File sementara dan tugas tetap tersimpan.'))){
+  $('hubProvider').value=old;syncSelectors();return
+ }
+ await act('hub_select',{provider:p,confirm:true});
+ $('hubProvider').value=current.hub.provider;syncSelectors()
+};
 syncSelectors();
 const originalBusy=busy;
 busy=function(value){originalBusy(value);syncSelectors()};
@@ -641,7 +688,7 @@ window.addEventListener('click',e=>{
 window.addEventListener('blur',releasePreview);
 document.addEventListener('visibilitychange',releasePreview);
 const originalBack=window.qpeoBack;
-window.qpeoBack=()=>closeDialog()||originalBack();
+window.qpeoBack=()=>closeDialog()||cancelProviderLaunch()||originalBack();
 document.addEventListener('keydown',e=>{
  if(veilDialog.hidden)return;
  if(e.key==='Escape'){e.preventDefault();closeDialog()}
@@ -679,4 +726,4 @@ def home(s,language):
       if(!item.permission_needed||pickerMode==='new')continue;
       item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.21.0')
+    return s.replace('Qpeo __VERSION__','Qpeo 0.22.0')

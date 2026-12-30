@@ -1997,6 +1997,12 @@ addEventListener('sieve:complete',e=>{
 });
 addEventListener('message',e=>{
  if(e.source!==parent)return;
+ if(e.data?.cmd==='launch-provider'){
+  restore();sheet(false);
+  const source=all('#new button')[2];
+  if(source&&!source.disabled)activate(project({name:e.data.label,preset:3,id:e.data.id},'provider'),source);
+  return
+ }
  if(e.data?.cmd==='enter'){enterScene();return}
  if(e.data?.cmd==='sound'){studioSound(e.data.tone);return}
  if(e.data?.cmd==='mute'){if(muted!==e.data.muted)mute();return}

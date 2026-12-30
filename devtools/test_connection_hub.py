@@ -162,6 +162,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (project1/"main.js").read_text()=="let score=1;"
         other=init("gemini",gkey)
         assert tool("gemini",gkey,other,[{"tool":"read","args":{"path":"main.js"}}])[2]["result"]["isError"]
+        hub.switch_provider("gemini")
+        assert hub.project is p1 and hub.provider=="gemini" and not p1.known
+        assert tool("chatgpt",akey,active,[{"tool":"tree","args":{}}])[0]==404
+        assert tool("gemini",gkey,other,[{"tool":"tree","args":{}}])[0]==404
+        switched=init("gemini",gkey)
+        st,_,r=tool("gemini",gkey,switched,[{"tool":"read","args":{"path":"main.js"}}])
+        assert st==200 and "score=2" in r["result"]["content"][0]["text"]
+        assert (project1/"main.js").read_text()=="let score=1;"
+        hub.switch_provider("chatgpt")
+        assert tool("chatgpt",akey,active,[{"tool":"tree","args":{}}])[0]==404
         hub.detach()
         assert p1.apply(p1.changed())["verified"] and (project1/"main.js").read_text()=="let score=2;"
         project2=root/"two";project2.mkdir();state2=root/"state2";state2.mkdir()

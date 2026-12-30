@@ -87,6 +87,17 @@ def check(size=None):
         document.getElementById('studio').contentWindow.postMessage({check:'busy'},'*');
         await sleep(350);
         if(!window.busyVerified)throw Error('Current project not verified');
+        const active={...fake,phase:'active',workspace:{...fake.workspace,access:true}};
+        render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;
+        await sleep(320);hit('#hubProviderPicker');
+        let completed=false,opened=false;
+        const collect=e=>{if(e.data?.action==='provider')completed=true};
+        window.addEventListener('message',collect);
+        window.addEventListener('qpeo:provider-launch',()=>{opened=true},{once:true});
+        hit('#openNow').click();
+        await sleep(1500);
+        window.removeEventListener('message',collect);
+        if(!completed||!opened||document.body.classList.contains('inStudio'))throw Error('Provider launch animation or handoff failed');
         render(original);gotoSection('new');await sleep(400);
 
         exclude('#gear','#hubProviderPicker','#langPicker','#exit','#pickFolder','#phoneFolder','#accountBox','#scope');

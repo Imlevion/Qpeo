@@ -221,6 +221,19 @@ class Hub:
             if self.backend:raise self.runtime.Fail("Selesaikan proyek aktif dulu")
             project.refresh()
             self.backend=Backend(self.runtime,project);self.project=project;self.provider=provider
+    def switch_provider(self,provider):
+        # dispatch holds this same lock through completion of every forwarded RPC.
+        # Rotate MCP sessions, without stopping the staged workspace.
+        with self.lock:
+            if provider not in PROVIDERS or not self.ready or not self.backend or not self.project or self.stop_event.is_set() or self.project.deadline<=time.monotonic():
+                raise self.runtime.Fail("No active workspace to transfer")
+            if provider==self.provider:return
+            replacement=Backend(self.runtime,self.project)
+            old=self.backend
+            self.project.known.clear()
+            self.project.refresh()
+            self.backend=replacement;self.provider=provider
+            old.close()
     def detach(self):
         with self.lock:
             if self.project:self.project.session.stop()

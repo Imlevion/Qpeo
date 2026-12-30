@@ -228,6 +228,7 @@ def make_panel(runtime):
                     raise runtime.Fail("Folder HP tidak dapat dibaca: "+str(ex)[:150]) from ex
             super().prepare(a)
             self.task=""
+            self.previous_provider=None
             self.project.workspace_id=__import__("secrets").token_hex(4)
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
@@ -283,13 +284,19 @@ def make_panel(runtime):
                     return self.status()
                 if name=="hub_select":
                     p=a.get("provider")
-                    if p not in PROVIDERS or self.phase in ("active","connecting","stopping"):raise runtime.Fail("Selesaikan proyek aktif sebelum mengganti AI")
+                    if p not in PROVIDERS or self.phase in ("connecting","stopping"):raise runtime.Fail("Wait until the connection is stable")
+                    if self.phase=="active" and p!=self.selected_provider:
+                        if a.get("confirm") is not True:raise runtime.Fail("Confirm workspace transfer")
+                        old=self.selected_provider
+                        self.hub.switch_provider(p)
+                        self.previous_provider=old
+                        self.endpoint=self.hub.resource(p);self.key=self.hub.keys[p]
                     self.selected_provider=p;self.hub.target=p;self.persist();return self.status()
                 if name=="hub_connect":
                     self.hub.target=self.selected_provider
                     self.hub.start();self.hub.allow_pairing(self.selected_provider);return self.status()
                 if name=="hub_manual":
-                    if self.phase in ("active","connecting","stopping"):raise runtime.Fail("Finish the active project first")
+                    if self.phase in ("connecting","stopping"):raise runtime.Fail("Wait until the connection is stable")
                     try:self.hub.manual_client(self.selected_provider,runtime.string(a.get("redirect"),1500))
                     except ValueError as ex:raise runtime.Fail(str(ex)) from None
                     return self.status()
@@ -413,5 +420,8 @@ def project_handoff():
             prompt+=" This session is read-only. Analyze and suggest changes without editing."
         else:
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
+        if getattr(_panel,"previous_provider",None):
+            from qpeo_hub import PROVIDERS
+            prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
         prompt+="\n\n"+(_panel.task or ("Help me plan and build this project. Ask what I want to create if the folder is empty." if not w["file_count"] else "Review the project structure, explain how to run it, and ask what I want to change."))
         return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
