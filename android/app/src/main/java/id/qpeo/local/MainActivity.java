@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
             return true;
         }
+        if ("qpeo://native-managed".equals(u.toString()) && loaded!=null) {openManagedRuntime();return true;}
         if ("qpeo://native-config".equals(u.toString()) && loaded!=null) {showNativeConfig();return true;}
         if ("qpeo://runtime-config".equals(u.toString()) && loaded!=null) {
             showRuntimeConfig();return true;
@@ -221,6 +222,19 @@ public class MainActivity extends Activity {
         }
         return true;
     }
+    private static final int MANAGED_RUNTIME=6401;
+    private boolean managedRuntimeTrusted(){
+        try{
+            return getPackageManager().checkSignatures(getPackageName(),"id.qpeo.runtime")==android.content.pm.PackageManager.SIGNATURE_MATCH
+                &&getPackageManager().getApplicationInfo("id.qpeo.runtime",0).uid!=android.os.Process.myUid();
+        }catch(Exception e){return false;}
+    }
+    private void openManagedRuntime(){
+        if(!managedRuntimeTrusted()){Toast.makeText(this,"Qpeo Runtime extension missing or signature mismatch. No APK release yet.",Toast.LENGTH_LONG).show();return;}
+        Intent i=new Intent().setClassName("id.qpeo.runtime","id.qpeo.runtime.SetupActivity");
+        try{startActivityForResult(i,MANAGED_RUNTIME);}
+        catch(Exception e){Toast.makeText(this,"Could not open trusted runtime extension.",Toast.LENGTH_LONG).show();}
+    }
     private void showNativeConfig(){
         EditText secret=new EditText(this);secret.setHint("Local companion pairing key");secret.setInputType(129);secret.setSingleLine(true);secret.setSaveEnabled(false);
         secret.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -273,6 +287,17 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==MANAGED_RUNTIME){
+            if(result==RESULT_OK&&data!=null&&managedRuntimeTrusted()){
+                try{
+                    String key=data.getStringExtra("pairing");
+                    if(key==null||!key.matches("[A-Za-z0-9_-]{43}"))throw new SecurityException();
+                    Python.getInstance().getModule("qpeo_android").callAttr("save_native_config",key);
+                    view.evaluateJavascript("refresh()",null);
+                }catch(Exception e){Toast.makeText(this,"Finish active project or restart runtime pairing.",Toast.LENGTH_LONG).show();}
+            }
+            return;
+        }
         if(request==PICK_FOLDER && result==RESULT_OK && data!=null && data.getData()!=null){
             Uri tree=data.getData();
             try{

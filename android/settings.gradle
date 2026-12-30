@@ -4,3 +4,4 @@ rootProject.name = 'QpeoAndroid'
 include ':app'
 
 include ':viewport-smoke'
+include ':runtime-host'

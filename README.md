@@ -123,3 +123,5 @@ The automated suite uses local fixtures and simulated provider connections, not 
 Qpeo is experimental. It does not bypass provider quotas, install arbitrary desktop packages on Android, promise perpetual free inference, or guarantee a stable tunnel. Public repositories contain only project source, documentation, and reproducible tests: no credentials, private signing material, personal projects, or real session data.
 
 Development branch: [native local compatibility and release gate](docs/native-companion.md). The stable APK remains 0.27.0 until Android device validation passes.
+
+Development research: [Qpeo-managed Android Linux runtime](docs/managed-linux-runtime.md) — optional separate-UID extension without Termux; no APK release until physical device gates pass.

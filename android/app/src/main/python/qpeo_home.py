@@ -471,7 +471,8 @@ const runtimeConfigState=document.createElement('p');runtimeConfigState.id='runt
 const runtimeConfig=document.createElement('a');runtimeConfig.className='action wide';runtimeConfig.href='qpeo://runtime-config';
 runtimeConfig.textContent=tr('Configure optional cloud runner','Atur cloud runner opsional');
 const nativeConfig=document.createElement("a");nativeConfig.className="action wide";nativeConfig.href="qpeo://native-config";nativeConfig.textContent=tr("Pair on-device Linux companion","Pasangkan companion Linux di HP");
-runtimeSettings.append(runtimeTitle,runtimeConfigState,nativeConfig,runtimeConfig);
+const managedConfig=document.createElement("a");managedConfig.className="action wide";managedConfig.href="qpeo://native-managed";managedConfig.textContent=tr("Set up Qpeo local Linux runtime","Siapkan runtime Linux lokal Qpeo");
+runtimeSettings.append(runtimeTitle,runtimeConfigState,managedConfig,nativeConfig,runtimeConfig);
 settings.append(runtimeSettings);
 function runtimeControl(id){
  const wrap=document.createElement('div');wrap.className='panel';
@@ -536,7 +537,7 @@ function drawHome(d){
  const configured=!!d.device.configured;
  const rt=d.runtime||{};
  text('runtimeConfigState',rt.cloud_configured?tr('Local runtime first · optional cloud configured.','Runtime lokal utama · cloud opsional sudah diatur.'):tr('Local runtime first · no cloud runner needed.','Runtime lokal utama · tidak perlu cloud runner.'));
- runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';
+ runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';managedConfig.hidden=d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
    const b=$(id),cloud=$(id+'Cloud'),native=$(id+'Native');b.disabled=!rt.local_available;
    b.textContent=rt.enabled&&rt.mode==='local'?tr('Disable local runtime','Nonaktifkan runtime lokal'):tr('Enable local runtime','Aktifkan runtime lokal');
