@@ -21,7 +21,52 @@ public class MainActivity extends Activity {
     private WebView view;
     private TextView status;
     private Button launch;
-    private android.animation.ObjectAnimator breath;
+    private FrameLayout shell;
+    private Opening opening;
+    private boolean revealing;
+    private long startingUntil;
+    private final class Opening extends android.view.View {
+        final android.graphics.Paint ink=new android.graphics.Paint(3);
+        final android.graphics.Path drop=new android.graphics.Path();
+        final long born=android.os.SystemClock.uptimeMillis();
+        final int paper;
+        Opening(){super(MainActivity.this);
+            int h=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            paper=Color.parseColor(h>=19||h<5?"#171d3f":h>=17?"#ffdbc2":"#fff6dc");setBackgroundColor(paper);
+            setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        @Override protected void onDraw(android.graphics.Canvas c){
+            super.onDraw(c);
+            float w=getWidth(),h=getHeight(),u=Math.min(w,h);
+            float t=(android.os.SystemClock.uptimeMillis()-born)/1000f;
+            float k=Math.min(1,t/.66f),e=1-(1-k)*(1-k)*(1-k);
+            float x=w*.5f,y=h*(.15f+.32f*e)+(float)Math.sin(t*3)*u*.009f;
+            float r=u*.058f,stretch=1+.22f*(float)Math.sin(k*Math.PI);
+            c.save();c.translate(x,y);c.scale(r,r*stretch);
+            drop.reset();drop.moveTo(0,-1.55f);drop.cubicTo(-.23f,-.79f,-1.02f,-.18f,-1.02f,.39f);
+            drop.cubicTo(-1.02f,1.05f,-.45f,1.31f,0,1.31f);drop.cubicTo(.45f,1.31f,1.02f,1.05f,1.02f,.39f);
+            drop.cubicTo(1.02f,-.18f,.23f,-.79f,0,-1.55f);drop.close();
+            ink.setShader(new android.graphics.LinearGradient(-.6f,-1f,.8f,1.25f,new int[]{0xffffe49a,0xffffbd25,0xffdf7820},null,android.graphics.Shader.TileMode.CLAMP));
+            ink.setStyle(android.graphics.Paint.Style.FILL);c.drawPath(drop,ink);ink.setShader(null);
+            ink.setColor(0xaffffff0);c.drawOval(-.65f,-.16f,-.36f,.53f,ink);c.restore();
+            // Three ripples, phased smoothly with the falling drop. Geometry stays tiny on every screen.
+            for(int i=0;i<3;i++){
+                float q=(Math.max(0,t-.31f)*.67f+i/3f)%1f;
+                ink.setStyle(android.graphics.Paint.Style.STROKE);ink.setStrokeWidth(Math.max(1,u*.003f));
+                ink.setColor(Color.argb((int)(95*(1-q)*e),207,143,44));
+                float a=u*(.05f+.19f*q),b=a*.25f,cy=h*.59f;
+                c.drawOval(x-a,cy-b,x+a,cy+b,ink);
+            }
+            ink.setStyle(android.graphics.Paint.Style.FILL);
+            if(isShown()&&!revealing)postInvalidateOnAnimation();
+        }
+    }
+    private void revealOpening(){
+        if(revealing||opening==null||opening.getVisibility()!=android.view.View.VISIBLE)return;
+        revealing=true;
+        opening.animate().alpha(0f).setDuration(360).setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator())
+            .withEndAction(()->{opening.setVisibility(android.view.View.GONE);opening.setAlpha(1f);}).start();
+    }
     private volatile String loaded;
     private String studioUrl() {
         String entry=loaded;
@@ -34,11 +79,12 @@ public class MainActivity extends Activity {
         public void run() {
             String endpoint = QpeoService.url;
             if (endpoint != null && !endpoint.equals(loaded)) {
-                loaded = endpoint; status.setVisibility(android.view.View.GONE);breath.cancel();
+                loaded = endpoint; status.setVisibility(android.view.View.GONE);
                 launch.setVisibility(android.view.View.GONE); view.setVisibility(android.view.View.VISIBLE);
                 view.loadUrl(endpoint);
-            } else if (endpoint == null && !QpeoService.started) {
-                loaded = null; view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
+                ui.postDelayed(()->{if(endpoint.equals(loaded)&&!revealing)revealOpening();},14000);
+            } else if (endpoint == null && !QpeoService.started && (QpeoService.error!=null||android.os.SystemClock.uptimeMillis()>=startingUntil)) {
+                loaded = null; opening.setVisibility(android.view.View.GONE);view.setVisibility(android.view.View.GONE); status.setVisibility(android.view.View.VISIBLE);
                 launch.setVisibility(android.view.View.VISIBLE);
                 status.setText(QpeoService.error == null ? "Qpeo is ready." : QpeoService.error);
             }
@@ -47,8 +93,9 @@ public class MainActivity extends Activity {
     };
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        startingUntil=android.os.SystemClock.uptimeMillis()+4500;
         if(!QpeoService.started)startForegroundService(new Intent(this,QpeoService.class));
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(248,245,235));
+        FrameLayout root = new FrameLayout(this);shell=root; root.setBackgroundColor(Color.rgb(255,246,220));
         // SDK 35 edge-to-edge: keep interactive controls clear of system bars and cutouts.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -59,13 +106,11 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
-        status = new TextView(this); status.setTextColor(Color.rgb(27,26,28)); status.setPadding(24,24,24,24); status.setText("Qpeo.");status.setTextSize(43);status.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        status.setLetterSpacing(-.065f);status.setGravity(android.view.Gravity.CENTER);
-        root.addView(status,new LinearLayout.LayoutParams(-1,0,1));
-        breath=android.animation.ObjectAnimator.ofFloat(status,"translationY",0f,-12f,0f);
-        breath.setDuration(950);breath.setRepeatCount(-1);breath.start();
-        status.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(loaded!=null)breath.cancel();});
-        launch = new Button(this); launch.setText("Open Qpeo"); launch.setOnClickListener(v -> startRuntime()); launch.setVisibility(android.view.View.GONE); root.addView(launch);
+        LinearLayout failure=new LinearLayout(this);failure.setOrientation(LinearLayout.VERTICAL);failure.setGravity(android.view.Gravity.CENTER);
+        status = new TextView(this);status.setTextColor(Color.rgb(27,26,28));status.setPadding(24,24,24,24);status.setTextSize(18);status.setGravity(android.view.Gravity.CENTER);
+        status.setVisibility(android.view.View.GONE);failure.addView(status,new LinearLayout.LayoutParams(-1,-2));
+        launch = new Button(this);launch.setText("Open Qpeo");launch.setOnClickListener(v -> startRuntime());launch.setVisibility(android.view.View.GONE);failure.addView(launch);
+        root.addView(failure,new FrameLayout.LayoutParams(-1,-1));
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false); settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -73,7 +118,17 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         view.setBackgroundColor(Color.rgb(248,245,235));
         getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        view.setWebChromeClient(new WebChromeClient());
+        view.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsAlert(WebView w,String url,String message,JsResult result){
+                new AlertDialog.Builder(MainActivity.this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Qpeo").setMessage(message)
+                    .setPositiveButton("OK",(d,i)->result.confirm()).setOnCancelListener(d->result.cancel()).show();return true;
+            }
+            @Override public boolean onJsConfirm(WebView w,String url,String message,JsResult result){
+                new AlertDialog.Builder(MainActivity.this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Qpeo").setMessage(message)
+                    .setPositiveButton("Continue",(d,i)->result.confirm()).setNegativeButton("Cancel",(d,i)->result.cancel())
+                    .setOnCancelListener(d->result.cancel()).show();return true;
+            }
+        });
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
                 if (!r.isForMainFrame()) return !r.getUrl().toString().equals(studioUrl());
@@ -90,7 +145,10 @@ public class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView w, String u) { return navigate(Uri.parse(u)); }
         });
-        root.addView(view,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root); root.requestApplyInsets();
+        root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        opening=new Opening();root.setBackgroundColor(opening.paper);root.addView(opening,new FrameLayout.LayoutParams(-1,-1));setContentView(root);root.requestApplyInsets();
+        getWindow().setStatusBarColor(opening.paper);getWindow().setNavigationBarColor(opening.paper);
+        if(opening.paper==Color.parseColor("#171d3f"))getWindow().getDecorView().setSystemUiVisibility(0);
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::onBackPressed);
     }
@@ -102,7 +160,8 @@ public class MainActivity extends Activity {
     }
     private void startRuntime() {
         if (QpeoService.started) return;
-        status.setText("Opening Qpeo…"); launch.setVisibility(android.view.View.GONE);
+        startingUntil=android.os.SystemClock.uptimeMillis()+4500;
+        status.setVisibility(android.view.View.GONE); launch.setVisibility(android.view.View.GONE);revealing=false;opening.setAlpha(1f);opening.setVisibility(android.view.View.VISIBLE);opening.invalidate();
         startForegroundService(new Intent(this,QpeoService.class));
     }
     private boolean navigate(Uri u) {
@@ -131,7 +190,7 @@ public class MainActivity extends Activity {
             input.setHint("ngrok authtoken");
             input.setInputType(129);input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             input.setSaveEnabled(false);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ngrok account")
+            AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("ngrok account")
                 .setMessage("Paste your ngrok authtoken here. It stays encrypted on this device. Close your tunnel before changing accounts.")
                 .setView(input).setPositiveButton("Save",null).setNegativeButton("Cancel",null)
                 .setNeutralButton("Forget",null).create();
@@ -145,6 +204,7 @@ public class MainActivity extends Activity {
             dialog.getButton(-3).setOnClickListener(v->saveToken("",dialog));
             return true;
         }
+        if ("qpeo://scene-ready".equals(u.toString()) && loaded!=null){revealOpening();return true;}
         if ("qpeo://minimize".equals(u.toString()) && loaded!=null){moveTaskToBack(true);return true;}
         if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
         if ("qpeo://export".equals(u.toString()) && loaded != null) {
@@ -174,7 +234,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
-    @Override protected void onDestroy() { breath.cancel();ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { opening.animate().cancel();ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
         if(request==PICK_FOLDER && result==RESULT_OK && data!=null && data.getData()!=null){

@@ -1,6 +1,7 @@
 """Touch-first Android home. Assets embedded locally from the owner's Sieve design."""
 from qpeo_font import DATA as font
 import json
+import re
 
 STUDIO=r"""
 let studioFrame=null,studioRows=[],inMenu=true,sceneReady=false,sectionName='new',lastPhase='',pushedApproval=false;
@@ -56,7 +57,7 @@ function loadStudio(){
  studioFrame=frame;frame.id='studio';frame.title='Qpeo';frame.setAttribute('sandbox','allow-scripts');
  frame.allow='autoplay';frame.referrerPolicy='no-referrer';frame.src='/studio.html';
  document.body.classList.add('inStudio');page.inert=true;document.body.append(frame);
- setTimeout(()=>{if(!sceneReady){frame.remove();studioFrame=null;togglePage(true);document.body.classList.add('offlineScene')}},9000)
+ setTimeout(()=>{if(!sceneReady){frame.remove();studioFrame=null;togglePage(true);document.body.classList.add('offlineScene');if(window.location.hash!=='#test')location.href='qpeo://scene-ready'}},9000)
 }
 window.qpeoBack=()=>{
  if(inMenu){postScene({cmd:'back'});return true}
@@ -67,7 +68,7 @@ window.qpeoBack=()=>{
 window.addEventListener('message',e=>{
  if(!studioFrame||e.source!==studioFrame.contentWindow||e.origin!=='null'||e.data?.qpeo!==true)return;
  const {action,index}=e.data;
- if(action==='ready'){sceneReady=true;if(current)paintPage(current);return}
+ if(action==='ready'){sceneReady=true;if(window.location.hash!=='#test')location.href='qpeo://scene-ready';if(current)paintPage(current);return}
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
  if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','quick'].includes(action))return;
  if(action==='settings'||action==='setup'){gotoSection(action);return}
@@ -271,6 +272,76 @@ $('start').onclick=runProject;
 $('next').onclick=async()=>{if(await act('reset')){$('name').value='';$('share').value='';choose('new');drawHome(current)}};
 """
 
+CONTROLS=r"""
+const veilDialog=document.createElement('div');
+veilDialog.id='qpeoDialog';veilDialog.hidden=true;
+veilDialog.innerHTML='<div class="dialogShade"></div><section role="dialog" aria-modal="true" aria-labelledby="dialogHeading" class="dialogPaper"><div class="dialogGrip"></div><h2 id="dialogHeading"></h2><div id="dialogContent"></div></section>';
+document.body.append(veilDialog);
+let dialogResolve=null,dialogFocus=null;
+function closeDialog(result=false){
+ if(veilDialog.hidden)return false;
+ veilDialog.hidden=true;
+ page.inert=inMenu;
+ const resolve=dialogResolve;dialogResolve=null;
+ dialogFocus?.focus({preventScroll:true});dialogFocus=null;
+ resolve?.(result);return true
+}
+veilDialog.querySelector('.dialogShade').onclick=()=>closeDialog();
+function openDialog(title){
+ if(!veilDialog.hidden)closeDialog();
+ dialogFocus=document.activeElement;
+ $('dialogHeading').textContent=title;$('dialogContent').replaceChildren();
+ veilDialog.hidden=false;page.inert=true
+}
+function dialogButton(label,fn,style=''){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.className=style;b.onclick=fn;return b
+}
+function qpeoConfirm(copy){
+ openDialog(tr('Confirm action','Konfirmasi tindakan'));
+ const p=document.createElement('p');p.textContent=copy;
+ const row=document.createElement('div');row.className='dialogActions';
+ row.append(dialogButton(tr('Cancel','Batal'),()=>closeDialog()),dialogButton(tr('Continue','Lanjutkan'),()=>closeDialog(true),'dialogPrimary'));
+ $('dialogContent').append(p,row);row.firstChild.focus();
+ return new Promise(resolve=>dialogResolve=resolve)
+}
+const selectors=[];
+for(const id of ['hubProvider','lang']){
+ const select=$(id);if(!select)continue;
+ const b=dialogButton('',()=>{
+  if(select.disabled||locked)return;
+  openDialog(select.getAttribute('aria-label')||tr('Language','Bahasa'));
+  for(const option of select.options){
+   const choice=dialogButton(option.textContent,()=>{
+     closeDialog();
+     if(select.value!==option.value){select.value=option.value;syncSelectors();select.dispatchEvent(new Event('change',{bubbles:true}))}
+   },'dialogOption');
+   choice.setAttribute('aria-pressed',String(option.selected));$('dialogContent').append(choice)
+  }
+  $('dialogContent').append(dialogButton(tr('Cancel','Batal'),()=>closeDialog(),'dialogCancel'));
+  $('dialogContent').querySelector('[aria-pressed=true]')?.focus()
+ },'paperSelect');
+ b.setAttribute('aria-haspopup','dialog');b.id=id+'Picker';select.hidden=true;select.before(b);selectors.push([select,b])
+}
+function syncSelectors(){for(const [s,b] of selectors){b.textContent=s.selectedOptions[0]?.textContent||'';b.disabled=s.disabled||locked}}
+syncSelectors();
+const originalBusy=busy;
+busy=function(value){originalBusy(value);syncSelectors()};
+const prevRender=render;
+render=function(d){prevRender(d);syncSelectors()};
+const originalBack=window.qpeoBack;
+window.qpeoBack=()=>closeDialog()||originalBack();
+document.addEventListener('keydown',e=>{
+ if(veilDialog.hidden)return;
+ if(e.key==='Escape'){e.preventDefault();closeDialog()}
+ if(e.key==='Tab'){
+  const all=[...veilDialog.querySelectorAll('button:not(:disabled)')],i=all.indexOf(document.activeElement);
+  if(e.shiftKey&&i<=0){e.preventDefault();all.at(-1)?.focus()}
+  else if(!e.shiftKey&&(i<0||i===all.length-1)){e.preventDefault();all[0]?.focus()}
+ }
+});
+
+"""
+
 def home(s,language):
     en=language=='en'
     s=s.replace('</style>',STYLE+'</style>').replace('#162b37','#f8f5eb')
@@ -293,4 +364,7 @@ def home(s,language):
     s=s.replace("if(!secret)message",STUDIO+"\nif(!secret)message")
     s=s.replace("if(!current?.device?.configured){","if(!current?.device?.configured){gotoSection('settings');")
     s=s.replace("settings').open=false;connectAI()", "settings').open=false;gotoSection('setup');connectAI()")
-    return s.replace('Qpeo __VERSION__','Qpeo 0.16.0')
+    s=re.sub(r"\.onclick=\(\)=>\{if\(confirm\(", ".onclick=async()=>{if(await qpeoConfirm(",s)
+    s=s.replace("if(!confirm(","if(!await qpeoConfirm(")
+    s=s.replace("if(!secret)message",CONTROLS+"\nif(!secret)message")
+    return s.replace('Qpeo __VERSION__','Qpeo 0.17.0')

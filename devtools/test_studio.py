@@ -25,6 +25,7 @@ def check():
     host=panel_html(runpy.run_path(str(root/'qpeo-universal.py'))['PANEL_HTML'],'en')
     host=host.replace('<script>',"""<script>
     const report=value=>fetch('/report/'+encodeURIComponent(value));
+    window.confirm=()=>{throw Error('Browser confirm escaped custom dialog')};
     window.onerror=(msg,url,line)=>report(String(msg).slice(0,90)+' '+line);
     window.addEventListener('message',e=>{
       if(e.origin!=='null')return;
@@ -33,12 +34,24 @@ def check():
       if(a==='ready')report(a);
       if(a==='new')setTimeout(()=>{
         if(!document.getElementById('name').getBoundingClientRect().width||document.body.classList.contains('inStudio'))throw Error('Project page unavailable');
+        const provider=document.getElementById('hubProvider'),picker=document.getElementById('hubProviderPicker');
+        if(!provider.hidden||!picker.getBoundingClientRect().width)throw Error('Custom provider picker missing');
+        picker.click();
+        if(document.getElementById('qpeoDialog').hidden||document.querySelectorAll('.dialogOption').length!==4)throw Error('Provider dialog failed');
+        document.querySelector('.dialogOption[aria-pressed=true]').click();
+        if(!document.getElementById('qpeoDialog').hidden)throw Error('Provider dialog stuck');
         document.getElementById('studioHome').click();
         if(!document.body.classList.contains('inStudio'))throw Error('Home button failed');
         report(a)
       },100);
       if(a==='settings')setTimeout(()=>{
         if(!document.getElementById('settings').open)throw Error('Settings not open');
+        document.getElementById('langPicker').click();
+        if(document.getElementById('qpeoDialog').hidden||document.querySelectorAll('.dialogOption').length!==2)throw Error('Language picker failed');
+        if(!window.qpeoBack()||!document.getElementById('qpeoDialog').hidden||document.body.classList.contains('inStudio'))throw Error('Dialog Back failed');
+        document.getElementById('exit').click();
+        if(document.getElementById('qpeoDialog').hidden||!document.querySelector('.dialogActions'))throw Error('Exit dialog missing');
+        document.querySelector('.dialogActions button').click();
         if(!window.qpeoBack()||!document.body.classList.contains('inStudio'))throw Error('Back failed');
         report(a)
       },100)
@@ -64,12 +77,12 @@ def check():
         threading.Thread(target=server.serve_forever,daemon=True).start()
         proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size=420,900','--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
-            until=time.monotonic()+20
+            until=time.monotonic()+28
             while time.monotonic()<until and proc.poll() is None and 'settings' not in events:time.sleep(.15)
             if not events and proc.poll() is not None:
                 print('Studio Chrome unavailable on runner');return
             assert events==['ready','new','settings'],events[:6]
-            print('Studio: PASS (sandboxed Chrome, portrait, menu and launch)')
+            print('Studio: PASS (sandboxed Chrome, portrait, custom pickers, confirm and back)')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)
             server.shutdown()

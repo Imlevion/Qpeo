@@ -834,7 +834,7 @@ function paintPath(d){
  let p=paintedPaths.get(d);
  if(p)return p;
  p=new Path2D(d);
- if(d.length>28&&!/\.\d{5}/.test(d)&&paintedPaths.size<240)paintedPaths.set(d,p);
+ if(!/\.\d{5}/.test(d)&&paintedPaths.size<800)paintedPaths.set(d,p);
  return p
 }
 function drawMika(c,P,part=()=>{}){
@@ -1316,7 +1316,7 @@ function perform(d,t){
    winkL:Math.max(side<0?w:0,pat,high*.97),winkR:Math.max(side>0?w:0,pat,high*.97,pose===3?w:0,Q?0:pulse(sec,7.03,7.15,7.39,7.66))
  };
  const rate=d.impact>=0&&!talking?.031:talking||active||speaking||landing||caught||u<1.46||blink>.01||opening<2?.012:.028;
- if(now-a.stamp>rate||a.stamp<0||Q){
+ if(a.stamp<0||Q||(opening>.68&&now-a.stamp>=Math.max(rate,quality<.9?.031:.016))){
   a.stamp=now;mc.setTransform(1,0,0,1,0,0);mc.clearRect(0,0,doll.width,doll.height);mc.scale(doll.width/760,doll.width/760);
   drawMika(mc,motion);
  }
@@ -1361,19 +1361,23 @@ function strokeMika(e){
 const flurry=$('breeze'),airplane=$('plane'),fx=flurry.getContext('2d');
 const introY=()=>small?H*.205:H*.425;
 const introX=()=>small?W*.488:W*.269;
+function resizeMika(){
+ const size=round(min(760,max(340,(small?min(W*.95,H*.5):min(.56*W,H*.82))*dpr))*quality);
+ if(doll.width!==size||doll.height!==size){doll.width=doll.height=size;cast.stamp=-1}
+}
 function measure(){
  lw=small?min(W*.59,H*.32):min(W*.396,H*.675);
  lx=introX()-lw/2;ly=introY()-lw*.122;
  dx=lx+lw*790/2429;dy=ly+lw*28/2429;
  rest=dy-min(H*(small?.111:.24),lw*.62);rad=clamp(lw*.073,15,60);
  const hint=$('hint');hint.style.top=(introY()+lw*.252+(small?6:11))+'px';hint.style.left=introX()+'px';
- const N=note.getBoundingClientRect();
+ 
  logoW=small?min(.201*W,H*.105):min(W*.139,H*.173);
  logoX=small?W*.051:W*.099;logoY=small?.041*H:.174*H;
  U=small?min(W*.638,H*.311):min(W*.382,H*.578);
  cx=small?.5*W:.72*W;cy=small?.451*H:.82*H;
  h={left:cx-U*.66,top:cy-.42*U,right:cx+.66*U,bottom:cy+.27*U,width:1.32*U,height:.69*U};
- doll.width=doll.height=round(min(760,max(390,(small?min(W*.95,H*.5):min(.56*W,H*.82))*dpr)));
+ resizeMika();
  cast.stamp=-1;
  const scale=min(1,dpr,Math.sqrt(572000/(W*H)));
  flurry.width=round(W*scale);flurry.height=round(H*scale);fx.setTransform(scale,0,0,scale,0,0);
@@ -1695,10 +1699,10 @@ function reveal(){
 
 let msDelta=0,step=0,baseKey='',baseProgress,raf=0;
 function wake(){
- if(!raf&&!document.hidden&&phase!=='done')raf=requestAnimationFrame(frame)
+ if(!booting&&!raf&&!document.hidden&&phase!=='done')raf=requestAnimationFrame(frame)
 }
-let onSheet=false,lastSheet=0;
-function frame(ms){$('skip').hidden=phase!=='idle';
+let onSheet=false,lastSheet=0,booting=true,quality=1,frameCost=0,qualitySamples=0;
+function frame(ms){const beginFrame=performance.now();$('skip').hidden=phase!=='idle';
  raf=0;
  if(phase==='done'||document.hidden)return;
  if(onSheet&&ms-lastSheet<65){wake();return}
@@ -1706,7 +1710,7 @@ function frame(ms){$('skip').hidden=phase!=='idle';
  if(!speech&&!pull&&!drag&&hover<0&&now-cast.start>1.95&&opening>=2&&!reduce.matches&&(phase==='idle'||phase==='menu')&&age>1.2&&ms-last<30){
   wake();return
  }
- msDelta=(ms-last)/1000;step=clamp((ms-last)/1000,0,.068);last=ms;now+=step;age+=step;
+ msDelta=(ms-last)/1000;step=clamp((ms-last)/1000,0,.034);last=ms;now+=step;age+=step;
  introduce(step);
  recoil*=exp(-step*8);cuePulse*=exp(-step*4);
  px=lerp(px,mx,1-exp(-step*7));py=lerp(py,my,1-exp(-step*7));
@@ -1724,6 +1728,12 @@ function frame(ms){$('skip').hidden=phase!=='idle';
   baseProgress=drawIntro(resting);baseKey=key;
  }
  drawPieces(baseProgress);
+ const cost=performance.now()-beginFrame;
+ frameCost=qualitySamples?frameCost*.92+cost*.08:cost;qualitySamples++;
+ // Reduce only render resolution, and only when the local device is consistently struggling.
+ if(opening>.68&&(qualitySamples===24||qualitySamples%90===0)&&frameCost>18&&quality>.70){
+  quality=Math.max(.70,quality-.12);resizeMika();cast.stamp=-1
+ }
  if(!reduce.matches||pull?.key||now-cast.start<1.45||speech||!veil.hidden)wake()
 }
 
@@ -2117,7 +2127,7 @@ function motionPreference(){
  }
 }
 reduce.addEventListener('change',()=>{motionPreference();wake()});
-addEventListener('resize',()=>{cancelPull();layout();wake()});
+addEventListener('resize',()=>{if(booting)return;cancelPull();layout();wake()});
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){
   cancelPull();clearTimeout(clockTimer);cancelAnimationFrame(raf);raf=0;
@@ -2130,12 +2140,20 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)scheduleClock()});
 $('sound').onclick=()=>{if(audioTap||locked&&!muted){audioTap=false;unlock();return}mute()};
-skySrc.addEventListener('load',()=>syncSun(true));
-layout();scheduleClock();
-setTimeout(()=>document.documentElement.classList.add('lit'),120);
-motionPreference();document.fonts.ready.then(()=>{layout();wake()});
-
-last=performance.now();frame(last);send('ready');requestAnimationFrame(()=>requestAnimationFrame(unlock));
+async function boot(){
+ await Promise.race([Promise.allSettled([skySrc.decode(),document.fonts.ready]),new Promise(r=>setTimeout(r,2200))]);
+ layout();scheduleClock();motionPreference();
+ document.documentElement.classList.add('lit');
+ const start=performance.now();last=start;frame(start);
+ if(frameCost>25){quality=.82;resizeMika();cast.stamp=-1;frame(start)}
+ if(!skySrc.naturalWidth)skySrc.addEventListener('load',()=>{syncSun(true);wake()},{once:true});
+ // first complete frame is already painted under the native opening.
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  send('ready');booting=false;last=performance.now();wake();
+  setTimeout(unlock,220)
+ }))
+}
+boot();
 })();
 
 </script>
