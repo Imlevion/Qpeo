@@ -109,10 +109,13 @@ PYVIS
                     time.sleep(.3)
                 raise AssertionError("Expected actual display pixels")
             before=seen()
-            assert before["graphics"]["requested_profile"]=="software"
+            expected_virgl=bool(os.environ.get("QPEO_EXPECT_VIRGL"))
+            assert before["graphics"]["requested_profile"]==("virgl" if expected_virgl else "software"),before["graphics"]
+            assert before["graphics"]["bridge_verified"]==expected_virgl,before["graphics"]
             if shutil.which("glxinfo") or os.environ.get("QPEO_REQUIRE_DISPLAY"):
                 assert before["graphics"]["status"]=="verified",before["graphics"]
-                assert before["graphics"]["hardware_accelerated"] is False,before["graphics"]
+                if not expected_virgl:assert before["graphics"]["hardware_accelerated"] is False,before["graphics"]
+                else:assert "virgl" in before["graphics"]["renderer"].lower(),before["graphics"]
             assert call("viewport_input",action="tap",x=60,y=50)["accepted"]
             later=seen(True);assert later["sequence"]>before["sequence"] and later["project_state"]["clicked"]
             watched=bridge.operation("viewport_watch",{"count":2,"interval_ms":250})
@@ -121,6 +124,19 @@ PYVIS
             assert vault.get("artifacts/visual.csv")[0].read_text()=="clicked,true"
             call("viewport_close")
             print("Actual native X11 viewport pixels, input, state, watch and artifact: PASS",flush=True)
+            if expected_virgl:
+                call("viewport_open",engine="native",script="glxgears -geometry 400x400+0+0 -info",width=480,height=480,seconds=45)
+                for _ in range(15):
+                    frame=bridge.operation("viewport_observe",{})
+                    meta=json.loads(frame["content"][0]["text"])
+                    if len(frame["content"])==2:
+                        image=Image.open(io.BytesIO(base64.b64decode(frame["content"][1]["data"]))).convert("RGB")
+                        colored=sum(1 for red,green,blue in image.getdata() if max(red,green,blue)>60 and max(red,green,blue)-min(red,green,blue)>30)
+                        if colored>1500 and meta["graphics"]["bridge_verified"]:break
+                    time.sleep(.3)
+                else:raise AssertionError("VirGL did not draw actual colored GL pixels")
+                call("viewport_close")
+                print("VirGL guest bridge + real GL viewport rendering: PASS",flush=True)
         else:
             assert not os.environ.get("QPEO_REQUIRE_DISPLAY"),"Required display dependencies unavailable"
             print("Native X11 viewport: NOT RUN; Xvfb/xdotool/xauth unavailable",flush=True)

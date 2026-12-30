@@ -11,6 +11,20 @@ final class RunnerLaunch {
         File nativeDir=new File(c.getApplicationInfo().nativeLibraryDir);
         return new File(nativeDir,"libqpeoproot.so").canExecute()&&new File(nativeDir,"libqpeoproot-loader.so").canExecute();
     }
+    static Path graphicsDir(Context c)throws IOException{
+        Path p=c.getCacheDir().toPath().resolve("g");
+        if(Files.exists(p,LinkOption.NOFOLLOW_LINKS)&&(!Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)||Files.isSymbolicLink(p)))throw new IOException("Invalid graphics directory");
+        Files.createDirectories(p);return p;
+    }
+    static boolean graphicsAvailable(Context c){return new File(c.getApplicationInfo().nativeLibraryDir,"libqpeovirgl.so").canExecute();}
+    static Process startGraphics(Context c)throws IOException{
+        if(!graphicsAvailable(c))throw new IOException("VirGL server not installed");
+        Path socket=graphicsDir(c).resolve("virgl.sock");Files.deleteIfExists(socket);
+        ProcessBuilder pb=new ProcessBuilder(new File(c.getApplicationInfo().nativeLibraryDir,"libqpeovirgl.so").getAbsolutePath(),
+            "--no-fork","--use-egl-surfaceless","--use-gles","--socket-path",socket.toString());
+        pb.redirectErrorStream(true);pb.directory(c.getCacheDir());
+        return pb.start();
+    }
     static Process start(Context c)throws Exception{
         if(!installed(c)||!binaries(c))throw new IOException("Verified Linux image or packaged native loader missing.");
         Path root=base(c).resolve("rootfs");
@@ -24,14 +38,24 @@ final class RunnerLaunch {
         Files.move(tmp,code,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
         String nativeDir=c.getApplicationInfo().nativeLibraryDir;
         // Only explicit device bindings; no shared Android storage, Qpeo directory, or host root bind.
-        List<String> args=Arrays.asList(nativeDir+"/libqpeoproot.so","--kill-on-exit","--link2symlink","--sysvipc","-0","-r",root.toString(),"-w","/root",
+        List<String> args=new ArrayList<>(Arrays.asList(nativeDir+"/libqpeoproot.so","--kill-on-exit","--link2symlink","--sysvipc","-0","-r",root.toString(),"-w","/root",
             "-b","/dev/null","-b","/dev/zero","-b","/dev/random","-b","/dev/urandom","-b","/proc",
-            "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion","--stop-on-stdin");
+            "/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion","--stop-on-stdin"));
+        boolean gpu=graphicsAvailable(c);
+        if(gpu){
+            Path guest=dir.resolve("gfx");
+            if(Files.exists(guest,LinkOption.NOFOLLOW_LINKS)&&(!Files.isDirectory(guest,LinkOption.NOFOLLOW_LINKS)||Files.isSymbolicLink(guest)))throw new IOException("Invalid guest graphics directory");
+            Files.createDirectories(guest);
+            Files.deleteIfExists(graphicsDir(c).resolve("virgl.sock"));
+            int command=args.indexOf("/usr/bin/python3");
+            args.add(command,"-b");args.add(command+1,graphicsDir(c)+":/opt/qpeo/gfx");
+        }
         ProcessBuilder pb=new ProcessBuilder(args);pb.directory(c.getFilesDir());pb.redirectErrorStream(true);
         Map<String,String> env=pb.environment();env.clear();
         env.put("PROOT_LOADER",nativeDir+"/libqpeoproot-loader.so");
         env.put("PROOT_TMP_DIR",c.getCacheDir().getAbsolutePath());
         env.put("HOME","/root");env.put("PATH","/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+        if(gpu)env.put("QPEO_VIRGL_SOCKET","/opt/qpeo/gfx/virgl.sock");
         env.put("LANG","C.UTF-8");env.put("TMPDIR","/tmp");
         return pb.start();
     }

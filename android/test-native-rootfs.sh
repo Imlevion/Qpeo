@@ -3,9 +3,12 @@
 set -euo pipefail
 archive="$(realpath "${1:?rootfs archive}")"; binaries="$(realpath "${2:?native binary directory}")"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/rootfs" "$work/tmp"
+work="$(mktemp -d)"; server=""
+cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$work"; }
+trap cleanup EXIT
+mkdir -p "$work/rootfs" "$work/tmp" "$work/gfx"
 tar --no-same-owner -xzf "$archive" -C "$work/rootfs"
+mkdir -p "$work/rootfs/opt/qpeo/gfx"
 cp "$repo/runtime/companion.py" "$work/rootfs/opt/qpeo/companion.py"
 chmod 700 "$binaries/libqpeoproot.so" "$binaries/libqpeoproot-loader.so"
 cat > "$work/run.sh" <<SCRIPT
@@ -14,7 +17,7 @@ set -e
 export PROOT_LOADER="$binaries/libqpeoproot-loader.so"
 export PROOT_TMP_DIR="$work/tmp"
 export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 TMPDIR=/tmp
-exec "$binaries/libqpeoproot.so" --kill-on-exit --link2symlink --sysvipc -0 -r "$work/rootfs" -w /root -b /dev/null -b /dev/zero -b /dev/random -b /dev/urandom -b /proc "\$@"
+exec "$binaries/libqpeoproot.so" --kill-on-exit --link2symlink --sysvipc -0 -r "$work/rootfs" -w /root -b /dev/null -b /dev/zero -b /dev/random -b /dev/urandom -b /proc -b "$work/gfx:/opt/qpeo/gfx" "\$@"
 SCRIPT
 chmod 700 "$work/run.sh"
 "$work/run.sh" /usr/bin/python3 -c 'import PIL,platform; print("Bionic PRoot guest:",platform.machine(),PIL.__version__)'
@@ -26,3 +29,12 @@ export QPEO_COMPANION_COMMAND
 QPEO_COMPANION_COMMAND="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps([sys.argv[1],"/usr/bin/python3","-u","/opt/qpeo/companion.py","--root","/root/.qpeo-companion","--stop-on-stdin"]))' "$work/run.sh")"
 cd "$repo"
 QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
+# Real guest Mesa -> host vtest -> EGL protocol path. CI host uses llvmpipe;
+# this demonstrates transport and real GL drawing, not phone GPU performance.
+if [[ "${QPEO_TEST_VIRGL:-0}" == 1 ]]; then
+    LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe virgl_test_server --no-fork --use-egl-surfaceless --use-gles --socket-path "$work/gfx/virgl.sock" > "$work/virgl.log" 2>&1 &
+    server=$!
+    for _ in $(seq 1 80); do [[ -S "$work/gfx/virgl.sock" ]] && break; sleep .1; done
+    if [[ ! -S "$work/gfx/virgl.sock" ]]; then cat "$work/virgl.log"; exit 1; fi
+    QPEO_VIRGL_SOCKET=/opt/qpeo/gfx/virgl.sock QPEO_EXPECT_VIRGL=1 QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
+fi

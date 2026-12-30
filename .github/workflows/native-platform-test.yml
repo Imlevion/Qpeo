@@ -91,6 +91,18 @@ jobs:
       - name: Compile runtime host and test archive validation without packaging an APK
         working-directory: android
         run: gradle --no-daemon :runtime-host:compileReleaseJavaWithJavac :runtime-host:testReleaseUnitTest :app:compileReleaseJavaWithJavac
+  virgl-host-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358'
+      - name: Install reproducible VirGL build dependencies
+        run: sudo apt-get update && sudo apt-get install -y meson ninja-build pkg-config python3-yaml python3-mako patch
+      - name: Cross-compile Android VirGL server (no APK)
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash android/build-virgl-host.sh
   native-rootfs:
     needs: native-host-source
     runs-on: ubuntu-24.04-arm
@@ -100,7 +112,7 @@ jobs:
       - name: Install signed distribution builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil
+          sudo apt-get install -y debootstrap debian-archive-keyring python3-pil virgl-server
       - name: Build and verify native ARM64 Linux image (not APK)
         run: sudo bash android/build-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs"
       - name: Verify compressed image checksum
@@ -111,4 +123,4 @@ jobs:
           name: android-arm64-native-host-test-binaries
           path: ${{ runner.temp }}/qpeo-host
       - name: Exercise Bionic PRoot plus actual ARM64 rootfs and viewport
-        run: bash android/test-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs/qpeo-debian-arm64.tar.gz" "$RUNNER_TEMP/qpeo-host"
+        run: QPEO_TEST_VIRGL=1 bash android/test-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs/qpeo-debian-arm64.tar.gz" "$RUNNER_TEMP/qpeo-host"

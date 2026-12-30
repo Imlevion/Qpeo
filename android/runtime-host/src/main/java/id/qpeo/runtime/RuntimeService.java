@@ -7,7 +7,7 @@ import java.io.*;
 
 public final class RuntimeService extends Service {
     static volatile String state="Stopped", pairing=null;
-    private Process process;
+    private Process process,graphicsProcess;
     private Thread worker;
     private volatile boolean stopping;
     @Override public void onCreate(){
@@ -33,6 +33,7 @@ public final class RuntimeService extends Service {
                     try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
                         String line;
                         while((line=r.readLine())!=null){
+                            if(line.equals("Qpeo graphics requested")){startGraphics();continue;}
                             String prefix="Qpeo local companion pairing key: ";
                             if(line.startsWith(prefix)){
                                 String k=line.substring(prefix.length()).trim();
@@ -46,6 +47,18 @@ public final class RuntimeService extends Service {
         }
         return START_NOT_STICKY;
     }
+    private synchronized void startGraphics(){
+        if(stopping||(graphicsProcess!=null&&graphicsProcess.isAlive()))return;
+        try{
+            Process p=RunnerLaunch.startGraphics(this);graphicsProcess=p;
+            // Drain output so a verbose driver cannot block its server.
+            new Thread(()->{try(InputStream in=p.getInputStream()){byte[] buf=new byte[4096];while(in.read(buf)!=-1){}}catch(IOException ignored){}},"qpeo-graphics-drain").start();
+        }catch(IOException ignored){} // Guest measures renderer and falls back.
+    }
+    private synchronized void stopGraphics(){
+        if(graphicsProcess!=null){graphicsProcess.destroy();try{if(!graphicsProcess.waitFor(2,java.util.concurrent.TimeUnit.SECONDS))graphicsProcess.destroyForcibly();}
+            catch(InterruptedException e){graphicsProcess.destroyForcibly();Thread.currentThread().interrupt();}graphicsProcess=null;}
+    }
     static void stopProcess(Process p){
         try(OutputStream pipe=p.getOutputStream()){
             pipe.write("STOP\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));pipe.flush();
@@ -56,7 +69,8 @@ public final class RuntimeService extends Service {
         catch(InterruptedException e){p.destroyForcibly();Thread.currentThread().interrupt();}
     }
     @Override public void onDestroy(){
-        synchronized(this){stopping=true;pairing=null;if(process!=null){Process p=process;new Thread(()->stopProcess(p),"qpeo-native-stop").start();}process=null;}
+        synchronized(this){stopping=true;pairing=null;if(process!=null){Process p=process;new Thread(()->{stopProcess(p);stopGraphics();},"qpeo-native-stop").start();}process=null;}
+        if(worker==null)stopGraphics();
         state="Stopped";super.onDestroy();
     }
     @Override public void onTimeout(int startId,int fgsType){stopSelf();}

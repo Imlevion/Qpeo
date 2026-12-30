@@ -34,9 +34,9 @@ def kill(proc):
         try:proc.wait(timeout=3)
         except subprocess.TimeoutExpired:pass
 
-def graphics_probe(env):
+def graphics_probe(env,profile="software"):
     """Report actual GLX renderer, not a GPU claim inferred from installation."""
-    result={"requested_profile":"software","status":"unavailable","hardware_accelerated":None}
+    result={"requested_profile":profile,"status":"unavailable","hardware_accelerated":None,"bridge_verified":False}
     binary=shutil.which("glxinfo",path="/usr/bin:/bin")
     if not binary:return {**result,"reason":"glxinfo not installed"}
     try:
@@ -48,6 +48,7 @@ def graphics_probe(env):
                 result[{"OpenGL renderer string":"renderer","OpenGL vendor string":"vendor","OpenGL version string":"version"}[key.strip()]]=value.strip()[:240]
         if "renderer" in result:
             result["status"]="verified"
+            result["bridge_verified"]=profile=="virgl" and "virgl" in result["renderer"].casefold()
             # LIBGL_ALWAYS_SOFTWARE explicitly requests software. Never infer
             # hardware acceleration from an unrecognized driver string.
             result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
@@ -116,6 +117,19 @@ class Session:
             subprocess.run(["xauth","-f",str(self.authority),"add",self.display_name,".",cookie],check=True,capture_output=True,timeout=3)
             env["DISPLAY"]=self.display_name;env["XAUTHORITY"]=str(self.authority);env["LIBGL_ALWAYS_SOFTWARE"]="1"
             self.graphics=graphics_probe(env)
+            socket_path=os.environ.get("QPEO_VIRGL_SOCKET")
+            if socket_path:
+                print("Qpeo graphics requested",flush=True)
+                limit=time.monotonic()+5
+                while time.monotonic()<limit and not Path(socket_path).is_socket():time.sleep(.1)
+                if Path(socket_path).is_socket():
+                    attempt=dict(env,GALLIUM_DRIVER="virpipe",VTEST_SOCK=socket_path)
+                    measured=graphics_probe(attempt,"virgl")
+                    if measured["bridge_verified"]:
+                        env=attempt;self.graphics=measured
+                    else:self.graphics["fallback_reason"]="VirGL GLX probe could not verify bridge"
+                else:self.graphics["fallback_reason"]="VirGL server unavailable"
+
             self.start_capture(env)
         self.log=(self.root/"run.log").open("wb")
         self.proc=subprocess.Popen(["bash","-c",script],cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
