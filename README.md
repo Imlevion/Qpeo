@@ -2,7 +2,7 @@
 
 **A local-first AI development workspace for Android.** Qpeo connects supported AI chats to a selected project folder through one reusable MCP connection, with staged edits, review before save, and visual feedback from real rendering code. It is not a model, a cloud IDE, or a separate MCP server for every third-party library.
 
-**Current Android source: 0.24.0** · Universal runtime: 0.13.3. The last distributed Android release is 0.22.0 until a signed 0.24.0 APK is built and verified. Device and provider interoperability must be tested separately from offline protocol checks.
+**Current Android source and packaged release: 0.24.0** · Universal runtime: 0.13.3. The ARM64 release was built and verified with the existing release certificate. Device and provider interoperability must be tested separately from offline protocol checks.
 
 ## What Qpeo does
 
