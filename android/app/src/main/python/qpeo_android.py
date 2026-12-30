@@ -236,6 +236,7 @@ def make_panel(runtime):
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
             else:d["recent"]=[dict(row) for row in self.recent_cache]
+            if self.project and hasattr(self.project,"artifacts"):d["artifacts"]=self.project.artifacts.list()
             if self.project:
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
@@ -273,8 +274,10 @@ def make_panel(runtime):
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
             from qpeo_assets import AssetResolver
+            from qpeo_artifacts import ArtifactVault
+            self.project.artifacts=ArtifactVault(Path(self.temp.name)/"artifact-vault",tempfile.gettempdir())
             self.project.runtime_bridge=RuntimeManager(
-                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir())),
+                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
@@ -322,6 +325,18 @@ def make_panel(runtime):
                     task=a.get("task","")
                     if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Task must be at most 2400 characters")
                     self.task=task.strip()
+                if name in ("artifact_save","artifact_discard"):
+                    if self.phase not in ("active","review") or not self.project or not hasattr(self.project,"artifacts") or not self.project.write_enabled or a.get("confirm") is not True:raise runtime.Fail("Confirm this local artifact action in an active or reviewed writable project.")
+                    path=a.get("path")
+                    if not isinstance(path,str):raise runtime.Fail("Invalid artifact path.")
+                    try:
+                        with self.hub.lock:
+                            if name=="artifact_save":self.project.artifacts.save(path,self.folder,self.bridge)
+                            else:self.project.artifacts.discard(path)
+                    except Exception as ex:raise runtime.Fail("Artifact action failed: "+str(ex)[:140]) from None
+                    return self.status()
+                if name=="apply" and self.project and hasattr(self.project,"artifacts") and self.project.artifacts.pending():
+                    raise runtime.Fail("Save or discard pending generated artifacts before finalizing the project.")
                 if name=="runtime_enable":
                     if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
                     if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
@@ -446,6 +461,18 @@ def export_project():
                     for rel in runtime.chat_share(root, 512):
                         target = runtime.remote_project_path(engine, rel)
                         z.write(target, rel)
+                    # Include verified ordinary binary/data assets (not private/hidden paths).
+                    from qpeo_assets import AssetResolver
+                    resolver=AssetResolver(root,_panel.bridge,tempfile.gettempdir())
+                    inventory=resolver.inventory()
+                    if inventory["limited"]:raise RuntimeError("Asset inventory limit reached; export a narrower project or use its saved folder directly.")
+                    existing=set(z.namelist())
+                    listed=[r["path"] for r in inventory["assets"] if r["path"] not in existing]
+                    if listed:
+                        temp,paths=resolver.snapshot(listed)
+                        try:
+                            for rel in paths:z.write(Path(temp.name)/rel,rel)
+                        finally:temp.cleanup()
                 return path
             except BaseException:
                 Path(path).unlink(missing_ok=True)
@@ -475,7 +502,7 @@ def project_handoff():
             prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
         if d.get("runtime",{}).get("enabled"):
             if d["runtime"].get("mode")=="local":
-                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual web/game tasks only, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. The preview does not support native bpy/Godot yet. No native shell or automatic cloud fallback. Keep persistent source edits via Qpeo."
+                prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual tasks compatible with WebView, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. The preview does not support native bpy/Godot yet. No native shell or automatic cloud fallback. Use runtime_capabilities and runtime_packages to discover real support. Pass assets for local inputs; requested outputs go through the shared artifact vault. Python writes files in $QPEO_OUTPUT_DIR; JavaScript calls writeArtifact(name,data). Local project owner reviews and saves generated artifacts; never claim they are already saved. Keep persistent source edits via Qpeo."
             else:
                 prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
         if getattr(_panel,"previous_provider",None):

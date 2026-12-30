@@ -479,7 +479,7 @@ function runtimeControl(id){
  btn.onclick=async()=>{
    if(!current?.runtime)return;
    const enable=!current.runtime.enabled||current.runtime.mode!=='local';
-   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally, use eligible local game assets, and open, observe and test an isolated project viewport on demand? It cannot view other apps. Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal, menggunakan aset game lokal yang memenuhi syarat, dan membuka, melihat, serta menguji viewport proyek saat dibutuhkan? AI tidak dapat melihat aplikasi lain. Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
+   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally, use eligible local project assets, and open, observe and test an isolated project viewport on demand? It cannot view other apps. Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal, menggunakan aset proyek lokal yang memenuhi syarat, dan membuka, melihat, serta menguji viewport proyek saat dibutuhkan? AI tidak dapat melihat aplikasi lain. Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
    await act('runtime_enable',{enable,mode:'local',confirm:enable});
  };
  const cloud=document.createElement('button');cloud.id=id+'Cloud';cloud.type='button';cloud.className='wide secondary';
@@ -490,6 +490,31 @@ function runtimeControl(id){
  };
  wrap.append(label,btn,cloud);return wrap;
 }
+function artifactPanel(id){
+ const box=document.createElement('div');box.className='panel';box.id=id;box.hidden=true;
+ return box;
+}
+const activeArtifacts=artifactPanel('activeArtifacts'),reviewArtifacts=artifactPanel('reviewArtifacts');
+$('stop').parentElement.before(activeArtifacts);
+$('changes').after(reviewArtifacts);
+function drawArtifacts(d){
+ for(const box of [activeArtifacts,reviewArtifacts]){
+   const rows=d.artifacts||[];box.hidden=!rows.length||!['active','review'].includes(d.phase);box.replaceChildren();
+   if(box.hidden)continue;
+   const title=document.createElement('h2');title.textContent=tr('Generated outputs','Hasil runtime');box.append(title);
+   const note=document.createElement('p');note.textContent=tr('Files remain staged until you save them. Saved outputs are separate from source review and cannot be overwritten.','File tetap sementara sampai disimpan. Hasil yang disimpan terpisah dari tinjauan source dan tidak menimpa file lain.');box.append(note);
+   for(const a of rows){
+      const p=document.createElement('p');p.textContent=a.path+' · '+(a.bytes/1024).toFixed(1)+' KiB'+(a.saved?' · '+tr('Saved','Tersimpan'):'');box.append(p);
+      if(a.saved)continue;
+      const row=document.createElement('div');row.className='row';
+      const save=document.createElement('button');save.textContent=tr('Save file','Simpan file');save.className='primary';
+      save.onclick=async()=>{if(await qpeoConfirm(tr('Create this file in the project? Existing files will not be overwritten.','Buat file ini di proyek? File yang ada tidak akan ditimpa.')+'\n'+a.path))await act('artifact_save',{path:a.path,confirm:true});};
+      const drop=document.createElement('button');drop.textContent=tr('Discard output','Buang hasil');
+      drop.onclick=async()=>{if(await qpeoConfirm(tr('Discard this staged output?','Buang hasil sementara ini?')+'\n'+a.path))await act('artifact_discard',{path:a.path,confirm:true});};
+      row.append(save,drop);box.append(row);
+   }
+ }
+}
 const runtimePrepared=runtimeControl('runtimePreparedButton');
 const runtimeActive=runtimeControl('runtimeActiveButton');
 
@@ -499,6 +524,7 @@ $('openNow').after(handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
+ drawArtifacts(d);
  const h=d.hub;if(!h)return;
  const configured=!!d.device.configured;
  const rt=d.runtime||{};

@@ -28,6 +28,9 @@ public final class LocalRuntimeHost {
     private static WebView view;
     private static String workspace="", job="";
     private static JSONObject result;
+    private static File outputDir;
+    private static volatile Map<String,File> inputFiles=Collections.emptyMap();
+    private static JSONArray expectedOutputs=new JSONArray();
     private static boolean pending=false;
     private static long generation=0;
     private static Map<String,String> packages;
@@ -38,6 +41,7 @@ public final class LocalRuntimeHost {
             JSONObject q=new JSONObject(body);
             String w=q.getString("workspace"), op=q.getString("op"), j=q.optString("job");
             if(!w.matches("[0-9a-f]{32}")||(!j.isEmpty()&&!j.matches("[0-9a-f]{16}")))return error("Invalid local session");
+            if(op.equals("packages"))return packageInventory(c,q).toString();
             if(op.equals("start")) {
                 if(pending)return error("Local runtime busy");
                 ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
@@ -45,6 +49,21 @@ public final class LocalRuntimeHost {
                 if(mem.lowMemory||mem.availMem<256L*1024*1024)return error("Not enough available phone memory");
                 if(android.os.Build.VERSION.SDK_INT>=29&&((PowerManager)c.getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)return error("Phone is too hot; retry when cool");
                 int secs=q.getInt("seconds");if(secs<10||secs>300||j.isEmpty())return error("Invalid runtime limit");
+                JSONArray names=q.optJSONArray("outputs");
+                if(names!=null&&names.length()>8)return error("Too many requested outputs");
+                expectedOutputs=names==null?new JSONArray():names;
+                Map<String,File> inputs=new HashMap<>();
+                if(q.has("asset_root")){
+                    File root=new File(q.getString("asset_root")).getCanonicalFile(),cache=c.getCacheDir().getCanonicalFile();
+                    if(!root.getPath().startsWith(cache.getPath()+File.separator+"qpeo-viewport-assets-"))return error("Invalid input cache");
+                    JSONArray paths=q.getJSONArray("assets");if(paths.length()>128)return error("Too many inputs");
+                    long total=0;for(int i=0;i<paths.length();i++){
+                        String p=paths.getString(i);if(!safe(p))return error("Invalid input path");
+                        File f=new File(root,p).getCanonicalFile();if(!f.getPath().startsWith(root.getPath()+File.separator)||!f.isFile()||f.length()>16L*1024*1024)return error("Invalid input asset");
+                        total+=f.length();if(total>64L*1024*1024)return error("Input budget reached");inputs.put(p,f);
+                    }
+                }
+                RuntimeArtifactIO.remove(outputDir);outputDir=null;inputFiles=Collections.unmodifiableMap(inputs);
                 workspace=w;job=j;result=null;pending=true;long g=++generation;
                 Context ctx=c.getApplicationContext();
                 MAIN.post(()->launch(ctx,q,g));
@@ -52,8 +71,9 @@ public final class LocalRuntimeHost {
                 return "{\"pending\":true}";
             }
             if(!w.equals(workspace))return error("Unknown local workspace");
+            if(op.equals("release_outputs")&&j.equals(job)&&!pending){RuntimeArtifactIO.remove(outputDir);outputDir=null;return "{\"released\":true}";}
             if(op.equals("close")||(op.equals("cancel")&&j.equals(job))) {
-                pending=false;result=object("error","Local execution cancelled");++generation;
+                pending=false;result=object("error","Local execution cancelled");++generation;RuntimeArtifactIO.remove(outputDir);outputDir=null;inputFiles=Collections.emptyMap();
                 MAIN.post(LocalRuntimeHost::destroy);return result.toString();
             }
             if(op.equals("poll")&&j.equals(job))return pending?"{\"pending\":true}":result==null?error("No result"):result.toString();
@@ -64,7 +84,7 @@ public final class LocalRuntimeHost {
     private static synchronized boolean active(long g){return pending&&generation==g;}
     private static void destroy(){if(view!=null){WebView old=view;view=null;old.stopLoading();old.destroy();}}
     private static synchronized void finish(long g,JSONObject res) {
-        if(!active(g))return;pending=false;result=res;destroy();
+        if(!active(g))return;pending=false;result=res;inputFiles=Collections.emptyMap();destroy();
     }
     private static void launch(Context c,JSONObject q,long g) {
         if(!active(g))return;
@@ -111,7 +131,15 @@ public final class LocalRuntimeHost {
                         if(image!=null)r.put("frame",image);
                         else r.put("output",r.optString("output")+"\nPreview rejected: invalid image or exceeds budget.");
                     }
-                    finish(g,r);return;
+                    JSONArray manifest=r.optJSONArray("artifacts");r.remove("artifacts");
+                    if(r.optInt("exit_code")!=0){finish(g,r);return;}
+                    if(manifest==null)manifest=new JSONArray();
+                    if(expectedOutputs.length()==0){finish(g,r);return;}
+                    RuntimeArtifactIO.collect(view.getContext(),view,manifest,expectedOutputs,"qpeoArtifactChunk",()->active(g),(dir,rows,err)->{
+                        if(!active(g)){RuntimeArtifactIO.remove(dir);return;}
+                        if(err!=null){finish(g,object("error",err));return;}
+                        outputDir=dir;try{r.put("artifacts",rows);finish(g,r);}catch(Exception ex){RuntimeArtifactIO.remove(dir);finish(g,object("error","Output manifest failed"));}
+                    });return;
                 }
             }catch(Exception e){finish(g,object("error","Invalid local worker response"));return;}
             MAIN.postDelayed(()->poll(g),300);
@@ -136,9 +164,18 @@ public final class LocalRuntimeHost {
         return null;
     }
     private static WebResourceResponse denied(){return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
+    private static boolean safe(String p){if(p==null||p.length()>240||p.indexOf(0)>=0||p.indexOf('\\')>=0)return false;for(String a:p.split("/",-1))if(a.isEmpty()||a.startsWith("."))return false;return true;}
     private static WebResourceResponse resource(Context c,String url){
         if(!url.startsWith(ROOT))return denied();
         String path=url.substring(ROOT.length());
+        if(path.startsWith("inputs/")){
+            try{
+                String name=android.net.Uri.decode(path.substring(7));File f=inputFiles.get(name);
+                if(!safe(name)||f==null)return denied();
+                Map<String,String> h=new HashMap<>();h.put("Content-Security-Policy",CSP);h.put("Cache-Control","no-store");
+                return new WebResourceResponse("application/octet-stream",null,200,"OK",h,new FileInputStream(f));
+            }catch(Exception e){return denied();}
+        }
         if(!path.matches("(?:index\\.html|host\\.js|worker\\.js|pyodide/[A-Za-z0-9_.+-]+)")||path.contains(".."))return denied();
         try{
             InputStream stream;
@@ -148,6 +185,22 @@ public final class LocalRuntimeHost {
             Map<String,String> headers=new HashMap<>();headers.put("Content-Security-Policy",CSP);headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");
             return new WebResourceResponse(mime,"UTF-8",200,"OK",headers,stream);
         }catch(Exception e){return denied();}
+    }
+    private static JSONObject packageInventory(Context c,JSONObject query)throws Exception{
+        String search=query.optString("query","").toLowerCase(Locale.ROOT);if(search.length()>80)throw new IOException("Package query too long");
+        int offset=query.optInt("offset",0);if(offset<0||offset>5000)throw new IOException("Invalid package offset");
+        JSONObject lock;try(InputStream in=c.getAssets().open(ASSETS+"pyodide/pyodide-lock.json")){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+            lock=new JSONObject(out.toString("UTF-8")).getJSONObject("packages");
+        }
+        ArrayList<String> keys=new ArrayList<>();for(Iterator<String> it=lock.keys();it.hasNext();)keys.add(it.next());Collections.sort(keys);
+        JSONArray rows=new JSONArray();int matched=0;
+        File cache=new File(c.getCacheDir(),"qpeo-pyodide-0.27.7");
+        for(String key:keys){if(!key.toLowerCase(Locale.ROOT).contains(search))continue;if(matched++<offset)continue;if(rows.length()>=40)continue;
+            JSONObject p=lock.getJSONObject(key);String name=p.optString("file_name");boolean cached=new File(cache,name).isFile();
+            rows.put(new JSONObject().put("name",key).put("version",p.optString("version")).put("dependencies",p.optJSONArray("depends")==null?new JSONArray():p.optJSONArray("depends")).put("cache_present",cached).put("execution","local-wasm"));
+        }
+        return new JSONObject().put("packages",rows).put("total_matches",matched).put("next_offset",offset+rows.length()<matched?offset+rows.length():JSONObject.NULL).put("registry","Pyodide 0.27.7 lockfile");
     }
     private static final Object PACKAGE_LOCK=new Object();
     private static InputStream packageFile(Context c,String filename)throws Exception{ synchronized(PACKAGE_LOCK){

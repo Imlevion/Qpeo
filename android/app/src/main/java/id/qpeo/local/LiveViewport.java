@@ -34,7 +34,7 @@ public final class LiveViewport {
         final String id;final int revision,w,h;final Map<String,byte[]> files;final Map<String,File> assets;
         HandlerThread thread;ImageReader reader;VirtualDisplay display;Presentation presentation;WebView web;
         volatile boolean ready=false,closed=false;volatile Frame frame;volatile long captureAt=0,seq=0;
-        long lastUse=SystemClock.elapsedRealtime(),stateAt=0,inputUntil=0;String phase="starting",error="";JSONObject state;
+        long lastUse=SystemClock.elapsedRealtime(),stateAt=0,inputUntil=0;boolean exportPending=false;String exportJob="";JSONObject exportResult;File exportDir;String phase="starting",error="";JSONObject state;
         final ArrayDeque<String> logs=new ArrayDeque<>();
         Session(String id,int revision,int w,int h,Map<String,byte[]> files,Map<String,File> assets){this.id=id;this.revision=revision;this.w=w;this.h=h;this.files=files;this.assets=assets;}
     }
@@ -85,6 +85,31 @@ public final class LiveViewport {
             if(op.equals("close")){closeSession(s);return obj("phase","closed").toString();}
             if(q.optInt("revision",-1)!=s.revision){closeSession(s);return err("Source revision changed; reopen viewport to run current source");}
             s.lastUse=SystemClock.elapsedRealtime();
+            if(op.equals("export")){
+                if(!s.ready||s.web==null||s.exportPending)return err("Viewport not ready or export already active");
+                JSONArray names=q.getJSONArray("outputs");if(names.length()<1||names.length()>8)return err("Invalid output list");
+                String token=q.getString("job");if(!token.matches("[a-f0-9]{16}"))return err("Invalid export job");
+                RuntimeArtifactIO.remove(s.exportDir);s.exportDir=null;s.exportPending=true;s.exportJob=token;s.exportResult=null;
+                s.web.evaluateJavascript("window.__qpeoArtifactManifest ? window.__qpeoArtifactManifest("+names.toString()+") : null",raw->{
+                    if(s.closed||!token.equals(s.exportJob))return;
+                    try{
+                        Object value=new JSONTokener(raw).nextValue();if(!(value instanceof String))throw new IOException("Missing requested artifact");
+                        JSONArray manifest=new JSONArray((String)value);
+                        RuntimeArtifactIO.collect(s.web.getContext(),s.web,manifest,names,"__qpeoArtifactChunk",()->!s.closed&&s.exportPending&&token.equals(s.exportJob),(dir,rows,error)->{
+                            if(s.closed||!token.equals(s.exportJob)){RuntimeArtifactIO.remove(dir);return;}
+                            s.exportPending=false;s.exportDir=dir;s.exportResult=error==null?obj("artifacts",rows):obj("error",error);
+                        });
+                    }catch(Exception e){s.exportPending=false;s.exportResult=obj("error","Requested artifact missing. Use stageArtifact from _qpeo/artifact.mjs.");}
+                });
+                return obj("pending",true).toString();
+            }
+            if(op.equals("export_poll")||op.equals("export_release")){
+                if(!q.optString("job").equals(s.exportJob))return err("Unknown export job");
+                if(op.equals("export_release")){
+                    s.exportPending=false;s.exportJob="";s.exportResult=null;RuntimeArtifactIO.remove(s.exportDir);s.exportDir=null;return obj("released",true).toString();
+                }
+                return s.exportPending?obj("pending",true).toString():s.exportResult==null?err("No result"):s.exportResult.toString();
+            }
             if(op.equals("status"))return status(s,false).toString();
             if(op.equals("observe"))return status(s,true).toString();
             if(!op.equals("input"))return err("Unknown viewport op");
@@ -124,7 +149,7 @@ public final class LiveViewport {
         String n=name.toLowerCase(Locale.ROOT);
         if(n.endsWith(".png"))return "image/png";if(n.endsWith(".jpg")||n.endsWith(".jpeg"))return "image/jpeg";if(n.endsWith(".webp"))return "image/webp";if(n.endsWith(".ktx2"))return "image/ktx2";
         if(n.endsWith(".glb"))return "model/gltf-binary";if(n.endsWith(".bin"))return "application/octet-stream";if(n.endsWith(".wasm"))return "application/wasm";
-        if(n.endsWith(".ogg"))return "audio/ogg";if(n.endsWith(".mp3"))return "audio/mpeg";if(n.endsWith(".wav"))return "audio/wav";if(n.endsWith(".woff"))return "font/woff";if(n.endsWith(".woff2"))return "font/woff2";return null;
+        if(n.endsWith(".pdf"))return "application/pdf";if(n.endsWith(".csv")||n.endsWith(".tsv")||n.endsWith(".obj")||n.endsWith(".ply")||n.endsWith(".mtl")||n.endsWith(".txt")||n.endsWith(".md"))return "text/plain";if(n.endsWith(".gltf")||n.endsWith(".json"))return "application/json";if(n.endsWith(".svg"))return "image/svg+xml";if(n.endsWith(".xml"))return "application/xml";if(n.endsWith(".html"))return "text/html";if(n.endsWith(".stl")||n.endsWith(".zip")||n.endsWith(".xlsx")||n.endsWith(".docx")||n.endsWith(".pptx")||n.endsWith(".npy")||n.endsWith(".npz")||n.endsWith(".parquet")||n.endsWith(".dat"))return "application/octet-stream";if(n.endsWith(".mp4"))return "video/mp4";if(n.endsWith(".webm"))return "video/webm";if(n.endsWith(".flac"))return "audio/flac";if(n.endsWith(".ogg"))return "audio/ogg";if(n.endsWith(".mp3"))return "audio/mpeg";if(n.endsWith(".wav"))return "audio/wav";if(n.endsWith(".woff"))return "font/woff";if(n.endsWith(".woff2"))return "font/woff2";return null;
     }
     private static boolean valid(Uri u,Session s){return u!=null&&"https".equals(u.getScheme())&&HOST.equals(u.getHost())&&u.getPort()==-1&&u.getUserInfo()==null&&u.getPath()!=null&&u.getPath().startsWith("/"+s.id+"/");}
     private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
@@ -151,7 +176,7 @@ public final class LiveViewport {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 Uri u=r.getUrl();if(s.closed||!valid(u,s)||!"GET".equals(r.getMethod()))return deny();
                 String p=u.getPath().substring(s.id.length()+2);byte[] b=s.files.get(p);String mime=mime(p);InputStream stream;
-                if(p.equals("_qpeo/scene-state.mjs")||p.startsWith("_qpeo/three/")){
+                if((p.equals("_qpeo/scene-state.mjs")||p.equals("_qpeo/artifact.mjs"))||p.startsWith("_qpeo/three/")){
                     String builtin=p.substring("_qpeo/".length());
                     if(!safe(builtin))return deny();
                     mime=mime(builtin);if(mime==null)mime=assetMime(builtin);if(mime==null)return deny();
@@ -201,7 +226,7 @@ public final class LiveViewport {
         return o;
     }
     private static void closeSession(Session s){
-        if(s==null||s.closed)return;s.closed=true;s.ready=false;s.frame=null;if(session==s)session=null;
+        if(s==null||s.closed)return;s.closed=true;s.ready=false;s.frame=null;s.exportPending=false;RuntimeArtifactIO.remove(s.exportDir);s.exportDir=null;if(session==s)session=null;
         if(s.presentation!=null)try{s.presentation.dismiss();}catch(Exception ignored){}
         if(s.web!=null){try{s.web.stopLoading();s.web.destroy();}catch(Exception ignored){}s.web=null;}
         if(s.display!=null)s.display.release();

@@ -25,3 +25,8 @@ Settings → Configure optional cloud runner stores the user-owned Modal runner 
 ## Interactive viewport (experimental 0.26.0)
 
 See [game development runtime architecture](../docs/game-development-runtime.md). Enable local runtime to consent to the isolated interactive project viewport and selected local game assets. `viewport_open` creates an on-demand private virtual display; `viewport_observe` requests fresh composited frames, structured browser/project state and logs; `viewport_input` interacts only with that viewport. `viewport_assets` lists eligible local game assets; choose specific assets when opening. Three.js r178 with addons is bundled via `bash android/build-web-engine.sh`. Preview → Runtime / interactive viewport reads the same running session. No automatic cloud fallback. Android emulator instrumentation is separate from the ARM64 release build. Physical GPU and provider behavior need separate tests.
+
+
+## Universal execution/artifact exchange (0.27.0, experimental)
+
+See [universal runtime platform](../docs/runtime-platform.md). Python, JavaScript worker and interactive WebView can exchange explicitly selected local artifact files via a verified private vault. Output bytes stay on the device; users save or discard generated outputs separately from text source review. `runtime_capabilities` and `runtime_packages` expose actual supported profiles and pinned package metadata. Do not claim native desktop compatibility or physical GPU support until tested.

@@ -112,6 +112,30 @@ public final class SafFolder {
             while((n=in.read(b))!=-1){total+=n;if(total>limit)throw new IOException("Asset exceeds budget");out.write(b,0,n);}
         }catch(Exception ex){dest.delete();throw ex;}
     }
+    /** Local UI-approved create-only artifact commit. Source is from the project's private vault. */
+    public void writeArtifact(String path,String source,String expectedHash,int size)throws Exception{
+        if(!path.startsWith("artifacts/")||size<1||size>8*1024*1024||!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid artifact");
+        File src=new File(source).getCanonicalFile();String prefix=cache.getCanonicalPath()+File.separator+"qpeo-panel-";
+        if(!src.getPath().startsWith(prefix)||!src.getPath().contains(File.separator+"artifact-vault"+File.separator)||!src.isFile()||src.length()!=size||!RuntimeArtifactIO.hash(src).equals(expectedHash))throw new IOException("Artifact changed");
+        if(file(path)!=null)throw new IOException("Artifact destination already exists; no overwrite");
+        int cut=path.lastIndexOf('/');String id=directory(path.substring(0,cut),true),name=path.substring(cut+1);
+        if(child(id,name)!=null)throw new IOException("Destination already exists");
+        int dot=name.lastIndexOf('.');String mime=dot<0?null:MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot+1).toLowerCase(Locale.ROOT));
+        Uri made=DocumentsContract.createDocument(resolver,doc(id),mime==null?"application/octet-stream":mime,name);
+        if(made==null)throw new IOException("Unable to create artifact");
+        try{
+            Entry e=child(id,name);
+            if(e==null){Uri renamed=DocumentsContract.renameDocument(resolver,made,name);if(renamed!=null)made=renamed;e=child(id,name);}
+            if(e==null||!e.id.equals(DocumentsContract.getDocumentId(made)))throw new IOException("Artifact filename changed");
+            try(InputStream in=new FileInputStream(src);OutputStream out=resolver.openOutputStream(doc(e.id),"rwt")){
+                if(out==null)throw new IOException("Cannot write artifact");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+            }
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");int total=0;
+            try(InputStream in=resolver.openInputStream(doc(e.id))){if(in==null)throw new IOException("Cannot verify artifact");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){total+=n;if(total>size)throw new IOException("Size changed");md.update(b,0,n);}}
+            StringBuilder h=new StringBuilder();for(byte b:md.digest())h.append(String.format(Locale.ROOT,"%02x",b&255));
+            if(total!=size||!h.toString().equals(expectedHash))throw new IOException("Artifact write verification failed");
+        }catch(Exception ex){try{DocumentsContract.deleteDocument(resolver,made);}catch(Exception ignored){}throw ex;}
+    }
     public void write(String path,String encoded,String expected)throws Exception{
         // Before modifying, compare the exact expected revision again.
         Entry e=file(path);

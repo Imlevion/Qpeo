@@ -3,7 +3,7 @@ import os,re,stat,tempfile,shutil
 from pathlib import Path
 import json
 
-ASSET_EXTS={".png",".jpg",".jpeg",".webp",".ktx2",".glb",".bin",".wav",".ogg",".mp3",".woff",".woff2",".wasm"}
+ASSET_EXTS={".png",".jpg",".jpeg",".webp",".ktx2",".glb",".bin",".wav",".ogg",".mp3",".woff",".woff2",".wasm",".pdf",".csv",".tsv",".xml",".svg",".gltf",".obj",".stl",".ply",".mtl",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".dat",".txt",".json",".html",".md"}
 SKIP={".git","node_modules","__pycache__","venv","dist","build","vendor","site-packages","target","coverage"}
 MAX_ASSET=16*1024*1024
 MAX_TOTAL=64*1024*1024
@@ -14,9 +14,9 @@ def valid_asset(p):
     return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and Path(p).suffix.lower() in ASSET_EXTS
 
 class AssetResolver:
-    def __init__(self,root,bridge=None,cache=None):
-        self.root=Path(root).resolve();self.bridge=bridge;self.cache=cache
-    def inventory(self):
+    def __init__(self,root,bridge=None,cache=None,vault=None):
+        self.root=Path(root).resolve();self.bridge=bridge;self.cache=cache;self.vault=vault
+    def _inventory(self):
         rows=[];count=0;truncated=False
         stack=[("",0)]
         while stack:
@@ -42,10 +42,16 @@ class AssetResolver:
                 if len(p)>240:continue
                 if item["dir"]:stack.append((p,depth+1));continue
                 size=item["size"]
-                if valid_asset(p) and type(size) is int and 0<size<=MAX_ASSET:rows.append({"path":p,"bytes":size})
+                if valid_asset(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=MAX_ASSET:rows.append({"path":p,"bytes":size})
         return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
+    def inventory(self):
+        info=self._inventory()
+        rows={r["path"]:r for r in info["assets"]}
+        if self.vault:
+            for r in self.vault.list():rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
+        return {"assets":sorted(rows.values(),key=lambda r:r["path"]),"limited":info["limited"]}
     def snapshot(self,paths):
-        if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local game asset paths.")
+        if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
         if not paths:return None,[]
         allowed={r["path"]:r["bytes"] for r in self.inventory()["assets"]}
         if any(p not in allowed for p in paths):raise ValueError("Asset not in local inventory.")
@@ -55,7 +61,10 @@ class AssetResolver:
             total=0
             for p in paths:
                 dest=Path(temp.name)/p;dest.parent.mkdir(parents=True,exist_ok=True)
-                if self.bridge is not None:
+                if self.vault and p in self.vault.records:
+                    source,_=self.vault.get(p)
+                    shutil.copyfile(source,dest)
+                elif self.bridge is not None:
                     self.bridge.copyAsset(p,str(dest),min(MAX_ASSET,MAX_TOTAL-total))
                 else:
                     source=self.root/p

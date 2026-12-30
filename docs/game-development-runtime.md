@@ -1,6 +1,6 @@
 # Game development runtime architecture
 
-Qpeo is a local-first Android development workspace. The AI provider uses one authenticated MCP connection to the selected project. The internal engine adapters do not need separate MCP servers. Cloud compute is not an automatic fallback.
+This document describes one application of the [universal runtime platform](runtime-platform.md): creating games. Qpeo is a local-first Android development workspace. The AI provider uses one authenticated MCP connection to the selected project. The internal engine adapters do not need separate MCP servers. Cloud compute is not an automatic fallback.
 
 ## Capability-oriented layers
 
@@ -40,7 +40,7 @@ import { inspectScene } from "./_qpeo/scene-state.mjs";
 </script>
 ```
 
-Use relative paths from the actual HTML entry, not absolute root paths. Reserve the `_qpeo/` resource namespace. Choose assets with `viewport_assets` then `viewport_open {assets:[...]}`. Selected GLB, texture, font, audio and other allowed binary assets are copied to a private ephemeral cache (16 MiB per file, 64 MiB total). Only their names/size and the viewport results go through MCP, not direct binary reads. Game code can expose its own bounded structured telemetry; this is explicit instrumentation, not automatic knowledge of arbitrary custom scene internals. Rendering actual models, skinning, animation, shadowing and shaders still depends on device GPU/WebView compatibility and project code. GLTFExporter can create a model in the browser, but reviewed persistence of generated binary files into the project is a future layer.
+Use relative paths from the actual HTML entry, not absolute root paths. Reserve the `_qpeo/` resource namespace. Choose assets with `viewport_assets` then `viewport_open {assets:[...]}`. Selected GLB, texture, font, audio and other allowed binary assets are copied to a private ephemeral cache (16 MiB per file, 64 MiB total). Only their names/size and the viewport results go through MCP, not direct binary reads. Game code can expose its own bounded structured telemetry; this is explicit instrumentation, not automatic knowledge of arbitrary custom scene internals. Rendering actual models, skinning, animation, shadowing and shaders still depends on device GPU/WebView compatibility and project code. GLTFExporter can create a model in the browser; 0.27.0 supports staging its declared output through the shared artifact exchange and local approval.
 
 ## Native engine development path
 
@@ -52,4 +52,4 @@ Prioritize game tasks, not a catalogue of arbitrary Linux packages:
 
 ## Test gates
 
-Protocol/fixture tests verify consent, source/asset isolation, input validation, revision invalidation and typed image responses. Pinned Three.js imports, geometry and loaders are tested in Node. A separate Android instrumentation harness exercises the identical production viewport class on an x86_64 emulator, actual composited pixels, touch interaction, texture loading, bundled Three.js and scene telemetry. Physical ARM64 hardware/GPU, live provider image rendering, lengthy gameplay, Android native engine adapters, and binary export remain distinct test gates. Do not represent compilation or host tests as proof of device capabilities.
+Protocol/fixture tests verify consent, source/asset isolation, input validation, revision invalidation and typed image responses. Pinned Three.js imports, geometry and loaders are tested in Node. A separate Android instrumentation harness exercises the identical production viewport class on an x86_64 emulator, actual composited pixels, touch interaction, texture loading, bundled Three.js and scene telemetry. Physical ARM64 hardware/GPU, live provider image rendering, lengthy gameplay, Android native engine adapters, and actual exported model fidelity remain distinct test gates. Do not represent compilation or host tests as proof of device capabilities.

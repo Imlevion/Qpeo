@@ -2,13 +2,15 @@
 import base64,hashlib,json,re,secrets,threading,time
 from qpeo_external import ExternalRuntime,valid_render_path,MAX_JOBS,MAX_SCRIPT
 from qpeo_viewport import Viewport
+from qpeo_artifacts import valid_name
 
 class LocalRuntime(ExternalRuntime):
-    def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None):
+    def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None,vault=None):
         super().__init__(project,request,configured,secret_guard)
+        self.assets=assets;self.vault=vault
         self.viewport=Viewport(self,viewport_request,assets)
     def status(self):
-        return {**super().status(),"mode":"local","engines":["python","javascript"],"cloud_compute":False,"viewport_adapters":["webview"] if self.viewport.request else [],"viewport_on_demand":True}
+        return {**super().status(),"mode":"local","engines":["python","javascript"],"cloud_compute":False,"viewport_adapters":["webview"] if self.viewport.request else [],"viewport_on_demand":True,"artifact_exchange":self.vault is not None}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
         super().enable(value)
@@ -18,7 +20,7 @@ class LocalRuntime(ExternalRuntime):
         try:self.request({"op":"close","workspace":self.workspace})
         except Exception:pass
     def parse_run(self,args):
-        if set(args)-{"script","seconds","engine","packages","frame_path"}:raise ValueError("Invalid local runtime arguments.")
+        if set(args)-{"script","seconds","engine","packages","frame_path","assets","outputs"}:raise ValueError("Invalid local runtime arguments.")
         script=args.get("script")
         if not isinstance(script,str) or not script.strip() or "\x00" in script or len(script.encode())>MAX_SCRIPT:raise ValueError("Invalid script.")
         engine=args.get("engine","python")
@@ -30,29 +32,58 @@ class LocalRuntime(ExternalRuntime):
         if engine=="javascript" and packages:raise ValueError("Python packages require engine python.")
         frame=args.get("frame_path","renders/frame.png")
         if not valid_render_path(frame):raise ValueError("Invalid render path.")
-        return script,seconds,engine,packages,frame
+        assets=args.get("assets",[]);outputs=args.get("outputs",[])
+        if not isinstance(assets,list) or len(assets)>128 or any(not isinstance(p,str) for p in assets):raise ValueError("Invalid asset input list.")
+        if not isinstance(outputs,list) or len(outputs)>8 or any(not valid_name(n) for n in outputs) or len(set(outputs))!=len(outputs):raise ValueError("Invalid or duplicate output names.")
+        if outputs and (not self.vault or not self.project.write_enabled):raise ValueError("Artifact staging requires a writable workspace.")
+        if outputs and any("artifacts/"+n in self.vault.records or "artifacts/"+n in self.project.baseline for n in outputs):raise ValueError("Already staged; choose a new output name.")
+        if assets and not self.assets:raise ValueError("Asset input adapter unavailable.")
+        return script,seconds,engine,packages,frame,assets,outputs
     def operation(self,name,args):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
+        if name=="runtime_capabilities":
+            if args:raise ValueError("runtime_capabilities takes no arguments.")
+            return self._text({"version":"qpeo-runtime-v2","compute":"device","cloud_fallback":False,"enabled":self.enabled,
+                "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
+                            {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
+                            {"id":"webview","engine":"webview","available":bool(self.viewport.request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)}],
+                "unsupported":["native desktop packages","native Godot","bpy","system shell"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16}})
+        if name=="runtime_packages":
+            if not self.enabled:raise ValueError("Enable local runtime first.")
+            if set(args)-{"query","offset"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
+            result=self.request({"op":"packages","workspace":self.workspace,"query":args.get("query",""),"offset":args.get("offset",0)})
+            if not isinstance(result,dict) or result.get("error"):raise ValueError("Package registry unavailable.")
+            return self._text(result)
+        if name=="runtime_artifacts":
+            if args:raise ValueError("runtime_artifacts takes no arguments.")
+            if not self.enabled:raise ValueError("Enable local runtime first.")
+            return self._text({"artifacts":self.vault.list() if self.vault else [],"raw_bytes_shared":False})
         if name.startswith("viewport_"):
             with self.lock:return self.viewport.operation(name,args)
         if name!="runtime_run":return super().operation(name,args)
         with self.lock:
             if not self.enabled:raise ValueError("Enable local runtime for this project in Qpeo.")
             if self.current and self.jobs[self.current]["status"]=="pending":raise ValueError("A runtime job is active; poll or cancel first.")
-            script,seconds,engine,packages,frame=self.parse_run(args)
+            script,seconds,engine,packages,frame,assets,outputs=self.parse_run(args)
             files,digest,revision=self.snapshot()
+            if set(assets)&{f["path"] for f in files}:raise ValueError("Asset conflicts with staged source.")
             while len(self.jobs)>=MAX_JOBS:self.jobs.pop(next(iter(self.jobs)))
             jid=secrets.token_hex(8);job={"status":"pending","cancel":threading.Event(),"result":None}
             self.jobs[jid]=job;self.current=jid;self.frame=None;self.last_run_revision=None;self.last_render_job=None
-            threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame)),daemon=True).start()
+            threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
             return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll"})
     def _worker(self,jid,job,name,payload):
-        cancel=job["cancel"];result=None
+        cancel=job["cancel"];result=None;asset_temp=None;release=False;committed=False
         try:
             if cancel.is_set():raise ValueError("Cancelled")
             if name=="runtime_run":
-                files,revision,script,seconds,engine,packages,frame_path=payload
-                reply=self.request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path})
+                files,revision,script,seconds,engine,packages,frame_path,assets,outputs=payload
+                extra={}
+                if assets:
+                    asset_temp,paths=self.assets.snapshot(assets);extra={"asset_root":asset_temp.name,"assets":paths}
+                if cancel.is_set():raise ValueError("Cancelled before execution.")
+                reply=self.request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
+                release=True
                 deadline=time.monotonic()+seconds+10
                 while reply.get("pending"):
                     if cancel.wait(.4) or time.monotonic()>deadline:
@@ -67,8 +98,12 @@ class LocalRuntime(ExternalRuntime):
                     if 4<=len(raw)<=42000 and raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
                         frame={"content":[{"type":"text","text":json.dumps({"origin":"local_runtime","path":frame_path,"source_revision":revision,"render_job":jid,"frame_sha256":hashlib.sha256(raw).hexdigest()},separators=(",",":"))},{"type":"image","mimeType":"image/jpeg","data":data}],"isError":False}
                 with self.lock:
-                    self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame if self.enabled and not cancel.is_set() else None
-                result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None},reply["exit_code"]!=0)
+                    if cancel.is_set() or not self.enabled:raise ValueError("Runtime output cancelled.")
+                    artifact_rows=self.vault.ingest(reply.get("artifacts"),outputs,engine,revision) if reply["exit_code"]==0 and outputs else []
+                    self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
+                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None,"artifacts":artifact_rows},reply["exit_code"]!=0)
+                    # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
+                    job["result"]=result;job["status"]="done";committed=True
             else:
                 path,revision,render_job=payload
                 with self.lock:frame=self.frame
@@ -78,6 +113,12 @@ class LocalRuntime(ExternalRuntime):
                 meta.update(job=jid,status="done",current_revision=self.project.preview_revision,stale=revision!=self.project.preview_revision)
                 result={**frame,"content":[{"type":"text","text":json.dumps(meta,separators=(",",":"))},frame["content"][1]]}
         except Exception as exc:result=self._text({"job":jid,"status":"error","error":str(exc)[:180]},True)
+        finally:
+            if release:
+                try:self.request({"op":"release_outputs","workspace":self.workspace,"job":jid})
+                except Exception:pass
+            if asset_temp:asset_temp.cleanup()
+        if committed:return
         with self.lock:
             if cancel.is_set():result=self._text({"job":jid,"status":"cancelled"},True)
             job["result"]=result;job["status"]="cancelled" if cancel.is_set() else "done"
@@ -86,6 +127,7 @@ class RuntimeManager:
     def __init__(self,local,cloud):
         self.local=local;self.cloud=cloud;self.active=local
         self.viewport_capable=bool(local.viewport.request)
+        self.artifact_capable=local.vault is not None
     @property
     def frame(self):return self.active.frame
     @property
@@ -104,6 +146,7 @@ class RuntimeManager:
     def close(self):self.local.close();self.cloud.close()
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())
+        if name in ("runtime_capabilities","runtime_packages","runtime_artifacts"):return self.local.operation(name,args)
         if name.startswith("viewport_") and self.active is not self.local:raise ValueError("Interactive viewport requires local runtime.")
         # No implicit cloud fallback; user must explicitly select cloud in the app.
         return self.active.operation(name,args)

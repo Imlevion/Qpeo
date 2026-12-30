@@ -1,13 +1,13 @@
 """On-demand, persistent viewport contract. Transport adapters are not provider MCP servers."""
-import base64,hashlib,json,math,re
+import base64,hashlib,json,math,re,secrets
 
-OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_input","viewport_close")
+OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_input","viewport_export","viewport_export_poll","viewport_close")
 class Viewport:
     """WebView is the first adapter; other engines must implement the same lifecycle/feedback contract."""
     def __init__(self,runtime,request,assets=None):
-        self.runtime=runtime;self.request=request;self.assets=assets;self.asset_temp=None;self.revision=None;self.entry=None
+        self.runtime=runtime;self.request=request;self.assets=assets;self.asset_temp=None;self.revision=None;self.entry=None;self.export_job=None
     def close(self):
-        self.revision=None;self.entry=None
+        self.revision=None;self.entry=None;self.export_job=None
         if self.request:
             try:self.request({"op":"close","workspace":self.runtime.workspace})
             except Exception:pass
@@ -43,6 +43,7 @@ class Viewport:
             files,_,rev=self.runtime.snapshot()
             self.close()
             selected=args.get("assets",[])
+            if isinstance(selected,list) and any(p in {f["path"] for f in files} for p in selected):raise ValueError("Asset conflicts with selected source.")
             if selected and not self.assets:raise ValueError("Asset resolver unavailable.")
             try:
                 self.asset_temp,paths=self.assets.snapshot(selected) if self.assets else (None,[])
@@ -55,6 +56,31 @@ class Viewport:
         if self.revision is None:raise ValueError("Call viewport_open first.")
         if self.revision!=self.runtime.project.preview_revision:
             self.close();raise ValueError("Source revision changed. Reopen viewport to test current source.")
+        if name=="viewport_export":
+            from qpeo_artifacts import valid_name
+            names=args.get("outputs")
+            vault=self.runtime.vault
+            if not vault or not self.runtime.project.write_enabled:raise ValueError("Writable project required for artifact staging.")
+            if set(args)!={"outputs"} or not isinstance(names,list) or not 1<=len(names)<=8 or any(not valid_name(n) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid requested viewport output names.")
+            if self.export_job:raise ValueError("Previous export pending; poll it first.")
+            if any("artifacts/"+n in vault.records or "artifacts/"+n in self.runtime.project.baseline for n in names):raise ValueError("Artifact path already used. Choose a new name.")
+            job=secrets.token_hex(8);self._call("export",revision=self.revision,outputs=names,job=job)
+            self.export_job=(job,names)
+            return text({"job":job,"status":"pending","next":"viewport_export_poll"})
+        if name=="viewport_export_poll":
+            if set(args)!={"job"} or not self.export_job or args["job"]!=self.export_job[0]:raise ValueError("Unknown viewport export job.")
+            job,names=self.export_job
+            keep=False
+            try:
+                result=self._call("export_poll",revision=self.revision,job=job)
+                if result.get("pending"):keep=True;return text({"job":job,"status":"pending"})
+                rows=self.runtime.vault.ingest(result.get("artifacts"),names,"viewport",self.revision)
+                return text({"job":job,"status":"done","artifacts":rows})
+            finally:
+                if not keep:
+                    try:self._call("export_release",revision=self.revision,job=job)
+                    except Exception:pass
+                    self.export_job=None
         if name=="viewport_input":
             action=args.get("action")
             if action=="tap":expected={"action","x","y"}
