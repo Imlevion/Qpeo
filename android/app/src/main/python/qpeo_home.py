@@ -1043,3 +1043,9 @@ STYLE += r"""
 .dialogPaper .dialogCancel{margin-block-start:12px}
 .dialogPaper .runtimeControls{gap:14px}
 """
+
+STYLE += r"""
+/* Keep scrolled/focused controls clear of the sticky sheet header. */
+main{scroll-padding-block-start:88px}
+main :is(button,a.action,summary,input,textarea,select,label.check){scroll-margin-block:6px}
+"""

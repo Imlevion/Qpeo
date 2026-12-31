@@ -85,10 +85,10 @@ def check(size=None):
       const el=document.querySelector(sel);
       if(!el)throw Error('missing '+sel);
       let b=el.getBoundingClientRect();
-      const panel=el.closest('main'),bounds=panel?.getBoundingClientRect();
+      const panel=el.closest('main'),bounds=panel?.getBoundingClientRect(),header=panel?.querySelector('header')?.getBoundingClientRect();
       // The mobile sheet covers only part of the window. A rect may be
       // technically inside the browser viewport but clipped by the sheet.
-      if(b.width>0&&(b.y<90||b.bottom>innerHeight-12||(bounds&&(b.y<bounds.y+12||b.bottom>bounds.bottom-12))))el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      if(b.width>0&&(b.y<90||b.bottom>innerHeight-12||(bounds&&(b.y<(header?.bottom??bounds.y)+8||b.bottom>bounds.bottom-12))))el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
       b=el.getBoundingClientRect();
       const x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);
       if(b.width<30||b.height<25||!top||!el.contains(top)||el.disabled||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))

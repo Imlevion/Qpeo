@@ -52,6 +52,11 @@ public final class PreviewActivity extends Activity {
         b.setOnClickListener(v->action.run());return b;
     }
 
+    private LinearLayout.LayoutParams spaced(int width,int height,float weight,int left,int top,int right,int bottom){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(width,height,weight);
+        p.setMargins(dp(left),dp(top),dp(right),dp(bottom));return p;
+    }
+
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         getWindow().setStatusBarColor(PAPER);getWindow().setNavigationBarColor(PAPER);
@@ -70,16 +75,16 @@ public final class PreviewActivity extends Activity {
         topScroll.addView(topControls);bottomScroll.addView(bottomControls);
         root.addView(topScroll,new LinearLayout.LayoutParams(-1,-2));
         top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(4),dp(8),0);
-        top.addView(button("‹  Qpeo",this::finish),new LinearLayout.LayoutParams(-2,-2));
+        top.addView(button("‹  Qpeo",this::finish),spaced(-2,-2,0,0,0,8,0));
         TextView title=new TextView(this);title.setText("Visual preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh);
+        refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh,spaced(-2,-2,0,8,0,0,0));
         topControls.addView(top);
         runtimeFrame=button("Runtime / interactive viewport",this::showRuntimeFrame);
-        topControls.addView(runtimeFrame,new LinearLayout.LayoutParams(-1,-2));
+        topControls.addView(runtimeFrame,spaced(-1,-2,0,8,8,8,0));
         floating=button("Floating viewport",this::floatViewport);
         floating.setVisibility(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
-        topControls.addView(floating,new LinearLayout.LayoutParams(-1,-2));
+        topControls.addView(floating,spaced(-1,-2,0,8,10,8,0));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");topControls.addView(status);
         stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
         web=new WebView(this);web.setBackgroundColor(0xffffffff);
@@ -133,11 +138,11 @@ public final class PreviewActivity extends Activity {
             try{importedRevision=revision;startActivityForResult(i,PICK_RENDER);}catch(Exception ex){status.setText("No image picker available.");}
         });
         share=button("Share frame with AI",this::capture);
-        bottom.addView(importImage,new LinearLayout.LayoutParams(0,-2,1));
-        bottom.addView(share,new LinearLayout.LayoutParams(0,-2,1.4f));bottomControls.addView(bottom);root.addView(bottomScroll,new LinearLayout.LayoutParams(-1,-2));
+        bottom.addView(importImage,spaced(0,-2,1,0,0,6,0));
+        bottom.addView(share,spaced(0,-2,1.4f,6,0,0,0));bottomControls.addView(bottom);root.addView(bottomScroll,new LinearLayout.LayoutParams(-1,-2));
         autoShare=new CheckBox(this);
         autoShare.setText("Auto-share latest preview while open");autoShare.setTextColor(INK);
-        autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare);
+        autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare,spaced(-1,-2,0,0,6,0,0));
         autoShare.setOnClickListener(v->{
             if(!autoShare.isChecked())return;
             autoShare.setChecked(false);
