@@ -29,7 +29,7 @@ In the unreleased workflow update, enabling trusted Linux also enables the local
 
 Configure the desired provider in AI connection. Pair the Qpeo MCP connector using the displayed URL and approval flow (only share your own authorized connector details). Select and start your project, then use **Copy prompt & open [provider]**. Enable the Qpeo connector in the chat. The handoff prompt includes the workspace identity, session identifier, scope and runtime instructions; it is not the sole enforcement mechanism.
 
-The provider first inspects the active workspace, confirms the expected folder and uses Qpeo tools. An example task:
+The provider first inspects the active workspace, confirms the expected folder and uses Qpeo tools. The capabilities response includes task-aware routing hints and local readiness for each adapter; ordinary source edits do not start a runtime, and only interactive visual work needs a viewport. The AI selects an authorized engine before writing the script; code is never silently translated to another engine or sent to cloud. An example task:
 
 > Inspect the active Qpeo workspace and verify its name. Discover runtime capabilities and installed packages. If a compatible Blender is not installed, install it locally. Create an original mechanical robot, inspect its actual viewport from multiple angles, refine visible defects and export a .blend artifact. Report the saved/staged state accurately.
 

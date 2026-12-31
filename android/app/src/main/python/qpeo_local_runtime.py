@@ -89,6 +89,14 @@ class LocalRuntime(ExternalRuntime):
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
+                "routing":{"selection":"Choose explicitly from authorized available adapters before running code. Never translate or retry a script on another engine silently.",
+                            "source_only":{"engine":None,"viewport":False,"examples":["source editing","configuration","documentation"]},
+                            "python_wasm":{"engine":"python","viewport":False,"examples":["tabular analysis","numerical computation","static plots","supported Python packages"],"ready":bool(self.enabled and self.configured())},
+                            "javascript":{"engine":"javascript","viewport":False,"examples":["data transformations","JavaScript checks"],"ready":bool(self.enabled and self.configured())},
+                            "interactive_web":{"engine":"webview","viewport":True,"examples":["web applications","document visualization","canvas","video or interactive 3D"],"ready":bool(self.enabled and self.viewport.web_request)},
+                            "native_cli":{"engine":"native","viewport":False,"examples":["Linux CLI libraries","document conversion","media processing","headless Blender or Godot","native Python"],"ready":bool(native_caps["available"])},
+                            "native_visual":{"engine":"native","viewport":True,"examples":["desktop application UI","3D editor inspection","engine preview","native GUI testing"],"ready":bool(native_caps["available"] and native_caps.get("display"))},
+                            "if_unavailable":"Report the missing local capability; use an explicitly chosen compatible local adapter or request owner approval. Never use cloud automatically."},
                 "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16,"native_input_mib":256,"native_input_mib_per_file":128,"native_output_mib_per_file":128,"native_output_mib_per_job":256}})
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")

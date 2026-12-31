@@ -77,7 +77,12 @@ with tempfile.TemporaryDirectory() as tmp:
             _,res=rpc("tools/call",{"name":"qpeo","arguments":{"ops":[{"tool":name,"args":args}]}})
             assert not res["isError"],res;return res
         def remote_text(name,**args):return json.loads(remote(name,**args)["content"][0]["text"])
-        assert remote_text("runtime_capabilities")["adapters"][-1]["available"]
+        capabilities=remote_text("runtime_capabilities")
+        assert capabilities["adapters"][-1]["available"]
+        assert capabilities["routing"]["native_cli"]["ready"]
+        assert capabilities["routing"]["source_only"]["engine"] is None
+        assert capabilities["routing"]["native_visual"]["ready"]==bool(caps["display"])
+        assert not capabilities["cloud_fallback"]
         print("Provider-facing HTTP tool schema and native capability: PASS",flush=True)
         assert call("runtime_capabilities")["adapters"][-1]["available"]
         assert call("runtime_packages",engine="native",query="python")["registry"]=="installed native distro packages"
