@@ -92,3 +92,9 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Android adapter fixture verifies staged draft restoration and preserves the task entered before suspension. Local workflow continuity, provider connection, artifact exchange and visual feedback tests also passed.
 - [Full exact-source integration gate — 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52961056777). [Packaging — passed](https://github.com/Imlevion/Qpeo/actions/runs/52961597645) only after that gate. APK versionCode 29003, same release certificate, v2/v3 signatures and ZIP integrity verified.
 - Signed main APK: Qpeo-0.29.0-rc4-release.apk (30,512,769 bytes), SHA-256 `96c5bfcdce5da54b890e51e169f01e130959f01ca4d83dfa6b2afe34b8d99e83`. Runtime extension 0.29.0-rc1 unchanged.
+
+## 0.29.0-rc5 cross-panel spacing and app handoff
+
+- Exact tested source: [530f0aa78c68](https://github.com/Imlevion/Qpeo/commit/530f0aa78c687120f515708b70db9d3c30554903). [Full integration gate — 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255).
+- [Rendered browser acceptance](https://github.com/Imlevion/Qpeo/actions/runs/52965446255/job/163988292418) passed 320×640, 360×720, 420×900, 800×1200 and 1200×800. The audit now compares visible interactive leaves across section boundaries, including the reported diagnostic/provider spacing, connecting, stopping, prepared, active, review, complete, folder picker, settings, approval, and dialogs. Tests exercise clipboard-only, app-only, app handoff, and explicit web route selection; they do not launch real third-party Android apps.
+- Android compile gate and Java provider-destination policy passed; native preview controls have explicit spacing. [Packaging](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) triggered after the complete gate; signed RC5 APK not yet verified.

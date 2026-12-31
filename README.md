@@ -12,13 +12,13 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc4 (29003) | Signed release candidate |
+| Android app | 0.29.0-rc5 (29004) | Source verified; packaging pending |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52961056777) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52961597645) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255) | Exact candidate code |
+| Candidate packaging | [Track run](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) | Triggered only after the complete gate passed |
 
-**0.29.0-rc4 — 31 December 2026.** Exact tested and packaged source: [`cb5e745b8750`](https://github.com/Imlevion/Qpeo/commit/cb5e745b8750e59ff13f6bb29fb710c3ca5b4800) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This release fixes the connected Studio/navigation regressions: identical replay and sound hit targets, immediate Resume/Settings/folder navigation independent of animation, safe suspend-and-switch with restored task text, active-job guidance, and consistent new/folder form state. The browser gate exercises these flows at five sizes. The main app is signed with the existing release certificate; Runtime extension 0.29.0-rc1 is unchanged. See [verification](docs/verification.md) for evidence and checksum. No signing secrets or private project data are in this repository.
+**0.29.0-rc5 — 31 December 2026.** Candidate source: [`530f0aa78c68`](https://github.com/Imlevion/Qpeo/commit/530f0aa78c687120f515708b70db9d3c30554903). The update introduces cross-panel spacing checks on real rendered controls, including dynamic notices, approval forms, review and save results. It separates clipboard-only handoff, Android app launch and explicit browser/connector configuration instead of forcing browser navigation. The Runtime extension remains 0.29.0-rc1. See [verification](docs/verification.md) for evidence. No signing secrets or private project data are in this repository.
 
 ## Why Qpeo?
 

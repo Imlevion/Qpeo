@@ -1,6 +1,6 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.29.0-rc4 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
+For Qpeo 0.29.0-rc5 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
 
 ## 1. Connect your local Linux environment
 
@@ -29,7 +29,7 @@ In 0.29.0-rc1, enabling trusted Linux also enables the local Python/JS/WebView a
 
 ## 4. Pair AI and start
 
-Configure the desired provider in AI connection. Pair the Qpeo MCP connector using the displayed URL and approval flow (only share your own authorized connector details). Select and start your project, then use **Copy prompt & open [provider]**. Enable the Qpeo connector in the chat. The handoff prompt includes the workspace identity, session identifier, scope and runtime instructions; it is not the sole enforcement mechanism.
+Configure the desired provider in AI connection. Pair the Qpeo MCP connector using the displayed URL and approval flow (only share your own authorized connector details). Select and start your project, then choose **Copy prompt & open app** (installed Android app), **Copy project prompt only** (stay in Qpeo and paste into the chat yourself), or **Copy prompt & open web chat** (explicit browser). On AI connection, **Open app** does not change the clipboard; **Connector setup in browser** opens provider configuration separately. Pairing no longer automatically redirects into a browser. The prompt is available only while the project grants access. Enable the Qpeo connector in the chat. The handoff prompt includes the workspace identity, session identifier, scope and runtime instructions; it is not the sole enforcement mechanism.
 
 The provider first inspects the active workspace, confirms the expected folder and uses Qpeo tools. The capabilities response includes task-aware routing hints and local readiness for each adapter; ordinary source edits do not start a runtime, and only interactive visual work needs a viewport. The AI selects an authorized engine before writing the script; code is never silently translated to another engine or sent to cloud. An example task:
 
