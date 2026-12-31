@@ -1037,3 +1037,9 @@ main #copyDiagnostics{margin-block-end:18px!important}
 #hubOpen,#setupApp,#setupCopyPrompt,#copyPrompt,#openWeb{min-height:48px}
 #setupApp,#setupCopyPrompt,#copyPrompt,#openWeb{background:#fffdf6;color:var(--sea);border:1px solid #b6c7b9}
 """
+
+STYLE += r"""
+.dialogPaper .dialogOption{margin-block-end:12px}
+.dialogPaper .dialogCancel{margin-block-start:12px}
+.dialogPaper .runtimeControls{gap:14px}
+"""

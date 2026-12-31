@@ -95,10 +95,9 @@ def check(size=None):
         throw Error('not tappable '+sel+' at '+Math.round(x)+','+Math.round(y)+' top '+top?.tagName+' '+top?.id);
       return el
     }
-    function auditStack(){
+    function auditStack(scope=document.querySelector('main')){
       // Inspect all visible interactive leaves, including dynamically inserted
       // controls across wrapper/section boundaries and both axes.
-      const scope=document.querySelector('main');
       const controls=[...scope.querySelectorAll('button,a.action,summary,label.check,input:not([type=hidden]),textarea,select')].filter(el=>
         !el.closest('header,#recent')&&!el.closest('[hidden]')&&!el.matches('label.check input')&&
         el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0);
@@ -226,6 +225,14 @@ def check(size=None):
         await sleep(1500);
         window.removeEventListener('message',collect);
         if(!completed||!opened||document.body.classList.contains('inStudio'))throw Error('Provider launch animation or handoff failed');
+        const reviewed={...fake,phase:'review',reconnect_available:true,changes:[{path:'index.html',new:false},{path:'style.css',new:true}],artifacts:[{path:'renders/a.png',bytes:4096,saved:false},{path:'renders/b.png',bytes:2048,saved:false}]};
+        render(reviewed);gotoSection('session');message('Review error test');await sleep(400);auditStack();
+        const completedState={...fake,phase:'complete',result:{applied:true,verified:true,files:['index.html'],backup:'backup.zip'},preview_available:true,preview_url:null};
+        render(completedState);gotoSection('session');message('Save result diagnostic test');await sleep(400);auditStack();
+        for(const phase of ['connecting','stopping']){
+          render({...fake,phase});gotoSection('session');clearInterval(pollTimer);pollTimer=null;
+          message('Connection diagnostic test');await sleep(380);auditStack();
+        }
         render(original);gotoSection('new');await sleep(400);
 
         exclude('#gear','#hubProviderPicker','#langPicker','#exit','#pickFolder','#phoneFolder','#accountBox','#scope');
@@ -263,6 +270,7 @@ def check(size=None):
         hit('#accountBox summary');
         hit('#hubProviderPicker').click();await sleep(400);
         if(document.querySelectorAll('.dialogOption').length!==4)throw Error('Provider count');
+        auditStack($('qpeoDialog'));
         const from=hit('.dialogOption'),to=hit('.dialogOption:nth-child(2)');
         const point=(type,target)=>{
           const box=target.getBoundingClientRect();
@@ -293,7 +301,7 @@ def check(size=None):
         const check=document.getElementById('safe');check.scrollIntoView({block:'center'});await sleep(140);
         hit('#safe').click();if(!check.checked)throw Error('Toggle failed');
         document.getElementById('exit').scrollIntoView({block:'center'});await sleep(160);
-        hit('#exit').click();await sleep(400);hit('.dialogPrimary');hit('.dialogActions button:first-child').click();
+        hit('#exit').click();await sleep(400);auditStack($('qpeoDialog'));hit('.dialogPrimary');hit('.dialogActions button:first-child').click();
         document.getElementById('langPicker').scrollIntoView({block:'center'});await sleep(180);
         hit('#langPicker').click();await sleep(375);hit('.dialogOption').click();
         if(document.getElementById('lang').value!=='en')throw Error('Same language test failed');
