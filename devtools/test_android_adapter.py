@@ -153,6 +153,18 @@ with tempfile.TemporaryDirectory() as d:
     assert not disposable.exists() and (outside/"safe.txt").read_text()=="safe"
     assert not any(r["path"]==str(disposable) for r in deleted["recent"])
     alias.unlink()
+    nested_parent=base/"home/Projects/Parent"
+    nested=nested_parent/"Nested"
+    nested.mkdir(parents=True)
+    (nested/"asset.txt").write_text("nested")
+    rejected(path=str(nested),mode="delete",confirm=True)
+    rejected(path=str(nested),mode="delete",confirm=True,picker_parent=str(disposable.parent))
+    rejected(path=str(outside),mode="delete",confirm=True,picker_parent=str(nested_parent))
+    listing=call("browse",path=str(nested_parent),for_new=False)
+    assert any(r["path"]==str(nested) for r in listing["items"])
+    call("delete_project",path=str(nested),mode="delete",confirm=True,picker_parent=str(nested_parent),picker_offset=0)
+    assert nested_parent.is_dir() and not nested.exists()
+
     # Linked phone data stays intact on unlink or SAF refusal.
     app._links[selected["path"]]["recovery"]="pending-test"
     rejected(path=selected["path"],mode="unlink",confirm=True)

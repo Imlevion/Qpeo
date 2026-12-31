@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc3 — direct interaction and spacing (in validation)
+
+- Restore direct sound button hit-testing after every Studio transition, add a synchronized sound toggle in the work sheet header.
+- Long-press recent project or a listed private project folder to open its actions immediately. Cancel/scroll gestures never select or delete; destructive actions still require confirmation.
+- Separate neighboring action blocks and button pairs, including Start/Cancel and Suspend, with responsive touch-target spacing.
+- Regression checks exercise direct hit targets after returning to the home menu, long-press suppression, project deletion scope, and action spacing.
+
 ## 0.29.0-rc2 — sound and project management (2026-12-31)
 
 - Sound control now mutes every active voice/effect, including locked audio; preference is synchronized between Studio, Settings and native storage.

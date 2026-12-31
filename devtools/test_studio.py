@@ -29,6 +29,22 @@ def check(size=None):
         if(document.body.classList.contains('busyProject')||!$('currentInfo').hidden||all('#new button')[1].disabled||all('#recent button').some(b=>b.disabled))throw Error('Project controls stayed locked after review');
         parent.postMessage({unlockedOk:true},'*')
       }
+      if(e.data?.check==='directSound'){
+        const b=$('sound'),r=b.getBoundingClientRect();
+        const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        if(b.inert||!b.contains(target)||!b.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw Error('Sound icon not tappable after returning');
+        const before=muted;
+        target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
+        if(muted===before)throw Error('Direct sound click did not toggle');
+        parent.postMessage({directSoundOk:true,muted},'*')
+      }
+      if(e.data?.check==='holdRecent'){
+        const b=$('recentRows').querySelector('button');b.scrollIntoView({block:'nearest'});
+        const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+        if(!b.contains(document.elementFromPoint(x,y)))throw Error('Recent row not tappable');
+        const event=type=>b.dispatchEvent(new PointerEvent(type,{pointerId:21,pointerType:'touch',isPrimary:true,bubbles:true,clientX:x,clientY:y,button:0}));
+        event('pointerdown');setTimeout(()=>{event('pointerup');b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));if(phase!=='menu')throw Error('Hold also opened recent');parent.postMessage({holdOk:true},'*')},690)
+      }
       if(e.data?.check==='folder')document.querySelector('#new [data-preset="2"]').click();
       if(e.data?.check==='setup')document.querySelector('#new [data-preset="3"]').click();
       if(e.data?.check==='settings')$('recover').click()
@@ -65,6 +81,18 @@ def check(size=None):
         throw Error('not tappable '+sel+' at '+Math.round(x)+','+Math.round(y)+' top '+top?.tagName+' '+top?.id);
       return el
     }
+    function auditStack(){
+      const sel='button,a.action,.row,.runtimeControls,.copyrow,.choices';
+      for(const group of document.querySelectorAll('main section,main form,main details,main .panel,main .runtimeControls,main .row')){
+        if(group.closest('#recent,#pickerItems')||!group.checkVisibility({visibilityProperty:true}))continue;
+        const visible=[...group.children].filter(el=>el.matches(sel)&&el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().height>0);
+        for(let i=1;i<visible.length;i++){
+          const a=visible[i-1].getBoundingClientRect(),b=visible[i].getBoundingClientRect();
+          if(a.bottom<=b.top+1&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>20&&b.top-a.bottom<8)
+            throw Error('Crowded actions '+(visible[i-1].id||visible[i-1].className)+' / '+(visible[i].id||visible[i].className)+': '+Math.round(b.top-a.bottom))
+        }
+      }
+    }
     window.confirm=()=>{throw Error('Browser confirmation')};
     window.onerror=(msg,url,line)=>report(String(msg).slice(0,100)+' '+line);
     window.onunhandledrejection=e=>report(String(e.reason).slice(0,160));
@@ -74,6 +102,8 @@ def check(size=None):
       if(e.data.played){played++;return}
       if(e.data.mutedOk){window.mutedVerified=true;return}
       if(e.data.lockedMuteOk){window.lockedMuteVerified=true;return}
+      if(e.data.directSoundOk){window.directSoundVerified=e.data.muted;return}
+      if(e.data.holdOk){window.holdVerified=true;return}
       if(e.data.busyOk){window.busyVerified=true;return}
       if(e.data.unlockedOk){window.unlockVerified=true;return}
       const a=e.data.action;
@@ -109,7 +139,13 @@ def check(size=None):
         const original=current;
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
-        hit('#projectTask');hit('#start');
+        hit('#projectTask');hit('#start');auditStack();
+        const after=document.getElementById('start').parentElement.nextElementSibling;
+        const gap=after.getBoundingClientRect().top-document.getElementById('start').parentElement.getBoundingClientRect().bottom;
+        if(gap<12)throw Error('Prepared controls touch: '+gap);
+        hit('#quickSound').click();await sleep(220);
+        if(document.getElementById('studioSound').checked)throw Error('Header sound did not mute');
+        hit('#quickSound').click();await sleep(200);
         studio();await sleep(280);
         document.getElementById('studio').contentWindow.postMessage({check:'busy'},'*');
         await sleep(350);
@@ -120,7 +156,7 @@ def check(size=None):
         if(!window.unlockVerified)throw Error('Project menu did not unlock after review');
         const active={...fake,phase:'active',workspace:{...fake.workspace,access:true}};
         render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;
-        await sleep(320);hit('#hubProviderPicker');
+        await sleep(320);hit('#hubProviderPicker');auditStack();
         let completed=false,opened=false;
         const collect=e=>{if(e.data?.action==='provider')completed=true};
         window.addEventListener('message',collect);
@@ -132,17 +168,35 @@ def check(size=None):
         render(original);gotoSection('new');await sleep(400);
 
         exclude('#gear','#hubProviderPicker','#langPicker','#exit','#pickFolder','#phoneFolder','#accountBox','#scope');
-        await next('folder')
+        hit('#studioHome').click();await sleep(650);
+        const frame=document.getElementById('studio').contentWindow;
+        frame.postMessage({check:'directSound'},'*');await sleep(250);
+        if(window.directSoundVerified!==true||document.getElementById('studioSound').checked)throw Error('Direct mute not synced');
+        frame.postMessage({check:'directSound'},'*');await sleep(250);
+        if(window.directSoundVerified!==false||!document.getElementById('studioSound').checked)throw Error('Direct unmute not synced');
+        frame.postMessage({check:'holdRecent'},'*');await sleep(1050);
+        if(!window.holdVerified||document.getElementById('qpeoDialog').hidden||document.getElementById('dialogHeading').textContent!=='Moon')throw Error('Recent hold menu did not open');
+        hit('#dialogContent .dialogOption').click();await sleep(350);
+        hit('.dialogActions button:first-child').click();await sleep(350);
+        hit('#dialogContent .dialogCancel').click();await sleep(300);
+        if(!document.body.classList.contains('inStudio'))throw Error('Hold dismiss left home');
+        await report(a);frame.postMessage({check:'folder'},'*')
       }
       if(a==='folder'){
-        await sleep(650);
-        hit('#pickerRoots button');hit('#pickerItems button');
+        await sleep(650);auditStack();
+        hit('#pickerRoots button');const folder=hit('#pickerItems button');
+        const r=folder.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+        const p=type=>folder.dispatchEvent(new PointerEvent(type,{pointerId:31,pointerType:'touch',isPrimary:true,bubbles:true,clientX:x,clientY:y,button:0}));
+        p('pointerdown');await sleep(700);p('pointerup');folder.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));await sleep(380);
+        if(document.getElementById('qpeoDialog').hidden||document.getElementById('dialogHeading').textContent!=='Moon')throw Error('Picker hold menu did not open');
+        hit('#dialogContent .dialogCancel').click();await sleep(200);
+        if(pickerData.path!=='/Projects')throw Error('Hold also navigated folder');
         if(document.querySelectorAll('#pickerRoots button').length!==1)throw Error('Duplicate folder source');
         exclude('#hubProviderPicker','#name','#exit','#gear','#phoneFolder','#pickerCancel','#prepare');
         await next('setup')
       }
       if(a==='setup'){
-        await sleep(650);
+        await sleep(650);auditStack();
         exclude('#name','#gear','#exit','#langPicker','#hubChat','#openSetup','#scope');
         hit('#accountBox summary');
         hit('#hubProviderPicker').click();await sleep(400);
@@ -167,7 +221,7 @@ def check(size=None):
         document.getElementById('studio').contentWindow.postMessage({check:'settings'},'*')
       }
       if(a==='settings'){
-        await sleep(650);
+        await sleep(650);auditStack();
         exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
         hit('#settingsDiagnostics');hit('#langPicker').click();await sleep(400);
         hit('.dialogOption:nth-child(2)').click();
@@ -226,7 +280,7 @@ def check(size=None):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         proc=subprocess.Popen([chrome,'--headless',*(['--no-sandbox'] if os.geteuid()==0 else []),'--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
-            until=time.monotonic()+40
+            until=time.monotonic()+55
             while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
             assert events==['ready','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]

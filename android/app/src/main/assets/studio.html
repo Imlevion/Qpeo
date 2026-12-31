@@ -239,6 +239,10 @@ html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit)
 #list,#note,#objects,#rails{transition:opacity .21s ease}
 .sheet :is(#list,#note,#repeat,#objects,#rails,#edition,#plane,#skip){visibility:hidden!important;opacity:0!important}
 .sheet #sound{visibility:hidden}
+#sound,#sound.locked{z-index:65;width:46px;height:46px;border-radius:50%;padding:0;touch-action:manipulation}
+#sound.locked:after{content:none}
+#sound.locked[aria-pressed=false] .wave{display:block}
+#sound svg{pointer-events:none}
 #new .row:disabled,#recent .row:disabled{opacity:.43;cursor:default}
 #currentInfo{font-size:clamp(11px,1.55vh,15px);color:#80522d;margin:0;padding:5px 1px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(min-width:600px) and (max-aspect-ratio:1/1){
@@ -690,6 +694,7 @@ function begin(){
  stage.style.cursor='default';
 }
 function goMenu(){warmFrames();
+ $('sound').inert=onSheet;
  phase='menu';age=0;hover=-1;pull=null;wake();
  panel.classList.add('ready');panel.inert=false;stage.tabIndex=-1;
  stage.setAttribute('aria-label','Choose a project');
@@ -1849,6 +1854,7 @@ function sheet(open){
  document.body.classList.toggle('sheet',open);
  panel.inert=open;
  stage.inert=open;
+ $('sound').inert=open;
  if(open){hush();speech=tide=null;hover=-1;drag=null}
  else{aim(null);resetSound()}
  baseKey='';wake()
@@ -1936,6 +1942,26 @@ function clearButtons(e){
 }
 addEventListener('pointerup',clearButtons,true);addEventListener('pointercancel',clearButtons,true);
 for(const b of all('button'))bindButton(b);
+let recentRevision=0;
+function bindRecentHold(b,item){
+ let press=null,timer=0,consumed=false;
+ function cancel(){clearTimeout(timer);timer=0;press=null}
+ function show(revision){
+  if(b.disabled||!b.isConnected||phase!=='menu'||onSheet||!hostShelf)return;
+  consumed=true;cancel();b.classList.remove('down');aim(null);
+  send('project_context',item.id,revision)
+ }
+ b.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0||b.disabled||!hostShelf)return;
+  consumed=false;cancel();press={id:e.pointerId,x:e.clientX,y:e.clientY,rev:recentRevision};
+  timer=setTimeout(()=>{if(press)show(press.rev)},520)
+ });
+ b.addEventListener('pointermove',e=>{if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)cancel()});
+ for(const ev of ['pointerup','pointercancel','lostpointercapture','pointerleave'])b.addEventListener(ev,cancel);
+ b.addEventListener('contextmenu',e=>{e.preventDefault();if(!consumed)show(recentRevision)});
+ b.addEventListener('keydown',e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();show(recentRevision)}});
+ b.addEventListener('click',e=>{if(consumed){consumed=false;e.preventDefault();e.stopImmediatePropagation()}},true)
+}
 function row(item,parent){
  const b=document.createElement('button'),i=item.preset;
  b.className='row';b.dataset.preset=i;b.style.setProperty('--tint',tint[i]);
@@ -1943,6 +1969,7 @@ function row(item,parent){
  else b.innerHTML='<svg viewBox="0 0 24 24">'+ICONS[presets.get(i).icon]+'</svg>';
  const title=document.createElement('span');title.textContent=item.name;b.append(title);
  bindButton(b);
+ if(parent==='recent')bindRecentHold(b,item);
  b.title=item.name;b.addEventListener('click',e=>pickProject(item,b,e));$(parent==='recent'?'recentRows':parent).appendChild(b)
 }
 function project(item,kind){
@@ -1996,7 +2023,7 @@ setRecent([],true);
 $('repeat').onclick=()=>{aim(null);replay()};
 $('recover').onclick=()=>activate(project({name:'Settings',preset:2},'settings'),$('recover'));
 window.SieveSplash={setRecent,onLaunch:()=>Promise.resolve(),reset:restore};
-const send=(action,index)=>parent.postMessage({qpeo:true,action,index},'*');
+const send=(action,index,revision)=>parent.postMessage({qpeo:true,action,index,revision},'*');
 $('manageProjects').onclick=()=>send('manage');
 addEventListener('sieve:complete',e=>{
  const a=e.detail;send(a.kind==='new'?a.template:a.kind,a.id)
@@ -2011,6 +2038,7 @@ addEventListener('message',e=>{
  }
  if(e.data?.cmd==='enter'){enterScene();return}
  if(e.data?.cmd==='sound'){studioSound(e.data.tone);return}
+ if(e.data?.cmd==='notice'){notice(String(e.data.text||'').slice(0,250));return}
  if(e.data?.cmd==='mute'){if(typeof e.data.muted==='boolean')setMuted(e.data.muted);return}
  if(e.data?.cmd==='back'){
   if(phase==='menu'){if(reduce.matches){phase='idle';panel.inert=true;baseKey='';wake()}else replay()}
@@ -2019,7 +2047,7 @@ addEventListener('message',e=>{
  }
  if(e.data?.cmd==='sheet'){goMenu();sheet(true);return}
  if(!e.data?.home)return;
- const d=e.data;
+ const d=e.data;recentRevision=d.revision;
  if(JSON.stringify(d.names)!==JSON.stringify(shelf.map(f=>f.name)))setRecent(d.names.map((name,id)=>({name,id,preset:[0,2,3][id%3]})));
  $('new').querySelector('h2').textContent='Qpeo · '+d.provider;
  all('#new button span').forEach((el,i)=>el.textContent=NEW_LIST[i].name);

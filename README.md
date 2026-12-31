@@ -10,6 +10,8 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
+**Next candidate: 0.29.0-rc3 (in validation).** Faster direct sound controls, long-press project actions, and audited touch-target separation. The signed version below remains the latest delivered build.
+
 | Component | Version | Status |
 |---|---|---|
 | Android app | 0.29.0-rc2 (29001) | Signed release candidate |

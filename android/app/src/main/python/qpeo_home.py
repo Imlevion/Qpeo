@@ -8,17 +8,17 @@ let studioFrame=null,studioRows=[],inMenu=true,sceneReady=false,sectionName='new
 const page=document.querySelector('main');
 const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Start project','Mulai proyek'],active:['Active project','Proyek aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Project result','Hasil proyek'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
 const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
-let menuKey='';
+let menuKey='',menuRevision=0;
 const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved)&&!d.reconnect_available);
 function sendMenu(menu){
  if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
  const switchable=canSwitchProject(current);
  const resume=switchable?'':tr(...(phaseNames[current.phase]||phaseNames.active));
- const key=JSON.stringify([current.phase,resume,current.hub.label,current.workspace?.name,studioRows.map(f=>f.name)]);
+ const key=JSON.stringify([current.phase,resume,current.hub.label,current.workspace?.name,studioRows.map(f=>[f.name,f.path,f.draft,f.recovery])]);
  if(!menu&&key===menuKey)return;
- menuKey=key;
- postScene({home:true,menu,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume,project:current.workspace?.name||''})
+ menuKey=key;menuRevision++;
+ postScene({home:true,menu,revision:menuRevision,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume,project:current.workspace?.name||''})
 }
 function togglePage(show){
  inMenu=!show;
@@ -120,9 +120,13 @@ window.addEventListener('message',async e=>{
  if(providerLaunch)return;
  if(action==='ready'){sceneReady=true;if(secret==='test')window.enterStudio();else location.href='qpeo://scene-ready';if(current)paintPage(current);return}
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
- if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','manage'].includes(action))return;
+ if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','manage','project_context'].includes(action))return;
  if(locked){gotoSection('session');message(tr('Wait for the current operation to finish.','Tunggu operasi selesai.'));return}
- if(action==='manage'){gotoSection('settings');await manageProjects();return}
+ if(action==='manage'){await manageProjects();return}
+ if(action==='project_context'){
+  if(e.data.revision!==menuRevision||!Number.isInteger(index)||!studioRows[index])return;
+  await manageProjects(studioRows[index]);return
+ }
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
  if(current.phase!=='idle'){
   const wantsFolder=['new','folder','recent'].includes(action);
@@ -546,7 +550,7 @@ function drawRecovery(d){
 const diagnosticLink=document.createElement('a');
 diagnosticLink.id='copyDiagnostics';diagnosticLink.className='action wide';diagnosticLink.href='qpeo://copy-diagnostics';diagnosticLink.textContent=tr('Copy safe diagnostics','Salin diagnostik aman');diagnosticLink.hidden=true;
 $('error').after(diagnosticLink);
-const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='wide';manageButton.id='manageProjectSettings';manageButton.textContent=tr('Manage projects','Kelola proyek');manageButton.onclick=manageProjects;settings.append(manageButton);
+const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='wide';manageButton.id='manageProjectSettings';manageButton.textContent=tr('Manage projects','Kelola proyek');manageButton.onclick=()=>manageProjects();settings.append(manageButton);
 const settingsDiagnostic=diagnosticLink.cloneNode(true);
 settingsDiagnostic.id='settingsDiagnostics';settingsDiagnostic.hidden=false;settings.append(settingsDiagnostic);
 const originalMessage=message;
@@ -700,8 +704,15 @@ soundLabel.append(soundPref,tr('Voice & sound effects','Suara & efek bunyi'));
 $('auto').closest('label').before(soundLabel);
 let soundChanged=false,soundEntered=false;
 try{soundPref.checked=localStorage.getItem('sound')!=='off'}catch{}
+const quickSound=document.createElement('button');quickSound.id='quickSound';quickSound.type='button';
+quickSound.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="wave" d="M16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12"/><path class="off" d="m16 10 5 5m0-5-5 5"/></svg>';
+$('pageName').after(quickSound);
+quickSound.onclick=()=>changeSound(soundPref.checked);
 function soundState(muted){
  soundPref.checked=!muted;
+ quickSound.setAttribute('aria-pressed',String(muted));
+ quickSound.setAttribute('aria-label',muted?tr('Enable sound','Aktifkan suara'):tr('Mute sound','Matikan suara'));
+ quickSound.title=quickSound.getAttribute('aria-label');
  try{localStorage.setItem('sound',muted?'off':'on')}catch{}
 }
 function changeSound(muted){
@@ -709,10 +720,11 @@ function changeSound(muted){
  if(secret!=='test')location.href=muted?'qpeo://sound-off':'qpeo://sound-on';
 }
 soundPref.onchange=()=>changeSound(!soundPref.checked);
+soundState(!soundPref.checked);
 function cueUI(tone){if(soundPref.checked)postScene({cmd:'sound',tone})}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,summary,a.action,input[type=checkbox]');
- if(!b||b.disabled||b===soundPref)return;
+ if(!b||b.disabled||b===soundPref||b===quickSound)return;
  const tone=b.matches('input')?(b.checked?'on':'off'):b.matches('#savePrefs,.dialogPrimary,#apply,#start,#prepare')?'save':
  b.matches('#studioHome,.dialogCancel,.dialogActions button:first-child')?'back':
  b.matches('summary,.paperSelect,#exit')?'open':'tap';
@@ -761,12 +773,12 @@ function qpeoConfirm(copy){
  $('dialogContent').append(p,row);row.firstChild.focus();
  return new Promise(resolve=>dialogResolve=resolve)
 }
-async function manageProjects(){
+async function manageProjects(selected=null,picker=null){
  if(locked||!current||!canSwitchProject(current)){message(tr('Finish the current project first.','Selesaikan proyek saat ini dahulu.'));return}
  if(current.phase!=='idle'&&!await act('reset'))return;
- openDialog(tr('Manage projects','Kelola proyek'),'confirm');
+ const rows=selected?[selected]:(current.recent||[]);
+ openDialog(selected?selected.name:tr('Manage projects','Kelola proyek'),'confirm');
  const content=$('dialogContent');
- const rows=current.recent||[];
  if(!rows.length){const empty=document.createElement('p');empty.textContent=tr('No projects to manage.','Tidak ada proyek untuk dikelola.');content.append(empty)}
  for(const r of rows){
   const group=document.createElement('div');group.className='runtimeControls';
@@ -777,11 +789,15 @@ async function manageProjects(){
    async function remove(mode){
     closeDialog();
     const copy=mode==='unlink'?tr('Remove this project from Qpeo? Original phone files will remain.','Lepas proyek dari Qpeo? File asli di HP tetap ada.'):tr('Permanently delete this project folder and ALL its files? This cannot be undone.','Hapus permanen folder proyek beserta SEMUA filenya? Tindakan ini tidak dapat dibatalkan.');
-    if(!await qpeoConfirm(r.name+' — '+copy)){await manageProjects();return}
-    if(await act('delete_project',{path:r.path,mode,confirm:true})){
+    if(!await qpeoConfirm(r.name+' — '+copy)){await manageProjects(selected,picker);return}
+    const ok=await act('delete_project',{path:r.path,mode,confirm:true,...(picker?{picker_parent:picker.path,picker_offset:picker.offset}: {})});
+    if(ok){
      if($('folder').value===r.path)resetFolder();
-     sendMenu(false)
+     sendMenu(false);
+     if(picker&&pickerMode)await browse(picker.path)
     }
+    if(inMenu)postScene({cmd:'notice',text:ok?tr('Project removed','Proyek dihapus'):$('error').textContent})
+
    }
    if(r.linked)group.append(dialogButton(tr('Remove from Qpeo (keep files)','Lepas dari Qpeo (simpan file)'),()=>remove('unlink'),'dialogOption'));
    group.append(dialogButton(r.linked?tr('Delete phone folder & files','Hapus folder HP & file'):tr('Delete project & files','Hapus proyek & file'),()=>remove('delete'),'dialogOption'));
@@ -789,6 +805,26 @@ async function manageProjects(){
   content.append(group)
  }
  content.append(dialogButton(tr('Close','Tutup'),()=>closeDialog(),'dialogCancel'))
+}
+function bindProjectHold(b,row,picker=null){
+ let press=null,timer=0,consumed=false;
+ function cancel(){clearTimeout(timer);timer=0;press=null}
+ function show(){
+  if(locked||b.disabled||!b.isConnected||current?.phase!=='idle')return;
+  consumed=true;cancel();releasePreview();
+  const known=(current.recent||[]).find(r=>r.path===row.path)||row;
+  manageProjects(known,picker)
+ }
+ b.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  consumed=false;cancel();press={id:e.pointerId,x:e.clientX,y:e.clientY};
+  timer=setTimeout(()=>{if(press)show()},520)
+ });
+ b.addEventListener('pointermove',e=>{if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)cancel()});
+ for(const ev of ['pointerup','pointercancel','lostpointercapture','pointerleave'])b.addEventListener(ev,cancel);
+ b.addEventListener('contextmenu',e=>{e.preventDefault();if(!consumed)show()});
+ b.addEventListener('keydown',e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();show()}});
+ b.addEventListener('click',e=>{if(consumed){consumed=false;e.preventDefault();e.stopImmediatePropagation()}},true)
 }
 const selectors=[];
 for(const id of ['hubProvider','lang']){
@@ -825,7 +861,7 @@ $('hubProvider').onchange=async()=>{
 };
 syncSelectors();
 const originalBusy=busy;
-busy=function(value){originalBusy(value);if(!value&&current)drawHome(current);syncSelectors()};
+busy=function(value){originalBusy(value);quickSound.disabled=false;if(!value&&current)drawHome(current);syncSelectors()};
 const prevRender=render;
 render=function(d){prevRender(d);syncSelectors()};
 // Touch implicitly captures its first target. Hit-test the finger, not the captured node.
@@ -909,6 +945,8 @@ def home(s,language):
     for(const item of d.roots){
       if(!item.permission_needed||pickerMode==='new')continue;
       item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
+    s=s.replace("b.onclick=()=>browse(item.path);$('pickerItems').append(b)", "b.onclick=()=>browse(item.path);if(pickerMode==='existing')bindProjectHold(b,item,{path:d.path,offset});$('pickerItems').append(b)")
+    s=s.replace("b.onclick=()=>{setSelected('existing',f.path,f.name)};$('recent').append(b)", "b.onclick=()=>{setSelected('existing',f.path,f.name)};bindProjectHold(b,f);$('recent').append(b)")
     s=s.replace('for="lang"','for="langPicker"')
     from qpeo_version import ANDROID_VERSION
     return s.replace('Qpeo __VERSION__','Qpeo '+ANDROID_VERSION)
@@ -932,4 +970,20 @@ main .row>button,main .row>a.action{min-width:0}
 main #error{overflow-wrap:anywhere;white-space:pre-wrap}
 main #hubPending .panel button{min-width:100px}
 @media(max-width:360px){main .copyrow{flex-wrap:wrap;gap:10px}main .copyrow input{min-width:0;flex:1 1 100%}main .copyrow button{flex:1}main[data-screen=setup],main[data-screen=settings]{top:23%}}
+"""
+
+STYLE += r"""
+/* Uniform separation between stacked actions; flex/grid groups own their internal gaps. */
+main .row,main .copyrow,main .choices,.dialogActions{gap:12px}
+main :is(section,form,details,.panel,#completeBody):not(.runtimeControls) > :is(button,a.action,.row,.choices,.copyrow,.runtimeControls) + :is(button,a.action,.row,.choices,.copyrow,.runtimeControls){margin-block-start:12px}
+main #hubPending .panel button{margin:0!important}
+main #prepared > .row + button,main #review > .row + button,main #active > .row + button{margin-block-start:14px}
+main #pickerItems button,main #recent button{margin-block:0}
+#quickSound{flex:none;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;border:1px solid #b9c4b9;background:#fffdf6;color:var(--ink)}
+#quickSound svg{width:21px;height:21px}
+#quickSound[aria-pressed=true] .wave,#quickSound[aria-pressed=false] .off{display:none}
+#pageName{min-width:0;overflow-wrap:normal}
+#studioHome{min-height:44px;width:44px;height:44px}
+main #quickSound{border-radius:50%}
+.dialogPaper .runtimeControls{border-bottom:1px dashed var(--edge);margin-bottom:12px}
 """

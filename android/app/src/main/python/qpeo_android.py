@@ -275,8 +275,17 @@ def make_panel(runtime):
             if self.phase!="idle" or a.get("confirm") is not True:
                 raise runtime.Fail("Finish the current project and confirm deletion.")
             raw=a.get("path")
-            if not isinstance(raw,str) or raw not in {r["path"] for r in self.status().get("recent",[])}:
-                raise runtime.Fail("Select a recent project.")
+            if not isinstance(raw,str):
+                raise runtime.Fail("Select a project folder.")
+            if raw not in {r["path"] for r in self.status().get("recent",[])}:
+                # Only a listed child of the in-app Qpeo project picker may be
+                # removed this way. Re-enumerate the page, rather than trust input.
+                parent=a.get("picker_parent")
+                if not isinstance(parent,str):
+                    raise runtime.Fail("Select a recent or listed project.")
+                page=self.browse({"path":parent,"offset":a.get("picker_offset",0),"for_new":False})
+                if raw not in {r["path"] for r in page["items"]}:
+                    raise runtime.Fail("Project is no longer listed in this folder.")
             path=Path(raw);root=_home/"Projects"
             if path==root or not path.is_relative_to(root) or path.resolve()!=path or not path.is_dir():
                 raise runtime.Fail("Only an existing project folder can be removed.")
