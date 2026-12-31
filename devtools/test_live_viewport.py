@@ -76,6 +76,18 @@ with tempfile.TemporaryDirectory() as tmp:
         call("viewport_open",assets=["models/hero.glb"])
         assert call("preview")["content"][1]["data"]==encoded
         call("viewport_close")
+        project.run({"ops":[{"tool":"write","args":{"path":"hello.py","text":"print(123)"}}]})
+        # Inspect staged-script resolution without starting another compute job.
+        original=local.operation
+        seen=[]
+        def stage_run(name,args):
+            seen.append((name,args));return local._text({"status":"accepted"})
+        local.operation=stage_run
+        assert meta(call("runtime_run",script_path="hello.py"))["status"]=="accepted"
+        assert seen[-1]==("runtime_run",{"script":"print(123)"})
+        assert call("runtime_run",script_path="../hello.py")["isError"]
+        assert call("runtime_run",script_path="hello.py",script="print(9)")["isError"]
+        local.operation=original
         jid="f"*16;output="a"*1600+"b"*2400
         local.jobs[jid]={"status":"done","result":local._text({"status":"done","output":output}),"cancel":threading.Event()}
         first=meta(call("runtime_poll",job=jid))

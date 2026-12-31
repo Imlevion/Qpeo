@@ -102,8 +102,8 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 
 ## RC6 workflow candidate (local regression evidence)
 
-- Android adapter fixture: comparable full-capability tool list 8,656 to 3,872 serialized bytes; quickstart prefix 78–79 UTF-8 bytes, excluding task text. This is not a model-token measurement.
-- Live viewport contract: existing authorized frame reused, metadata-only and unchanged-frame replies, paged logs; consent gates preserved.
+- Android adapter fixture: comparable full-capability tool list 8,656 to 3,943 serialized bytes; quickstart prefix 78–79 UTF-8 bytes, excluding task text. This is not a model-token measurement.
+- Live viewport contract: existing authorized frame reused, metadata-only and unchanged-frame replies, paged logs and staged script references; consent gates preserved.
 - Loopback hub forwards four bounded JPEG blocks beyond the old 64 KiB relay limit.
 - Pending preview and runtime consent return owner-action status and a native notification request; actual notification display depends on Android permission/settings.
 - Full real-browser and Android source verification pending. No RC6 APK assembled.

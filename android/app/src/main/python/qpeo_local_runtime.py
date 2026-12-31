@@ -101,7 +101,7 @@ class LocalRuntime(ExternalRuntime):
             if getattr(self.project,"compact_mobile",False):
                 for route in capabilities["routing"].values():
                     if isinstance(route,dict):route.pop("examples",None)
-                capabilities["usage"]={"artifacts":"Run with assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Owner saves. Native Bash; no cloud fallback.",
+                capabilities["usage"]={"artifacts":"runtime_run accepts script or script_path (staged source); assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Owner saves. Native Bash; no cloud fallback.",
                     "renders":"Python/native write under renders/ (native $QPEO_RENDER_DIR); JS writeFrame(path,bytes). runtime_preview then poll.",
                     "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
                     "web_export":"Three.js import map ./_qpeo/three/build/three.module.js; stageArtifact from ./_qpeo/artifact.mjs then viewport_export and poll."}
@@ -277,6 +277,15 @@ class RuntimeManager:
         # Model-facing output is bounded by default. Full captured logs remain
         # accessible by explicit page requests; native execution is never redone.
         compact_mobile=getattr(self.local.project,"compact_mobile",False)
+        if compact_mobile and isinstance(args,dict) and "script_path" in args and name in ("runtime_run","viewport_open"):
+            if "script" in args or (name=="viewport_open" and args.get("engine")!="native"):
+                raise ValueError("Choose one staged script or inline script; viewport script paths require native.")
+            path=args["script_path"]
+            project=self.local.project
+            if not isinstance(path,str) or path not in project.baseline:raise ValueError("Script must be a selected staged source file.")
+            _,script=project.e.data(project.e.path(path))
+            if not script.strip() or len(script.encode())>MAX_SCRIPT:raise ValueError("Staged script exceeds runtime script budget.")
+            args={k:v for k,v in args.items() if k!="script_path"};args["script"]=script
         if name=="runtime_poll" and compact_mobile and isinstance(args,dict):
             if set(args)-{"job","offset","output_chars"}:raise ValueError("Invalid runtime_poll options.")
             offset=args.get("offset",0);limit=args.get("output_chars",1600)

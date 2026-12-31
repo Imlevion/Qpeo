@@ -3,6 +3,7 @@
 ## 0.29.0-rc6 — workflow and token payload candidate (validation pending)
 
 - Short project-bound quickstart; one compact Android tool catalog. Discover runtime documentation on demand instead of repeating it in the prompt and tool descriptions.
+- Execute a staged source script by script_path rather than resending its complete contents on every run.
 - Default runtime log pages of 1600 characters; request more with offset/output_chars. Optional metadata-only or unchanged-frame viewport observations.
 - Missing/stale manual preview is an owner-action state, not a fatal tool error. Reuse an already-authorized live viewport or render; notify locally when user action is needed. No automatic consent or cloud fallback.
 - Increase bounded relay response limit for up to four real image blocks.
