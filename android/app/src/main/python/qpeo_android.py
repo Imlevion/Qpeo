@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import threading
 import zipfile
+from urllib.parse import urlsplit, unquote
 
 _lock = threading.RLock()
 _panel = None
@@ -267,7 +268,60 @@ def make_panel(runtime):
                 d["recent"]=drafts+[r for r in d["recent"] if r["path"] not in {x["path"] for x in drafts}]
             for row in d.get("recent",[]):
                 if row["path"] in _links and not row.get("draft"):row["name"]=_links[row["path"]]["label"]
+                row["linked"]=row["path"] in _links
+                row["recovery"]=bool(_links.get(row["path"],{}).get("recovery"))
             return d
+        def delete_project(self,a):
+            if self.phase!="idle" or a.get("confirm") is not True:
+                raise runtime.Fail("Finish the current project and confirm deletion.")
+            raw=a.get("path")
+            if not isinstance(raw,str) or raw not in {r["path"] for r in self.status().get("recent",[])}:
+                raise runtime.Fail("Select a recent project.")
+            path=Path(raw);root=_home/"Projects"
+            if path==root or not path.is_relative_to(root) or path.resolve()!=path or not path.is_dir():
+                raise runtime.Fail("Only an existing project folder can be removed.")
+            from qpeo_drafts import Draft
+            def overlap(a,b):return a.is_relative_to(b) or b.is_relative_to(a)
+            if any(overlap(path,Path(r["path"])) for r in Draft.list(runtime.BASE/"workspace-drafts")):
+                raise runtime.Fail("Resume or discard the saved draft before removing this project.")
+            link=_links.get(raw)
+            if any(overlap(path,Path(p)) and (p!=raw or v.get("recovery")) for p,v in _links.items()):
+                raise runtime.Fail("Resolve linked projects or interrupted saves first.")
+            mode=a.get("mode")
+            if mode not in (("unlink","delete") if link else ("delete",)):
+                raise runtime.Fail("Invalid project removal mode.")
+            if link and mode=="delete":
+                # Never delete a different linked project nested in the selected SAF tree.
+                def tree_id(uri):return unquote(urlsplit(uri).path.split("/tree/",1)[-1]).rstrip("/")
+                selected=tree_id(link["uri"])
+                for p,v in _links.items():
+                    other=tree_id(v["uri"])
+                    if p!=raw and (other==selected or other.startswith(selected+"/") or selected.startswith(other+"/")):
+                        raise runtime.Fail("Remove overlapping phone-folder links first.")
+                try:
+                    bridge=_factory(link["uri"])
+                    if not bridge.deleteProject():raise OSError("Android refused folder deletion")
+                except Exception as ex:
+                    raise runtime.Fail("Phone folder was not confirmed deleted: "+str(ex)[:140]) from None
+            # Move out of the project catalog before cleanup; never follow symlink children.
+            trash=runtime.BASE/"project-trash";trash.mkdir(exist_ok=True)
+            moved=trash/__import__("secrets").token_hex(16)
+            try:path.rename(moved)
+            except OSError as ex:raise runtime.Fail("Could not remove local project folder: "+str(ex)[:120]) from None
+            if link:
+                _links.pop(raw);save_links()
+            last=runtime.BASE/"android-last-project.json"
+            try:
+                previous=Path(json.loads(last.read_text())["path"])
+                if previous.is_relative_to(path):last.unlink()
+            except (OSError,ValueError,KeyError,TypeError):pass
+            self.recent_cache=[]
+            try:shutil.rmtree(moved)
+            except OSError:
+                self.notice="Project removed from the list, but temporary cleanup failed."
+                return self.status()
+            self.notice="Project removed; original phone files kept." if mode=="unlink" else "Project deleted."
+            return self.status()
         def new_workspace_temp(self):
             from qpeo_drafts import Draft
             return Draft(runtime.BASE/"workspace-drafts")
@@ -383,6 +437,7 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="delete_project":return self.delete_project(a)
                 if name=="folder_recover":
                     if self.phase not in ("idle","complete") or a.get("confirm") is not True:raise runtime.Fail("Finish other work and confirm the folder recovery.")
                     path=a.get("path");link=_links.get(path) if isinstance(path,str) else None

@@ -215,7 +215,11 @@ public class MainActivity extends Activity {
             getSharedPreferences("studio",MODE_PRIVATE).edit().putBoolean("muted","qpeo://sound-off".equals(u.toString())).apply();
             return true;
         }
-        if ("qpeo://scene-ready".equals(u.toString()) && loaded!=null){revealOpening();return true;}
+        if ("qpeo://scene-ready".equals(u.toString()) && loaded!=null){
+            boolean muted=getSharedPreferences("studio",MODE_PRIVATE).getBoolean("muted",false);
+            view.evaluateJavascript("window.syncStudioSound && window.syncStudioSound("+muted+")",null);
+            revealOpening();return true;
+        }
         if ("qpeo://minimize".equals(u.toString()) && loaded!=null){moveTaskToBack(true);return true;}
         if ("qpeo://storage".equals(u.toString()) && loaded != null) { requestStorage(); return true; }
         if ("qpeo://export".equals(u.toString()) && loaded != null) {

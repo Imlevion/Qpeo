@@ -87,9 +87,9 @@ jobs:
           python3 - <<'PYCODE'
           import sys
           sys.path.insert(0,'android/app/src/main/python')
-          from qpeo_version import ANDROID_VERSION
-          for p in ('android/app/build.gradle','android/runtime-host/build.gradle'):
-              assert "versionName '"+ANDROID_VERSION+"'" in open(p).read()
+          from qpeo_version import ANDROID_VERSION, RUNTIME_VERSION
+          for p,v in (('android/app/build.gradle',ANDROID_VERSION),('android/runtime-host/build.gradle',RUNTIME_VERSION)):
+              assert "versionName '"+v+"'" in open(p).read()
           PYCODE
           javac -d "$RUNNER_TEMP/preview-tests" android/app/src/main/java/id/qpeo/local/PreviewLifecycle.java devtools/PreviewLifecycleTest.java
           java -cp "$RUNNER_TEMP/preview-tests" id.qpeo.local.PreviewLifecycleTest

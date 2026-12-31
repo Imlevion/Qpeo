@@ -30,6 +30,17 @@ public final class SafFolder {
             if(p.getUri().equals(tree)&&p.isReadPermission()&&p.isWritePermission()) granted=true;
         if(!granted) throw new SecurityException("Izin folder belum diberikan");
     }
+    /** Explicit local UI confirmation only. Never remove a storage root or standard shared directory. */
+    public boolean deleteProject() throws Exception {
+        String path=root.substring(root.indexOf(':')+1);
+        if(path.isEmpty()||path.matches("(?i)^(Android|Download|Downloads|Documents|DCIM|Pictures|Movies|Music|Alarms|Notifications|Ringtones|Podcasts|Recordings|Audiobooks)$"))
+            throw new SecurityException("Choose a specific project folder, not a shared storage directory.");
+        try(Cursor c=resolver.query(doc(root),new String[]{Document.COLUMN_MIME_TYPE,Document.COLUMN_FLAGS},null,null,null)){
+            if(c==null||!c.moveToFirst()||!Document.MIME_TYPE_DIR.equals(c.getString(0))||(c.getLong(1)&Document.FLAG_SUPPORTS_DELETE)==0)
+                throw new IOException("This folder does not support deletion.");
+        }
+        return DocumentsContract.deleteDocument(resolver,doc(root));
+    }
     private Uri doc(String id){return DocumentsContract.buildDocumentUriUsingTree(tree,id);}
     private static final class Entry {
         final String id,name,mime; final long size;

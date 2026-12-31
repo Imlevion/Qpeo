@@ -129,6 +129,45 @@ with tempfile.TemporaryDirectory() as d:
     repaired=call("folder_recover",path=selected["path"],confirm=True)
     assert not repaired["folder_recoveries"] and (existing/"second.txt").read_text()=="after-two"
     call("prepare",mode="existing",path=selected["path"]);call("discard")
+    # Project removal requires local confirmation and cannot remove active projects,
+    # a storage root, an arbitrary folder, a symlink, or unresolved drafts.
+    def rejected(**args):
+        try:call("delete_project",**args);raise AssertionError("Unsafe removal accepted")
+        except urllib.error.HTTPError as ex:assert ex.code==400
+    call("prepare",mode="new",name="Delete me",parent="~/Projects")
+    disposable=base/"home/Projects/Delete me"
+    (disposable/"asset.txt").write_text("test")
+    rejected(path=str(disposable),mode="delete",confirm=True)
+    call("suspend")
+    rejected(path=str(disposable),mode="delete",confirm=True)
+    draft=next(r for r in call("status")["recent"] if r["path"]==str(disposable))
+    call("restore_draft",draft=draft["draft"]);call("discard")
+    rejected(path=str(disposable),mode="delete",confirm=False)
+    rejected(path=str(disposable.parent),mode="delete",confirm=True)
+    outside=base/"outside";outside.mkdir()
+    (outside/"safe.txt").write_text("safe")
+    alias=disposable.parent/"alias";alias.symlink_to(outside,target_is_directory=True)
+    rejected(path=str(alias),mode="delete",confirm=True)
+    (disposable/"symlink").symlink_to(outside,target_is_directory=True)
+    deleted=call("delete_project",path=str(disposable),mode="delete",confirm=True)
+    assert not disposable.exists() and (outside/"safe.txt").read_text()=="safe"
+    assert not any(r["path"]==str(disposable) for r in deleted["recent"])
+    alias.unlink()
+    # Linked phone data stays intact on unlink or SAF refusal.
+    app._links[selected["path"]]["recovery"]="pending-test"
+    rejected(path=selected["path"],mode="unlink",confirm=True)
+    app._links[selected["path"]].pop("recovery")
+    rejected(path=selected["path"],mode="delete",confirm=True)
+    assert existing.is_dir() and selected["path"] in app._links
+    call("delete_project",path=selected["path"],mode="unlink",confirm=True)
+    assert existing.is_dir() and (existing/"index.html").exists()
+    selected=json.loads(app.select_tree("content://test/selected"))
+    def delete_root():
+        import shutil
+        shutil.rmtree(existing);return True
+    FakeTree.deleteProject=lambda self:delete_root()
+    call("delete_project",path=selected["path"],mode="delete",confirm=True)
+    assert not existing.exists() and selected["path"] not in app._links
     # Safe diagnostics are useful without connector keys, URLs or paths.
     report=app.diagnostics()
     assert "pending_folder_recoveries: 0" in report and str(base) not in report and "https://" not in report and "content://" not in report

@@ -116,16 +116,13 @@ window.addEventListener('message',async e=>{
  if(!studioFrame||e.source!==studioFrame.contentWindow||e.origin!=='null'||e.data?.qpeo!==true)return;
  const {action,index}=e.data;
  if(action==='provider'){finishProviderLaunch(index);return}
+ if(action==='soundState'){if(typeof e.data.muted==='boolean')changeSound(e.data.muted);return}
  if(providerLaunch)return;
- if(action==='soundState'){
-  soundState(!!e.data.muted);
-  if(secret!=='test')location.href=e.data.muted?'qpeo://sound-off':'qpeo://sound-on';
-  return
- }
  if(action==='ready'){sceneReady=true;if(secret==='test')window.enterStudio();else location.href='qpeo://scene-ready';if(current)paintPage(current);return}
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
- if(!current||!inMenu||!['resume','new','folder','setup','settings','recent'].includes(action))return;
+ if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','manage'].includes(action))return;
  if(locked){gotoSection('session');message(tr('Wait for the current operation to finish.','Tunggu operasi selesai.'));return}
+ if(action==='manage'){gotoSection('settings');await manageProjects();return}
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
  if(current.phase!=='idle'){
   const wantsFolder=['new','folder','recent'].includes(action);
@@ -549,6 +546,7 @@ function drawRecovery(d){
 const diagnosticLink=document.createElement('a');
 diagnosticLink.id='copyDiagnostics';diagnosticLink.className='action wide';diagnosticLink.href='qpeo://copy-diagnostics';diagnosticLink.textContent=tr('Copy safe diagnostics','Salin diagnostik aman');diagnosticLink.hidden=true;
 $('error').after(diagnosticLink);
+const manageButton=document.createElement('button');manageButton.type='button';manageButton.className='wide';manageButton.id='manageProjectSettings';manageButton.textContent=tr('Manage projects','Kelola proyek');manageButton.onclick=manageProjects;settings.append(manageButton);
 const settingsDiagnostic=diagnosticLink.cloneNode(true);
 settingsDiagnostic.id='settingsDiagnostics';settingsDiagnostic.hidden=false;settings.append(settingsDiagnostic);
 const originalMessage=message;
@@ -594,6 +592,7 @@ $('openNow').after(handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
+ manageButton.disabled=locked||!canSwitchProject(d);
  drawArtifacts(d);drawRecovery(d);
  draftList.replaceChildren();
  const drafts=(d.recent||[]).filter(r=>r.draft);
@@ -696,15 +695,20 @@ accountLabel.prepend(glyph('sky'));deviceTitle.prepend(glyph('phone'));
 $('login').prepend(glyph('plane'));$('token').prepend(glyph('key'));
 
 const soundLabel=document.createElement('label'),soundPref=document.createElement('input');
-soundLabel.className='check';soundPref.type='checkbox';soundPref.id='studioSound';soundPref.checked=true;
+soundLabel.className='check';soundPref.type='checkbox';soundPref.id='studioSound';soundPref.checked=false;
 soundLabel.append(soundPref,tr('Voice & sound effects','Suara & efek bunyi'));
 $('auto').closest('label').before(soundLabel);
+let soundChanged=false,soundEntered=false;
 try{soundPref.checked=localStorage.getItem('sound')!=='off'}catch{}
 function soundState(muted){
  soundPref.checked=!muted;
  try{localStorage.setItem('sound',muted?'off':'on')}catch{}
 }
-soundPref.onchange=()=>{soundState(!soundPref.checked);postScene({cmd:'mute',muted:!soundPref.checked})};
+function changeSound(muted){
+ soundChanged=true;soundState(muted);postScene({cmd:'mute',muted});
+ if(secret!=='test')location.href=muted?'qpeo://sound-off':'qpeo://sound-on';
+}
+soundPref.onchange=()=>changeSound(!soundPref.checked);
 function cueUI(tone){if(soundPref.checked)postScene({cmd:'sound',tone})}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,summary,a.action,input[type=checkbox]');
@@ -714,9 +718,11 @@ document.addEventListener('click',e=>{
  b.matches('summary,.paperSelect,#exit')?'open':'tap';
  cueUI(tone)
 },true);
-window.enterStudio=(muted=!soundPref.checked)=>{
- soundState(muted);postScene({cmd:'mute',muted});postScene({cmd:'enter'})
+window.syncStudioSound=(muted=!soundPref.checked)=>{
+ if(!soundEntered&&!soundChanged)soundState(muted);
+ soundEntered=true;postScene({cmd:'mute',muted:!soundPref.checked})
 };
+window.enterStudio=(muted=!soundPref.checked)=>{window.syncStudioSound(muted);postScene({cmd:'enter'})};
 
 const veilDialog=document.createElement('dialog');
 veilDialog.id='qpeoDialog';veilDialog.hidden=true;
@@ -754,6 +760,35 @@ function qpeoConfirm(copy){
  row.append(dialogButton(tr('Cancel','Batal'),()=>closeDialog()),dialogButton(exit?tr('Close Qpeo','Tutup Qpeo'):tr('Continue','Lanjutkan'),()=>closeDialog(true),'dialogPrimary'));
  $('dialogContent').append(p,row);row.firstChild.focus();
  return new Promise(resolve=>dialogResolve=resolve)
+}
+async function manageProjects(){
+ if(locked||!current||!canSwitchProject(current)){message(tr('Finish the current project first.','Selesaikan proyek saat ini dahulu.'));return}
+ if(current.phase!=='idle'&&!await act('reset'))return;
+ openDialog(tr('Manage projects','Kelola proyek'),'confirm');
+ const content=$('dialogContent');
+ const rows=current.recent||[];
+ if(!rows.length){const empty=document.createElement('p');empty.textContent=tr('No projects to manage.','Tidak ada proyek untuk dikelola.');content.append(empty)}
+ for(const r of rows){
+  const group=document.createElement('div');group.className='runtimeControls';
+  const title=document.createElement('p');title.textContent=r.name;group.append(title);
+  if(r.draft||r.recovery){
+   const warning=document.createElement('p');warning.textContent=tr('Finish the saved draft or interrupted save first.','Selesaikan draf atau penyimpanan tertunda dahulu.');group.append(warning)
+  }else{
+   async function remove(mode){
+    closeDialog();
+    const copy=mode==='unlink'?tr('Remove this project from Qpeo? Original phone files will remain.','Lepas proyek dari Qpeo? File asli di HP tetap ada.'):tr('Permanently delete this project folder and ALL its files? This cannot be undone.','Hapus permanen folder proyek beserta SEMUA filenya? Tindakan ini tidak dapat dibatalkan.');
+    if(!await qpeoConfirm(r.name+' — '+copy)){await manageProjects();return}
+    if(await act('delete_project',{path:r.path,mode,confirm:true})){
+     if($('folder').value===r.path)resetFolder();
+     sendMenu(false)
+    }
+   }
+   if(r.linked)group.append(dialogButton(tr('Remove from Qpeo (keep files)','Lepas dari Qpeo (simpan file)'),()=>remove('unlink'),'dialogOption'));
+   group.append(dialogButton(r.linked?tr('Delete phone folder & files','Hapus folder HP & file'):tr('Delete project & files','Hapus proyek & file'),()=>remove('delete'),'dialogOption'));
+  }
+  content.append(group)
+ }
+ content.append(dialogButton(tr('Close','Tutup'),()=>closeDialog(),'dialogCancel'))
 }
 const selectors=[];
 for(const id of ['hubProvider','lang']){

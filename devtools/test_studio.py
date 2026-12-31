@@ -6,7 +6,7 @@ def check(size=None):
     if size is None:
         for viewport in ("320,640","360,720","420,900","800,1200","1200,800"):check(viewport)
         return
-    chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable') or shutil.which('chromium')
     if not chrome:
         if os.getenv("QPEO_REQUIRE_BROWSER"):raise RuntimeError("Chrome required for the browser acceptance gate")
         print("Studio browser test skipped: Chrome unavailable")
@@ -32,6 +32,16 @@ def check(size=None):
       if(e.data?.check==='folder')document.querySelector('#new [data-preset="2"]').click();
       if(e.data?.check==='setup')document.querySelector('#new [data-preset="3"]').click();
       if(e.data?.check==='settings')$('recover').click()
+      if(e.data?.check==='muted'){
+        if(!muted||voices.size||$('sound').getAttribute('aria-pressed')!=='true')throw Error('Sound did not mute');
+        studioSound('save');if(voices.size)throw Error('Muted sound resumed');
+        parent.postMessage({mutedOk:true},'*')
+      }
+      if(e.data?.check==='toggleLocked'){
+        locked=true;$('sound').click();
+        if(!muted)throw Error('Locked audio toggle did not mute');
+        parent.postMessage({lockedMuteOk:true},'*')
+      }
     });""").replace("src.start(ctx.currentTime+delay);","src.start(ctx.currentTime+delay);if(onSheet)parent.postMessage({played:name},'*');")
     import sys,runpy
     sys.path.insert(0,str(root/'android/app/src/main/python'))
@@ -62,6 +72,8 @@ def check(size=None):
       if(e.origin!=='null')return;
       if(e.data.err)return report(e.data.err);
       if(e.data.played){played++;return}
+      if(e.data.mutedOk){window.mutedVerified=true;return}
+      if(e.data.lockedMuteOk){window.lockedMuteVerified=true;return}
       if(e.data.busyOk){window.busyVerified=true;return}
       if(e.data.unlockedOk){window.unlockVerified=true;return}
       const a=e.data.action;
@@ -69,6 +81,7 @@ def check(size=None):
         if(sessionStorage.getItem('replay')){
           await sleep(500);
           if(!document.body.classList.contains('inStudio'))throw Error('Save left a sheet open');
+          if(document.getElementById('studioSound').checked)throw Error('Mute not persisted across reload');
           await report('replayed');return
         }
         report(a)
@@ -169,6 +182,17 @@ def check(size=None):
         hit('#langPicker').click();await sleep(375);hit('.dialogOption').click();
         if(document.getElementById('lang').value!=='en')throw Error('Same language test failed');
         if(!played)throw Error('No panel audio played');
+        hit('#manageProjectSettings').click();await sleep(350);
+        hit('#dialogContent .dialogOption').click();await sleep(350);
+        hit('.dialogActions button:first-child').click();await sleep(350);
+        hit('#dialogContent .dialogCancel').click();
+        hit('#studioSound').click();await sleep(200);
+        if(document.getElementById('studioSound').checked)throw Error('Sound checkbox stayed on');
+        document.getElementById('studio').contentWindow.postMessage({check:'muted'},'*');await sleep(300);
+        if(!window.mutedVerified)throw Error('Mute not verified');
+        hit('#studioSound').click();await sleep(200);
+        document.getElementById('studio').contentWindow.postMessage({check:'toggleLocked'},'*');await sleep(300);
+        if(!window.lockedMuteVerified||document.getElementById('studioSound').checked)throw Error('Locked mute not synced');
         await report(a);
         sessionStorage.setItem('replay','1');
         document.getElementById('savePrefs').scrollIntoView({block:'center'});await sleep(180);
@@ -200,7 +224,7 @@ def check(size=None):
             self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     with http.server.ThreadingHTTPServer(('127.0.0.1',0),H) as server,tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        proc=subprocess.Popen([chrome,'--headless','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        proc=subprocess.Popen([chrome,'--headless',*(['--no-sandbox'] if os.geteuid()==0 else []),'--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             until=time.monotonic()+40
             while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)

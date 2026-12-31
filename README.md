@@ -10,6 +10,8 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
+**Next candidate: 0.29.0-rc2 (in validation).** Studio sound toggle and in-app project deletion/phone-folder unlink are being tested before packaging. The signed version below remains the latest delivered build.
+
 | Component | Version | Status |
 |---|---|---|
 | Android app | 0.29.0-rc1 (29000) | Signed release candidate |

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0-rc2 — sound and project management (in validation)
+
+- Sound control now mutes every active voice/effect, including locked audio; preference is synchronized between Studio, Settings and native storage.
+- Manage recent projects from Studio or Settings: delete local projects, explicitly delete supported selected phone folders, or unlink while preserving original files. Active projects, saved drafts, unresolved saves and broad storage folders are protected.
+- Runtime extension code is unchanged; candidate packaging is gated on the exact source passing integration checks.
+
 ## 0.29.0-rc1 — workflow continuity (2026-12-31)
 
 - Keep the service separate from the activity; remove process-wide WebView timer suspension.
