@@ -51,6 +51,13 @@ jobs:
           /usr/bin/python3 devtools/test_artifact_exchange.py
           /usr/bin/python3 devtools/test_workflow_continuity.py
           /usr/bin/python3 devtools/test_android_adapter.py
+  studio-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require real browser and verify studio controls at four sizes
+        run: QPEO_REQUIRE_BROWSER=1 python3 devtools/test_studio.py
   android-compile-only:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

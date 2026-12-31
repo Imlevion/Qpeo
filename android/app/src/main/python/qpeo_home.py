@@ -9,10 +9,11 @@ const page=document.querySelector('main');
 const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Start project','Mulai proyek'],active:['Active project','Proyek aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Project result','Hasil proyek'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
 const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
 let menuKey='';
+const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved)&&!d.reconnect_available);
 function sendMenu(menu){
  if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
- const switchable=current.phase==='idle'||current.phase==='complete'||(current.phase==='review'&&!current.changes?.length&&!current.artifacts?.some(a=>!a.saved)&&!current.reconnect_available);
+ const switchable=canSwitchProject(current);
  const resume=switchable?'':tr(...(phaseNames[current.phase]||phaseNames.active));
  const key=JSON.stringify([current.phase,resume,current.hub.label,current.workspace?.name,studioRows.map(f=>f.name)]);
  if(!menu&&key===menuKey)return;
@@ -58,7 +59,7 @@ function paintPage(d){
  }
  for(const b of page.querySelectorAll('#menuFallback button')){
   const dest=b.dataset.dest;
-  b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&d.phase!=='idle')
+  b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&!canSwitchProject(d))
  }
  if(inMenu&&sceneReady&&!providerLaunch)sendMenu(false);
  const folder=state==='folder'&&!!$('folder').value;
@@ -79,9 +80,11 @@ function paintPage(d){
 function fallbackMenu(){
  const nav=document.createElement('nav');nav.id='menuFallback';
  for(const dest of ['new','folder','setup','settings','session']){
-  const b=dialogButton(tr(...(phaseNames[dest]||['Resume','Lanjutkan'])),()=>{
-   if(!current)return;
+  const b=dialogButton(tr(...(phaseNames[dest]||['Resume','Lanjutkan'])),async()=>{
+   if(!current||locked)return;
    if(dest==='new'||dest==='folder'){
+    if(!canSwitchProject(current)){gotoSection('session');return}
+    if(current.phase!=='idle'&&!await act('reset')){gotoSection('session');return}
     resetFolder();choose(dest==='new'?'new':'existing')
    }
    gotoSection(dest);if(dest==='folder')browseExisting()
@@ -126,7 +129,7 @@ window.addEventListener('message',async e=>{
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
  if(current.phase!=='idle'){
   const wantsFolder=['new','folder','recent'].includes(action);
-  if(wantsFolder&&(current.phase==='complete'||(current.phase==='review'&&!current.changes?.length&&!current.artifacts?.some(a=>!a.saved)&&!current.reconnect_available))){
+  if(wantsFolder&&canSwitchProject(current)){
    if(!await act('reset')){gotoSection('session');return}
   }else{
    gotoSection('session');

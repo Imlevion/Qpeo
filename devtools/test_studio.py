@@ -1,13 +1,14 @@
 """Exercise the bundled mobile scene in a sandboxed Chrome frame when available."""
-import http.server, threading, tempfile, subprocess, shutil, time
+import http.server, threading, tempfile, subprocess, shutil, time, os
 from pathlib import Path
 
 def check(size=None):
     if size is None:
-        for viewport in ("420,900","800,1200","1200,800"):check(viewport)
+        for viewport in ("360,720","420,900","800,1200","1200,800"):check(viewport)
         return
     chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable')
     if not chrome:
+        if os.getenv("QPEO_REQUIRE_BROWSER"):raise RuntimeError("Chrome required for the browser acceptance gate")
         print("Studio browser test skipped: Chrome unavailable")
         return
     root=Path(__file__).resolve().parents[1]
@@ -23,6 +24,10 @@ def check(size=None):
       if(e.data?.check==='busy'){
         if(!document.body.classList.contains('busyProject')||!$('currentInfo').textContent.includes('Moon')||!all('#new button')[1].disabled||$('recover').getBoundingClientRect().width===0||$('recent').getBoundingClientRect().width===0)throw Error('Confusing current project state');
         parent.postMessage({busyOk:true},'*')
+      }
+      if(e.data?.check==='unlocked'){
+        if(document.body.classList.contains('busyProject')||!$('currentInfo').hidden||all('#new button')[1].disabled||all('#recent button').some(b=>b.disabled))throw Error('Project controls stayed locked after review');
+        parent.postMessage({unlockedOk:true},'*')
       }
       if(e.data?.check==='folder')document.querySelector('#new [data-preset="2"]').click();
       if(e.data?.check==='setup')document.querySelector('#new [data-preset="3"]').click();
@@ -55,6 +60,7 @@ def check(size=None):
       if(e.data.err)return report(e.data.err);
       if(e.data.played){played++;return}
       if(e.data.busyOk){window.busyVerified=true;return}
+      if(e.data.unlockedOk){window.unlockVerified=true;return}
       const a=e.data.action;
       if(a==='ready'){
         if(sessionStorage.getItem('replay')){
@@ -87,6 +93,10 @@ def check(size=None):
         document.getElementById('studio').contentWindow.postMessage({check:'busy'},'*');
         await sleep(350);
         if(!window.busyVerified)throw Error('Current project not verified');
+        render({...fake,phase:'review',changes:[],artifacts:[],reconnect_available:false});await sleep(300);
+        document.getElementById('studio').contentWindow.postMessage({check:'unlocked'},'*');
+        await sleep(350);
+        if(!window.unlockVerified)throw Error('Project menu did not unlock after review');
         const active={...fake,phase:'active',workspace:{...fake.workspace,access:true}};
         render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;
         await sleep(320);hit('#hubProviderPicker');
