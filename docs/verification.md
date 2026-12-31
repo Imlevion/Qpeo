@@ -2,7 +2,7 @@
 
 Keep automated integration results, device observations, and roadmap claims separate.
 
-## Exact tested candidate
+## Historical 0.28 candidate
 
 - App: 0.28.0-rc1. Runtime extension: 0.28.0-rc2 (import fix).
 - [Native integration gate — 6/6 jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52823024199), source commit [d805d2a](https://github.com/Imlevion/Qpeo/commit/d805d2a4f87c1d757d9b22253b33e9cab7edf331).
@@ -45,12 +45,27 @@ This establishes a useful real-device feasibility milestone, not a universal ben
 
 Preserve the full runtime integration gate, verify real outputs rather than mock-only results, test workspace state transitions and long-running background/resume, and explicitly label provider-specific and device-dependent behavior. See [roadmap](roadmap.md).
 
-## Unreleased workflow source verification
+## Workflow source regression development
 
-Local development checks, not a new Android release: offline engine checks, Android adapter fixtures, connection hub fixtures, local runtime routing, live viewport contract, artifact exchange, workflow continuity (relay reconnect, review/reset, durable draft suspend/restore), and native companion HTTP transfer. A surviving native job was recovered via original authenticated ID, without script replay; a pre-seeded partial output resumed at byte offset 3 and was verified in full. A 128 MiB binary output was transferred, reused as an input, and compared by SHA-256. The initial stress test found that the authenticated replay cache could fill after 8192 requests; the corrected bounded replay cache preserves the replay window while avoiding repeated full-cache scans. Actual installed Blender generated a .blend file, packed a 4K source image plus roughness and normal textures into a material, and reopened the packed file via a second native job. Godot produced a headless artifact. JavaScript syntax was checked for both languages.
+Local development checks before release packaging: offline engine checks, Android adapter fixtures, connection hub fixtures, local runtime routing, live viewport contract, artifact exchange, workflow continuity (relay reconnect, review/reset, durable draft suspend/restore), and native companion HTTP transfer. A surviving native job was recovered via original authenticated ID, without script replay; a pre-seeded partial output resumed at byte offset 3 and was verified in full. A 128 MiB binary output was transferred, reused as an input, and compared by SHA-256. The initial stress test found that the authenticated replay cache could fill after 8192 requests; the corrected bounded replay cache preserves the replay window while avoiding repeated full-cache scans. Actual installed Blender generated a .blend file, packed a 4K source image plus roughness and normal textures into a material, and reopened the packed file via a second native job. Godot produced a headless artifact. JavaScript syntax was checked for both languages.
 
-[First unreleased source checkpoint: all six native platform jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52915200216). Changes after that checkpoint require independent exact-commit validation. [The real Chrome studio gate passed at four viewport sizes](https://github.com/Imlevion/Qpeo/actions/runs/52915893974/job/163824197964), including the workspace menu unlocking after an empty review. The Linux x86 gate now requires 128 MiB transfers and the real Blender packed-material workflow. Android/PiP lifecycle and exact-commit validation remain required. Do not package or sign an APK until all required work is complete.
+[First unreleased source checkpoint: all six native platform jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52915200216). Changes after that checkpoint require independent exact-commit validation. [The real Chrome studio gate passed at four viewport sizes](https://github.com/Imlevion/Qpeo/actions/runs/52915893974/job/163824197964), including the workspace menu unlocking after an empty review. The Linux x86 gate now requires 128 MiB transfers and the real Blender packed-material workflow. These checkpoints were followed by additional lifecycle and exact-commit validation before packaging.
 
-## 0.29.0-rc1 candidate source acceptance
+## 0.29.0-rc1 release candidate acceptance
 
 The previous complete exact-commit gate passed [7/7 jobs](https://github.com/Imlevion/Qpeo/actions/runs/52916419107). Additional source regression coverage includes SAF write-ahead save recovery, partial provider writes and conflict refusal; safe diagnostic field allowlist; visible preview lifecycle generation guards, closed versus waiting frames, maximum frame age and same-session verification; and authentic NumPy, GCC and FFmpeg output. The release gate requires all existing cross-architecture and real-display tests plus the browser controls and preview lifecycle tests. Android PiP position/resize availability remains governed by the OS, not emulated by Qpeo. The local viewer never accepts input on behalf of the AI.
+
+### Exact release record
+
+- Tested source: [`66e820e61bfd42cdc02de47f42adf2188becaf1e`](https://github.com/Imlevion/Qpeo/commit/66e820e61bfd42cdc02de47f42adf2188becaf1e).
+- [Complete native and UI integration gate, 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52918550486). Real browser hit targets at five sizes, native x86/ARM64, 128 MiB streaming and 4K packed PBR, NumPy/GCC/FFmpeg, Android compilation, Java preview lifecycle, ARM64 rootfs, Bionic PRoot, and real X11/VirGL.
+- [Packaging succeeded](https://github.com/Imlevion/Qpeo/actions/runs/52919016455) only after exact gate success. Regression checks, pinned Pyodide and Three.js engine smoke tests, package metadata/contents, zip alignment and unsigned input checksums passed.
+- Both packages signed privately using existing Qpeo release certificate; APK v2/v3 and ZIP integrity verified. Certificate SHA-256: `ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29`.
+- Signed APKs supplied to the owner separately; Git contains source, tests, and verification metadata only.
+
+| Signed file | Version code | SHA-256 |
+|---|---:|---|
+| Qpeo-0.29.0-rc1-release.apk | 29000 | `bb16f4a434add51478e66097a3d262305ca069190a878d06edd572d37e5d479f` |
+| Qpeo-Runtime-0.29.0-rc1-release.apk | 3 | `bad6cd7c1336242aeaaa4861d1b7efac44eaaaa3e4cb69473615f49f362dc1b4` |
+
+Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4e8f237a46a48177611367bd3a9` (unchanged). All engineering acceptance jobs are green; this is a release candidate rather than a claim of universal OEM, provider, desktop application, or GPU compatibility.

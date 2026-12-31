@@ -12,13 +12,13 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.28.0-rc1 | Release candidate |
-| Qpeo Runtime extension | 0.28.0-rc2 | Android rootfs import compatibility hotfix |
+| Android app | 0.29.0-rc1 (29000) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [6/6 passed](https://github.com/Imlevion/Qpeo/actions/runs/52823024199) | Tested candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52823736075) | Verified signing input |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52918550486) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52919016455) | Both APKs assembled after the complete gate |
 
-The default branch contains **0.29.0-rc1 workflow-first candidate source**, pending its exact-commit integration gate, on top of the distributed 0.28 release candidate. The rows above refer to the previous distributed builds, not this new revision. The exact tested revision remains on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This is not a new APK release. Signed app/runtime packages and the verified rootfs were supplied to the owner separately; no signing secrets or private projects are stored in Git.
+**0.29.0-rc1 — 31 December 2026.** The exact tested and packaged source is [`66e820e61bfd`](https://github.com/Imlevion/Qpeo/commit/66e820e61bfd42cdc02de47f42adf2188becaf1e) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). Both APKs were privately signed and verified using the existing Qpeo release certificate; delivered separately to the owner. The existing verified Debian ARM64 rootfs is unchanged. No signing secrets or private project data are in this repository. See [verification](docs/verification.md) for signed APK checksums, test evidence and platform limits.
 
 ## Why Qpeo?
 
@@ -64,7 +64,7 @@ The MCP gateway is the AI-facing protocol, not the execution engine. Blender, Go
 | Managed Linux | Phone, Debian ARM64 through PRoot | Native packages, Bash, Python, Blender, compatible engines and CLI tools |
 | External runner (optional) | User-configured service | Tasks the owner explicitly chooses to run off-device |
 
-In unreleased workflow development, native Linux is additive to WASM/JavaScript/WebView; AI selects the engine explicitly per task. Optional cloud remains an exclusive, explicit opt-in. Installing packages may require internet, and AI inference and connector traffic may use the provider's infrastructure. Local execution itself does not consume a cloud runner's CPU quota.
+Since 0.29.0-rc1, native Linux is additive to WASM/JavaScript/WebView; AI selects the engine explicitly per task. Optional cloud remains an exclusive, explicit opt-in. Installing packages may require internet, and AI inference and connector traffic may use the provider's infrastructure. Local execution itself does not consume a cloud runner's CPU quota.
 
 Managed Linux includes an on-demand X11 display, FFmpeg capture, scoped input and a measured VirGL graphics bridge with software fallback. The local producer captures continuously when opened; the provider receives requested image/state blocks, not an unlimited continuous video feed. GPU acceleration and application compatibility are device-dependent.
 

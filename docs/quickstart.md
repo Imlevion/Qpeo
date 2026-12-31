@@ -1,6 +1,6 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.28.0-rc1 and Qpeo Runtime 0.28.0-rc2. The native extension and rootfs are optional for non-native jobs.
+For Qpeo 0.29.0-rc1 and Qpeo Runtime 0.29.0-rc1. Update both packages for the same-certificate native workflow; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
 
 ## 1. Connect your local Linux environment
 
@@ -23,7 +23,7 @@ The original rootfs used by rc1 is still accepted by rc2. The rc2 importer trans
 | Enable trusted local companion | Managed Linux, native Python, APT, compatible Blender/Godot/CLI tools |
 | Use cloud runtime instead | Only a deliberately configured and authorized external runner |
 
-In the unreleased workflow update, enabling trusted Linux also enables the local Python/JS/WebView adapter; the native button disables only Linux, and the local button disables all local execution. Cloud remains exclusive and optional. In earlier distributed 0.28 builds the modes were exclusive. A label such as **Trusted local Linux · done** means that the last runtime job has completed, not necessarily succeeded. The AI should inspect the actual job result.
+In 0.29.0-rc1, enabling trusted Linux also enables the local Python/JS/WebView adapter; the native button disables only Linux, and the local button disables all local execution. Cloud remains exclusive and optional. In earlier distributed 0.28 builds the modes were exclusive. A label such as **Trusted local Linux · done** means that the last runtime job has completed, not necessarily succeeded. The AI should inspect the actual job result.
 
 ## 4. Pair AI and start
 
@@ -37,14 +37,14 @@ The AI may also use supported visual feedback for websites, plots, data visualiz
 
 ## 5. Observe and save
 
-The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed. The unreleased Preview screen can open the runtime viewport and enter Android Picture-in-Picture when supported; resizing and positioning are controlled by Android. Split-screen or the regular preview remains the fallback. The floating view is read-only (the AI retains input ownership); waiting frames are clearly labeled and a closed session stops the floating preview.
+The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed. The Preview screen can open the runtime viewport and enter Android Picture-in-Picture when supported; resizing and positioning are controlled by Android. Split-screen or the regular preview remains the fallback. The floating view is read-only (the AI retains input ownership); waiting frames are clearly labeled and a closed session stops the floating preview.
 
 Source changes are staged. For generated model, image, document or data outputs, check **Generated outputs** and press **Save file**. The original folder receives an approved new file under `artifacts/`; existing files are not overwritten. Source reviews are separate. An output marked staged is not yet saved. If an Android document provider interrupts a reviewed source save, the recovery button retries only files whose hashes still match the reviewed before/after states; it never overwrites an unrelated external edit. Safe diagnostics in Settings contain state flags but no secrets, connector URLs or source.
 
-After **Stop and review**, review any source and generated files. Save or discard them deliberately, then **Next project** returns to idle. In the development source, a completed or empty reviewed session can be left by selecting another folder. For unsaved work, use **Suspend & switch project** then select the draft in Recent projects. Do not discard work merely to reopen a folder.
+After **Stop and review**, review any source and generated files. Save or discard them deliberately, then **Next project** returns to idle. In 0.29.0-rc1, a completed or empty reviewed session can be left by selecting another folder. For unsaved work, use **Suspend & switch project** then select the draft in Recent projects. Do not discard work merely to reopen a folder.
 
 ## 6. Resume a task
 
-When switching to a chat, leave Qpeo and the runtime services running. Background restrictions, network relay availability or Android process termination may interrupt jobs. Return to Qpeo and check the same active workspace. Reconnect if necessary; use the same AI chat and ask it to inspect the current workspace and pending job status before restarting a task. In the development source, staged edits and committed artifact records have private durable journals. A restored draft requires new owner consent and connection setup. An in-process relay interruption retains job IDs; after process death, enable Linux again to check a journaled native job by its original ID. If the companion is still alive, Qpeo polls rather than replaying the script and can resume partially downloaded bytes; if the companion or job is gone, it reports an error. WASM or WebView execution cannot survive app process termination.
+When switching to a chat, leave Qpeo and the runtime services running. Background restrictions, network relay availability or Android process termination may interrupt jobs. Return to Qpeo and check the same active workspace. Reconnect if necessary; use the same AI chat and ask it to inspect the current workspace and pending job status before restarting a task. In 0.29.0-rc1, staged edits and committed artifact records have private durable journals. A restored draft requires new owner consent and connection setup. An in-process relay interruption retains job IDs; after process death, enable Linux again to check a journaled native job by its original ID. If the companion is still alive, Qpeo polls rather than replaying the script and can resume partially downloaded bytes; if the companion or job is gone, it reports an error. WASM or WebView execution cannot survive app process termination.
 
 Indonesian summary: pilih folder proyek → aktifkan companion untuk tugas native → mulai provider → aktifkan konektor Qpeo → AI cek workspace dan runtime → tinjau/simpan hasil. Jika koneksi putus, cek status job yang lama dulu; jangan langsung menjalankan instalasi kedua kali.
