@@ -10,17 +10,15 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
-**Next candidate: 0.29.0-rc3 (in validation).** Faster direct sound controls, long-press project actions, and audited touch-target separation. The signed version below remains the latest delivered build.
-
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc2 (29001) | Signed release candidate |
+| Android app | 0.29.0-rc3 (29002) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52921640026) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52922250535) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52958179798) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52958694207) | App update assembled after the complete gate |
 
-**0.29.0-rc2 — 31 December 2026.** The exact tested and packaged source is [`7cbef7bb1427`](https://github.com/Imlevion/Qpeo/commit/7cbef7bb1427e3f1e4227b1eda34ad41aad839e9) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This hotfix corrects the persistent Studio sound setting and adds guarded project deletion and phone-folder unlink from Recent Projects and Settings. The main app APK was privately signed and verified with the existing release certificate; the already distributed Runtime extension 0.29.0-rc1 remains compatible and unchanged. No signing secrets or private project data are in this repository. See [verification](docs/verification.md) for signed APK checksums, test evidence and platform limits.
+**0.29.0-rc3 — 31 December 2026.** Exact tested and packaged source: [`2d646e99ae56`](https://github.com/Imlevion/Qpeo/commit/2d646e99ae5658f67ac7901621ee5fa4df68e9e0) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This hotfix restores direct sound hit targets after Studio transitions, adds header sound and long-press project actions in Recent Projects and the folder picker, and separates neighboring action blocks. The main app APK was privately signed with the existing release certificate; Runtime extension 0.29.0-rc1 is unchanged. See [verification](docs/verification.md) for evidence and checksum. No signing secrets or private project data are in this repository.
 
 ## Why Qpeo?
 

@@ -77,3 +77,10 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - [Gated packaging — passed](https://github.com/Imlevion/Qpeo/actions/runs/52922250535). Unsigned input checksums verified. The main app was signed using the existing release certificate; APK v2/v3 signatures and ZIP integrity verified.
 - Signed main app: Qpeo-0.29.0-rc2-release.apk, versionCode 29001, SHA-256 `0299f04030b8129c60ccd552d02a86f5c96e3bfcd7bb4ff6f32ed7efc614b2d3` (30,508,673 bytes).
 - Runtime extension versionCode 3 (0.29.0-rc1) remains unchanged; no new runtime install required. Physical Android storage provider behavior depends on its delete permissions.
+
+## 0.29.0-rc3 direct interaction hotfix
+
+- Exact source: [`2d646e99ae5658f67ac7901621ee5fa4df68e9e0`](https://github.com/Imlevion/Qpeo/commit/2d646e99ae5658f67ac7901621ee5fa4df68e9e0).
+- [Complete integration gate — 7/7 jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52958179798). The browser gate at 320×640, 360×720, 420×900, 800×1200 and 1200×800 includes actual element hit-testing after Studio navigation, header and direct sound, recent-project and picker long-press with release-click suppression, confirmation cancel and vertical action block spacing. Android adapter tests separately enforce nested picker deletion permissions and draft/folder boundaries.
+- [Gated packaging — passed](https://github.com/Imlevion/Qpeo/actions/runs/52958694207). App versionCode 29002, same-certificate APK v2/v3 signing, ZIP integrity and local checksum verified.
+- Signed main app: Qpeo-0.29.0-rc3-release.apk (30,512,769 bytes), SHA-256 `d0a0a3056a4f605bfda7684370309ba1465e179a4a260dd146c4b4c640c667c0`. Runtime extension 0.29.0-rc1 stays unchanged. Browser and CI fixtures do not establish behavior of all Android vendors' native storage pickers.

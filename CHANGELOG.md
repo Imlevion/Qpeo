@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.29.0-rc3 — direct interaction and spacing (in validation)
+## 0.29.0-rc3 — direct interaction and spacing (2026-12-31)
 
 - Restore direct sound button hit-testing after every Studio transition, add a synchronized sound toggle in the work sheet header.
 - Long-press recent project or a listed private project folder to open its actions immediately. Cancel/scroll gestures never select or delete; destructive actions still require confirmation.
 - Separate neighboring action blocks and button pairs, including Start/Cancel and Suspend, with responsive touch-target spacing.
 - Regression checks exercise direct hit targets after returning to the home menu, long-press suppression, project deletion scope, and action spacing.
+
+- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52958179798); [packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52958694207); signed app verified with existing certificate and ZIP integrity. Runtime extension unchanged.
 
 ## 0.29.0-rc2 — sound and project management (2026-12-31)
 
