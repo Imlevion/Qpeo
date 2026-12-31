@@ -51,6 +51,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call("viewport_open",assets=["../secret.png"])["isError"]
         assert not call("viewport_open",assets=["models/hero.glb"])["isError"]
         r=call("viewport_observe");assert r["content"][1]["data"]==encoded and meta(r)["sequence"]==1
+        same=call("viewport_observe",if_frame=meta(r)["frame_sha256"])
+        assert len(same["content"])==1 and meta(same)["image_omitted"]=="unchanged"
+        metadata=call("viewport_observe",image=False)
+        assert len(metadata["content"])==1 and meta(metadata)["image_omitted"]=="metadata_only"
         local_view=_runtime_viewer_frame(project,bridge)
         assert local_view["phase"]=="ready" and local_view["live"] and local_view["data"]==encoded
         age=6000
@@ -63,6 +67,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert _runtime_viewer_frame(project,bridge)["phase"]=="closed" and not open_session
         assert call("viewport_observe")["isError"] and not open_session
         assert not list(cache.iterdir())
+        # Android compact profile returns a short log page, not the whole output.
+        import threading
+        project.compact_mobile=True
+        # The generic preview uses an already-authorized current live viewport.
+        project.preview_capable=True
+        project.owner_action=lambda kind: (_ for _ in ()).throw(AssertionError("Unnecessary owner action"))
+        call("viewport_open",assets=["models/hero.glb"])
+        assert call("preview")["content"][1]["data"]==encoded
+        call("viewport_close")
+        jid="f"*16;output="a"*1600+"b"*2400
+        local.jobs[jid]={"status":"done","result":local._text({"status":"done","output":output}),"cancel":threading.Event()}
+        first=meta(call("runtime_poll",job=jid))
+        assert first["output"]=="a"*1600 and first["next_offset"]==1600
+        rest=meta(call("runtime_poll",job=jid,offset=first["next_offset"],output_chars=3000))
+        assert rest["output"]=="b"*2400 and rest["next_offset"] is None
+        project.compact_mobile=False
         bridge.enable(False);assert call("viewport_observe")["isError"]
     finally:backend.close()
 print("On-demand viewport MCP, input, asset isolation, revision and consent: PASS")

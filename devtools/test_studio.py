@@ -199,6 +199,9 @@ def check(size=None):
         window.testingSwitch=false;
         if(inMenu||current.phase!=='active'||sectionName!=='session'||$('error').hidden)throw Error('Active folder tap failed to explain how to switch');
         hit('#stop');
+        render({...active,visual_request:'preview'});await sleep(300);
+        if($('workflowRequest').hidden||!$('workflowRequest').textContent.includes('AI needs your approval'))throw Error('Preview request not actionable');
+        auditStack();render(active);
         await sleep(320);hit('#hubProviderPicker');auditStack();
         checkRoute('#copyPrompt','qpeo://copy-project');
         checkRoute('#openWeb','qpeo://open-project-web');
@@ -227,6 +230,11 @@ def check(size=None):
         if(!completed||!opened||document.body.classList.contains('inStudio'))throw Error('Provider launch animation or handoff failed');
         const reviewed={...fake,phase:'review',reconnect_available:true,changes:[{path:'index.html',new:false},{path:'style.css',new:true}],artifacts:[{path:'renders/a.png',bytes:4096,saved:false},{path:'renders/b.png',bytes:2048,saved:false}]};
         render(reviewed);gotoSection('session');message('Review error test');await sleep(400);auditStack();
+        if(document.querySelector('main').getBoundingClientRect().height<innerHeight*.8||!$('apply').disabled)throw Error('Review layout or pending output gate wrong');
+        hit('#changes button').click();await sleep(350);
+        if($('diffBox').hidden||!$('diff').querySelector('.diffAdded')||!$('diff').querySelector('.diffRemoved'))throw Error('Source diff not displayed');
+        hit('#closeDiff').click();await sleep(250);
+        if(!$('diffBox').hidden)throw Error('Diff did not close');
         const completedState={...fake,phase:'complete',result:{applied:true,verified:true,files:['index.html'],backup:'backup.zip'},preview_available:true,preview_url:null};
         render(completedState);gotoSection('session');message('Save result diagnostic test');await sleep(400);auditStack();
         for(const phase of ['connecting','stopping']){
@@ -335,6 +343,8 @@ def check(size=None):
             if request['action']=='exit':events.append('unexpected-exit')
             if request['action']=='suspend':events.append('suspended' if request.get('task')=='Keep draft task text' else 'lost-task')
             data=b'{"phase":"idle","recent":[{"name":"Moon","path":"/Moon"}],"prefs":{"language":"en","auto":false},"hub":{"provider":"gemini","label":"Gemini","pending":[],"ready":false,"running":false},"device":{"configured":true,"free":5000}}'
+            if request['action']=='diff':
+                data=json.dumps({"text":"--- index.html\n+++ index.html (staged)\n@@ -1 +1 @@\n-old\n+new","next_offset":None}).encode()
             if request['action']=='browse':
                 data=b'{"roots":[{"name":"Projects","path":"/Projects"},{"name":"Android","permission_needed":true}],"path":"/Projects","label":"Projects","selectable":false,"items":[{"name":"Moon","path":"/Projects/Moon"}],"next_offset":null}'
             self.send_response(200);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)

@@ -82,6 +82,7 @@ function paintPage(d){
  $('pickerHint').hidden=state==='picker'&&pickerMode==='existing';
  if(state==='picker'&&pickerMode==='existing')text('pageName',tr('Open folder','Buka folder'));
  if(state==='folder')text('pageName',folder?tr('Choose files','Pilih file'):tr('Open folder','Buka folder'));
+ if(d.visual_request&&d.phase==='active'&&inMenu&&sceneReady&&!d.hub?.pending?.length){sectionName='session';togglePage(true);drawHome(d);return}
  if(d.hub?.pending?.length&&!pushedApproval&&veilDialog.hidden){
   pushedApproval=true;cancelProviderLaunch();gotoSection('setup')
  }else if(!d.hub?.pending?.length)pushedApproval=false;
@@ -584,7 +585,9 @@ $('reviewNote').after(reconnectButton);
 const activeArtifacts=artifactPanel('activeArtifacts'),reviewArtifacts=artifactPanel('reviewArtifacts');
 $('stop').parentElement.before(activeArtifacts);
 $('changes').after(reviewArtifacts);
+let lastArtifactKey='';
 function drawArtifacts(d){
+ const key=JSON.stringify([d.phase,d.workspace?.id,d.artifacts||[]]);if(key===lastArtifactKey)return;lastArtifactKey=key;
  for(const box of [activeArtifacts,reviewArtifacts]){
    const rows=d.artifacts||[];box.hidden=!rows.length||!['active','review'].includes(d.phase);box.replaceChildren();
    if(box.hidden)continue;
@@ -610,6 +613,31 @@ function drawArtifacts(d){
 }
 const runtimePrepared=runtimeControl('runtimePreparedButton');
 const runtimeActive=runtimeControl('runtimeActiveButton');
+const workflowRequest=document.createElement('div');
+workflowRequest.id='workflowRequest';workflowRequest.className='workflowRequest';workflowRequest.hidden=true;
+const requestTitle=document.createElement('strong'),requestBody=document.createElement('p');
+const requestAction=document.createElement('button');requestAction.className='primary wide';requestAction.type='button';
+requestAction.onclick=()=>{if(current?.visual_request==='preview')location.href='qpeo://visual-preview';else runtimeActive.scrollIntoView({block:'center',behavior:'smooth'})};
+workflowRequest.append(requestTitle,requestBody,requestAction);
+$('openNow').before(workflowRequest);
+const reviewTitle=document.createElement('h2');reviewTitle.id='reviewFilesTitle';reviewTitle.textContent=tr('Source changes','Perubahan source');$('changes').before(reviewTitle);
+const diffClose=document.createElement('button');diffClose.type='button';diffClose.id='closeDiff';diffClose.className='wide';diffClose.textContent=tr('Close file diff','Tutup perbandingan file');
+diffClose.onclick=()=>{$('diffBox').hidden=true;$('changes').scrollIntoView({block:'nearest'})};
+$('diffBox').append(diffClose);
+const oldShowDiff=showDiff;
+showDiff=async function(path,offset){
+ await oldShowDiff(path,offset);
+ if($('diffBox').hidden)return;
+ const source=$('diff').textContent;
+ $('diff').replaceChildren();
+ const lines=source.split('\n');
+ for(const [i,line] of lines.entries()){
+  const row=document.createElement('span');row.className=line.startsWith('+++')||line.startsWith('---')?'diffHeader':line.startsWith('+')?'diffAdded':line.startsWith('-')?'diffRemoved':line.startsWith('@@')?'diffHeader':'diffContext';
+  row.textContent=line+(i<lines.length-1?'\n':'');$('diff').append(row)
+ }
+ if(!offset)$('diffBox').scrollIntoView({block:'start',behavior:'smooth'});
+};
+
 
 $('start').parentElement.before(intro,taskLabel,taskField,runtimePrepared);
 $('activePath').after(access);
@@ -623,6 +651,21 @@ function drawHome(d){
  taskViewKey=taskKey;
  manageButton.disabled=locked;
  drawArtifacts(d);drawRecovery(d);
+ const request=d.visual_request;
+ workflowRequest.hidden=d.phase!=='active'||!request;
+ if(request){
+  requestTitle.textContent=tr('AI needs your approval','AI menunggu persetujuan');
+  requestAction.textContent=request==='preview'?tr('Open preview','Buka pratinjau'):tr('Review runtime permission','Tinjau izin runtime');
+  requestBody.textContent=request==='preview'?tr('Open Preview & share visual below. The AI can continue independent work.','Buka Pratinjau & bagikan visual di bawah. AI bisa melanjutkan pekerjaan lain.'):tr('Review the requested runtime below: ','Tinjau runtime yang diminta di bawah: ')+request.replace('_runtime','');
+ }
+ const reviewPending=(d.artifacts||[]).filter(a=>!a.saved).length;
+ if(d.phase==='review'){
+   reviewTitle.hidden=!d.changes?.length;
+   text('reviewNote',tr('Review and save · ','Tinjau dan simpan · ')+(d.changes?.length||0)+tr(' source files · ',' file source · ')+reviewPending+tr(' outputs to save',' hasil untuk disimpan'));
+   $('apply').disabled=locked||reviewPending>0;
+   $('apply').textContent=reviewPending?tr('Save or discard outputs first','Simpan/buang hasil dulu'):tr('Save source changes','Simpan perubahan source');
+ }
+
  draftList.replaceChildren();
  const drafts=(d.recent||[]).filter(r=>r.draft);
  draftList.hidden=d.phase!=='idle'||!drafts.length;
@@ -1048,4 +1091,24 @@ STYLE += r"""
 /* Keep scrolled/focused controls clear of the sticky sheet header. */
 main{scroll-padding-block-start:88px}
 main :is(button,a.action,summary,input,textarea,select,label.check){scroll-margin-block:6px}
+"""
+
+STYLE += r"""
+main[data-screen=review]{inset:3% 3.4% 2%;max-width:850px;margin-inline:auto}
+#review #reviewPath{font-weight:750;font-size:17px;color:var(--ink);overflow-wrap:anywhere}
+#review #reviewNote{font-size:14px;background:#e6f1e9;padding:12px;border-radius:12px;color:#12585d}
+#reviewFilesTitle{font-size:17px;margin:16px 0 6px}
+#review #changes{border:1px solid #b6c7b9;border-radius:12px;padding:6px 12px;background:#fffdf6}
+#review #changes:empty{display:none}
+#review #changes .change{gap:12px;min-height:52px;text-align:left;font-size:14px}
+#review #changes .change span{min-width:0;overflow-wrap:anywhere}
+#review #changes .change em{flex:none;font-size:12px;background:#e6f1e9;color:#12585d;padding:4px 8px;border-radius:6px}
+#review #diffBox{background:#fffdf6;border:1px solid #b6c7b9;border-radius:12px;scroll-margin-top:80px}
+#review #diff{font:12px/1.65 monospace;max-height:48vh;overflow:auto;white-space:pre;color:#1b3036;padding:6px 0}
+#diff span{display:block;padding-inline:8px;min-height:1.65em;white-space:pre}
+#diff .diffAdded{background:#d8efdd;color:#154d29}
+#diff .diffRemoved{background:#fbe4df;color:#842f24}
+#diff .diffHeader{background:#e4edf1;color:#31566b}
+.workflowRequest{background:#fff1cf;border:1px solid #b8873c;border-radius:12px;padding:13px;margin:14px 0;color:#53401d}
+.workflowRequest p{margin:6px 0 12px;font-size:14px}.workflowRequest button{margin-bottom:0!important}
 """

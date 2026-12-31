@@ -50,6 +50,26 @@ public final class Device {
         cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(p.getString("iv",""),2)));
         return new String(cipher.doFinal(Base64.decode(p.getString("value",""),2)),"UTF-8");
     }
+    public static void workflowNotice(Context c,String kind) {
+        android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
+        if(kind.isEmpty()){nm.cancel(21);return;}
+        String message;
+        switch(kind){
+            case "preview":message="AI needs visual feedback. Open Qpeo to share a project preview.";break;
+            case "local_runtime":message="AI needs local runtime permission. Review the request in Qpeo.";break;
+            case "native_runtime":message="AI needs trusted Linux permission. Review the request in Qpeo.";break;
+            case "cloud_runtime":message="AI requested the configured cloud runtime. Review in Qpeo.";break;
+            default:return;
+        }
+        nm.createNotificationChannel(new android.app.NotificationChannel("workflow","Qpeo requests",android.app.NotificationManager.IMPORTANCE_HIGH));
+        android.app.PendingIntent open=android.app.PendingIntent.getActivity(c,21,
+            new android.content.Intent(c,MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        if(Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+        nm.notify(21,new android.app.Notification.Builder(c,"workflow").setSmallIcon(R.drawable.ic_qpeo_status)
+            .setContentTitle("Qpeo • AI needs you").setContentText(message)
+            .setStyle(new android.app.Notification.BigTextStyle().bigText(message)).setContentIntent(open).setAutoCancel(true).build());
+    }
     public static String stats(Context c) throws Exception {
         ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
         c.getSystemService(ActivityManager.class).getMemoryInfo(m);

@@ -121,6 +121,11 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(opening.paper);root.addView(opening,new FrameLayout.LayoutParams(-1,-1));setContentView(root);root.requestApplyInsets();
         getWindow().setStatusBarColor(opening.paper);getWindow().setNavigationBarColor(opening.paper);
         if(opening.paper==Color.parseColor("#171d3f"))getWindow().getDecorView().setSystemUiVisibility(0);
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+                && !getPreferences(0).getBoolean("workflow_notifications_asked",false)){
+            getPreferences(0).edit().putBoolean("workflow_notifications_asked",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},9);
+        }
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::onBackPressed);
     }

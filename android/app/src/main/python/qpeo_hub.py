@@ -49,6 +49,7 @@ def callback_allowed(provider, uri):
     return False
 
 class IdleProject:
+    compact_mobile=True
     runtime_capable=True
     preview_capable=True
     server_name="Qpeo Local"
@@ -236,6 +237,7 @@ class Hub:
             old=self.backend
             self.project.known.clear()
             self.project.preview_frame=None
+            if hasattr(self.project,"clear_visual_request"):self.project.clear_visual_request()
             if hasattr(self.project,"runtime_bridge"):
                 bridge=self.project.runtime_bridge
                 # An owner-approved local workspace transfer includes its current
@@ -247,6 +249,7 @@ class Hub:
     def detach(self,preserve_runtime=False):
         with self.lock:
             if self.project:
+                if hasattr(self.project,"clear_visual_request"):self.project.clear_visual_request()
                 self.project.session.stop()
                 if not preserve_runtime and hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
             old=self.backend;self.backend=None;self.project=None;self.provider=None
@@ -492,8 +495,8 @@ class Hub:
                         c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=12)
                         try:
                             c.request(self.command,"/mcp",body=b,headers=forwarded)
-                            r=c.getresponse();data=r.read(65537)
-                            if len(data)>65536:raise ValueError("Response too large")
+                            r=c.getresponse();data=r.read(262145)
+                            if len(data)>262144:raise ValueError("Response too large")
                             headers={k:v for k,v in r.getheaders() if k.lower() in ("mcp-session-id","allow")}
                             if not probe and self.command=="POST":
                                 # Never store request strings, IDs, headers or tool data.

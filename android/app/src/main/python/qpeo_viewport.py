@@ -117,7 +117,10 @@ class Viewport:
                 blocks.extend(r["content"])
                 if len(r["content"])<2:break
             return {"content":blocks,"isError":False}
-        if args:raise ValueError("Observe/status take no arguments.")
+        if name=="viewport_observe":
+            if set(args)-{"image","if_frame"} or type(args.get("image",True)) is not bool or ("if_frame" in args and (not isinstance(args["if_frame"],str) or not re.fullmatch("[0-9a-f]{64}",args["if_frame"]))):
+                raise ValueError("Invalid observation options.")
+        elif args:raise ValueError("Status takes no arguments.")
         reply=self._call(("peek" if local_viewer and self.engine=="native" else "observe") if name=="viewport_observe" else "status",revision=self.revision)
         raw_data=reply.pop("frame",None)
         if reply.get("phase")=="closed":self.close();return text(reply)
@@ -128,5 +131,8 @@ class Viewport:
         except Exception:raise ValueError("Invalid viewport image.") from None
         if not 4<=len(raw)<=42000 or raw[:2]!=b"\xff\xd8" or raw[-2:]!=b"\xff\xd9":raise ValueError("Invalid viewport JPEG.")
         reply["frame_sha256"]=hashlib.sha256(raw).hexdigest()
+        if not args.get("image",True) or args.get("if_frame")==reply["frame_sha256"]:
+            reply["image_omitted"]="unchanged" if args.get("if_frame")==reply["frame_sha256"] else "metadata_only"
+            return text(reply)
         result=text(reply);result["content"].append({"type":"image","mimeType":"image/jpeg","data":raw_data})
         return result

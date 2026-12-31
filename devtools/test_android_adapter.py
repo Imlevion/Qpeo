@@ -218,7 +218,25 @@ with tempfile.TemporaryDirectory() as d:
         server=engine.RemoteTrialServer(project);server.initialized=True
         def frame():
             return server.message({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qpeo","arguments":{"ops":[{"tool":"preview","args":{}}]}}})["result"]
-        assert frame()["isError"]
+        request=frame()
+        assert not request["isError"] and json.loads(request["content"][0]["text"])["status"]=="owner_action"
+        assert app._panel.status()["visual_request"]=="preview"
+        # Stable, compact discovery; no duplicate runtime manual in the prompt.
+        catalog=server.message({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})["result"]
+        original_viewport=project.runtime_bridge.viewport_capable
+        project.runtime_bridge.viewport_capable=True
+        project.compact_mobile=False
+        verbose=server.message({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})["result"]
+        project.compact_mobile=True
+        project.runtime_bridge.viewport_capable=original_viewport
+        assert len(handoff["prompt"].split("\n\n")[0])<180
+        assert len(json.dumps(catalog))<len(json.dumps(verbose))*0.65
+        print("Catalog bytes:",len(json.dumps(verbose)), "->",len(json.dumps(catalog)), "handoff prefix bytes:",len(handoff["prompt"].split("\n\n")[0].encode()))
+        gated=server.message({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"qpeo","arguments":{"ops":[{"tool":"viewport_open","args":{}}]}}})["result"]
+        assert not gated["isError"] and json.loads(gated["content"][0]["text"])["action"]=="local_runtime"
+        assert app._panel.status()["visual_request"]=="local_runtime"
+        frame() # new visual request, still no frame
+
         project.run({"ops":[{"tool":"write","args":{"path":"index.html","text":"<h1>Preview</h1>"}}]})
         state=json.loads(app.visual_state(w["id"]))
         assert state["revision"]==1 and state["entry"]=="index.html"
@@ -235,8 +253,9 @@ with tempfile.TemporaryDirectory() as d:
         result=frame()
         assert not result["isError"] and result["content"][1]=={"type":"image","mimeType":"image/jpeg","data":jpg}
         assert not json.loads(result["content"][0]["text"])["stale"]
+        assert app._panel.status()["visual_request"] is None
         project.run({"ops":[{"tool":"write","args":{"path":"style.css","text":"h1{color:red}\n"}}]})
-        assert json.loads(frame()["content"][0]["text"])["stale"]
+        assert json.loads(frame()["content"][0]["text"])["status"]=="owner_action" and len(frame()["content"])==1
         switched=call("hub_select",provider="gemini",confirm=True)
         assert switched["workspace"]["id"]==w["id"] and switched["workspace"]["access"]
         assert project.preview_frame is None

@@ -10,6 +10,8 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
+Development candidate **0.29.0-rc6** focuses on workflow continuity and lower model-facing payloads. The latest signed release remains RC5 until the entire source gate passes; no claim is made about provider model-token quotas.
+
 | Component | Version | Status |
 |---|---|---|
 | Android app | 0.29.0-rc5 (29004) | Signed release candidate |

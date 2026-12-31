@@ -153,9 +153,21 @@ with tempfile.TemporaryDirectory() as tmp:
         state=root/"state1";state.mkdir()
         p1=runtime.RemoteProject(runtime.Engine(project1,root/"base",False),["main.js"],state,True)
         url=hub.resource("chatgpt")
+        # Four bounded JPEG frames can exceed the former relay's 64 KiB cap.
+        # Use valid JPEG marker payloads to check exact transport, independent of rendering.
+        encoded=base64.b64encode(b"\xff\xd8"+b"x"*36000+b"\xff\xd9").decode()
+        class VisualFixture:
+            def operation(self,name,args):
+                assert name=="viewport_watch"
+                return {"content":[{"type":"image","mimeType":"image/jpeg","data":encoded} for _ in range(4)],"isError":False}
+            def close(self):pass
+        p1.runtime_bridge=VisualFixture()
         hub.attach("chatgpt",p1)
         assert tool("chatgpt",akey,idle,[{"tool":"tree","args":{}}])[0]==404
         active=init("chatgpt",akey)
+        st,_,r=tool("chatgpt",akey,active,[{"tool":"viewport_watch","args":{"count":4}}])
+        assert st==200 and len(r["result"]["content"])==4 and all(b["data"]==encoded for b in r["result"]["content"])
+        del p1.runtime_bridge
         st,_,r=tool("chatgpt",akey,active,[{"tool":"read","args":{"path":"main.js"}}]);assert st==200 and not r["result"]["isError"]
         rev=json.loads(r["result"]["content"][0]["text"])["results"][0]["result"]["sha256"]
         st,_,r=tool("chatgpt",akey,active,[{"tool":"edit","args":{"path":"main.js","sha256":rev,"changes":[{"old":"score=1","new":"score=2"}]}}]);assert st==200 and not r["result"]["isError"]

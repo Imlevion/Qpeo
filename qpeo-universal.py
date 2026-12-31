@@ -1514,13 +1514,13 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'runtime_capable',False) or hasattr(self.trial,'runtime_bridge'):
                 names.extend(['runtime_status','runtime_run','runtime_poll','runtime_preview','runtime_cancel'])
                 props.update(script=st('Python or JavaScript on-device; Bash only in explicitly selected cloud mode'),seconds=num(10,900,120),job=st('Runtime job ID'),engine={'type':'string','enum':['python','javascript','native']},packages={'type':'array','maxItems':12,'items':{'type':'string'}},frame_path=st('Local output path, e.g. renders/frame.png'))
-            if getattr(getattr(self.trial,'runtime_bridge',None),'artifact_capable',False):
+            if getattr(self.trial,'compact_mobile',False) or getattr(getattr(self.trial,'runtime_bridge',None),'artifact_capable',False):
                 names.extend(['runtime_capabilities','runtime_packages','runtime_artifacts'])
                 props.update(outputs={'type':'array','maxItems':8,'items':{'type':'string'}},assets={'type':'array','maxItems':128,'items':{'type':'string'}})
                 props.setdefault('offset',num(0,5000,0))
-            if getattr(getattr(self.trial,'runtime_bridge',None),'viewport_capable',False):
+            if getattr(self.trial,'compact_mobile',False) or getattr(getattr(self.trial,'runtime_bridge',None),'viewport_capable',False):
                 names.extend(['viewport_status','viewport_assets','viewport_open','viewport_observe','viewport_watch','viewport_input','viewport_close'])
-                if getattr(self.trial.runtime_bridge,'artifact_capable',False):names.extend(['viewport_export','viewport_export_poll'])
+                if getattr(self.trial,'compact_mobile',False) or getattr(self.trial.runtime_bridge,'artifact_capable',False):names.extend(['viewport_export','viewport_export_poll'])
                 props.update(entry=st('Staged HTML entry'),assets={'type':'array','maxItems':128,'items':{'type':'string'}},width=num(320,900,720),height=num(320,900,480),action={'type':'string','enum':['tap','swipe','key']},x={'type':'number'},y={'type':'number'},end_x={'type':'number'},end_y={'type':'number'},key=st('Viewport input key'),hold_ms=num(20,1000,100),count=num(2,4,3),interval_ms=num(250,1500,500))
                 props['engine']={'type':'string','enum':['python','javascript','webview','native']}
             if getattr(self.trial,'allow_create',False):props['column']=num(1,MAX_FILE+1,1)
@@ -1530,6 +1530,24 @@ class RemoteTrialServer(Server):
             if 'runtime_capabilities' in names:desc+=' Universal local capabilities: runtime_capabilities {} reports adapter capabilities and task routing with availability. Choose the engine before writing its script; use source-only tools for ordinary edits and open viewports only when observing actual visual results. runtime_packages {query?,offset?,engine?} lists actual pinned Pyodide packages (engine python) or installed dpkg packages (engine native, with consent), runtime_artifacts {} lists staged outputs. runtime_run accepts assets (local paths from viewport_assets incl staged artifacts) and outputs (up to eight unique relative output names). Python writes outputs to $QPEO_OUTPUT_DIR/name; JS await writeArtifact(name,data), readBytes(path) for inputs. Completed outputs appear as artifacts/name, available to other local adapters before save. User saves/discards generated artifacts in Qpeo, create-only, no remote save. Raw artifact bytes never appear in tool replies.'
             if 'viewport_export' in names:desc+=' For viewport exports use import {stageArtifact} from "./_qpeo/artifact.mjs"; await stageArtifact(name,Blob|ArrayBuffer|Uint8Array|string), then viewport_export {outputs:[name]} and viewport_export_poll {job}. Only requested bytes copied to local vault. Requires writable project.'
             if 'viewport_open' in names:desc+=' On-demand interactive visual development: for tasks requiring a visual check, viewport_assets {} lists eligible local binary assets; viewport_open {entry?,assets?,width?,height?,engine?:"webview"} starts a persistent local GPU-composited project-only WebView. viewport_observe {} returns the latest actual frame plus document state, interactive element coordinates, canvas info, optional window.qpeoVisualState project telemetry, console and frame age. viewport_input {action:"tap",x,y} or {action:"swipe",x,y,end_x,end_y} or {action:"key",key,hold_ms?} tests the running app; observe again to verify. Reopen current source after edits; viewport_close when finished. Bundled offline Three.js r178: root HTML import map "three":"./_qpeo/three/build/three.module.js", "three/addons/":"./_qpeo/three/examples/jsm/". Import {inspectScene} from "./_qpeo/scene-state.mjs" and optionally set window.qpeoVisualState=inspectScene(scene,camera,renderer,{game metrics}) periodically, for structured meshes, bones and performance alongside frames. Adjust relative path for nested HTML. Do not open for nonvisual tasks. Each viewport call alone. Native Python/Pillow renders under QPEO_RENDER_DIR can be inspected using runtime_preview when supported. Native viewport: when runtime_capabilities reports native display, viewport_open {engine:"native",script,assets?,width?,height?,seconds?} launches a project in a dedicated virtual X11 display of the local companion. viewport_watch {count?,interval_ms?} observes 2–4 sequential image/state samples; not a continuous video stream to the provider. Native viewport reports measured GL renderer, bridge and fallback status; display availability alone does not prove support for a particular package. Visual observations provide actual ordered image blocks with sequence, capture age and optional structured application state; use repeated viewport_watch and input to validate changes.'
+            if getattr(self.trial,'compact_mobile',False):
+                # Schema keeps the same callable operations, without repeating the
+                # full runtime manual in every model's tool context.
+                desc=('Local project. Batch up to 4 source operations; read before exact edit with SHA-256. '
+                      'Write new files separately. Use context/search, bounded reads and hashes; keep code out of chat. '
+                      'For execution discover runtime_capabilities; run with runtime_run then runtime_poll (output_chars/offset for more logs). '
+                      'For visuals use viewport_open/observe/input/close (observe image:false for state, if_frame for unchanged); renders runtime_preview then poll. '
+                      'Preview retrieves an owner-shared frame; owner_action means continue independent work, await approval, retry only after confirmation. '
+                      'Runtime/viewport calls alone. Native requires owner trust; no cloud fallback. '
+                      'Outputs via runtime_artifacts or viewport_export; owner saves staged results. Never invent visual verification.')
+                props['image']={'type':'boolean','default':True}
+                props['if_frame']=st()
+                props['output_chars']=num(256,12000,1600)
+                def slim(node):
+                    if isinstance(node,dict):return {k:slim(v) for k,v in node.items() if k not in ('description','default')}
+                    if isinstance(node,list):return [slim(v) for v in node]
+                    return node
+                props=slim(props)
             return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),not any(n in names for n in ('edit','runtime_run')))]})
         if meth=='tools/call':
             try:
@@ -1540,6 +1558,11 @@ class RemoteTrialServer(Server):
                     op=packet['ops'][0]
                     if not isinstance(op,dict) or set(op)!={'tool','args'}:fail('Invalid runtime operation')
                     if self.trial.session.armed_until<=time.monotonic():fail('Access expired or stopped')
+                    if getattr(self.trial,'compact_mobile',False):
+                        required=self.trial.runtime_bridge.owner_requirement(op['tool'],op['args'])
+                        if required:
+                            self.trial.refresh()
+                            return respond(self.trial.owner_action(required))
                     result=self.trial.runtime_bridge.operation(op['tool'],op['args'])
                     self.trial.refresh()
                     return respond(result)
@@ -1686,6 +1709,27 @@ class RemoteProject:
     def preview_content(self):
         if self.session.armed_until<=time.monotonic():fail('Access expired or stopped')
         frame=self.preview_frame
+        if getattr(self,'compact_mobile',False) and (not frame or frame['revision']!=self.preview_revision):
+            # Existing owner-authorized live/render session is already shareable
+            # via its own runtime tools: don't ask the owner to share it twice.
+            bridge=getattr(self,'runtime_bridge',None)
+            if bridge and bridge.enabled:
+                with bridge.lock:
+                    viewport=bridge.local.viewport if bridge.active is bridge.local else None
+                    if viewport and viewport.revision==self.preview_revision:
+                        result=viewport.operation('viewport_observe',{})
+                        self.refresh()
+                        return result
+                    rendered=bridge.frame
+                    if rendered:
+                        meta=json.loads(rendered['content'][0]['text'])
+                        if meta.get('source_revision')==self.preview_revision:
+                            meta.update(current_revision=self.preview_revision,stale=False)
+                            self.refresh()
+                            return {**rendered,'content':[{'type':'text','text':compact(meta)},rendered['content'][1]]}
+            # Missing/stale optional feedback is a state, not a failed task.
+            self.refresh()
+            return self.owner_action('preview')
         if not frame:
             return {'content':[{'type':'text','text':'No frame shared. Ask the user to open Preview in Qpeo, render and tap Share frame. No visual test performed.'}],'isError':True}
         info={k:v for k,v in frame.items() if k!='data'}

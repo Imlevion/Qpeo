@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.29.0-rc6 — workflow and token payload candidate (validation pending)
+
+- Short project-bound quickstart; one compact Android tool catalog. Discover runtime documentation on demand instead of repeating it in the prompt and tool descriptions.
+- Default runtime log pages of 1600 characters; request more with offset/output_chars. Optional metadata-only or unchanged-frame viewport observations.
+- Missing/stale manual preview is an owner-action state, not a fatal tool error. Reuse an already-authorized live viewport or render; notify locally when user action is needed. No automatic consent or cloud fallback.
+- Increase bounded relay response limit for up to four real image blocks.
+- Dedicated full-height source review with separate generated outputs and color-coded source diffs. Pending outputs gate the final source save.
+- Local regression tests passed; full Android source and real-browser gate required before packaging. RC5 remains the latest signed release.
+
 ## 0.29.0-rc5 — cross-panel spacing and Android AI handoff (2026-12-31)
 
 - Reserve spacing across visible action groups, including diagnostics, dynamic notices, approval rows and hidden-section boundaries. Keep scroll targets clear of the sticky header, and separate native preview controls.

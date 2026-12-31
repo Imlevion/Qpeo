@@ -258,6 +258,7 @@ def make_panel(runtime):
             if self.project and hasattr(self.project,"artifacts"):d["artifacts"]=self.project.artifacts.list()
             if self.phase=="prepared":d["task"]=self.task
             if self.project:
+                d["visual_request"]=getattr(self.project,"visual_request",None)
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
                     "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
@@ -382,8 +383,29 @@ def make_panel(runtime):
                 LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts,NativeBridge(native_config) if _context is not None else None,journal=Path(self.temp.name)/"native-job.json"),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
-            self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
+            self.project.compact_mobile=True
+            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Do not use a different workspace."
             project=self.project
+            project.visual_request=None
+            def notify(kind):
+                # Coalesce repeated provider polls. No source, path or credentials in notifications.
+                if project.visual_request!=kind:
+                    project.visual_request=kind
+                    if _context is not None:
+                        try:
+                            from java import jclass
+                            jclass("id.qpeo.local.Device").workflowNotice(_context,kind)
+                        except Exception:pass
+                return {"content":[{"type":"text","text":json.dumps({"status":"owner_action","action":kind,"visual_verified":False,"next":"Continue independent work; retry after owner confirms in Qpeo."},separators=(",",":"))}],"isError":False}
+            project.owner_action=notify
+            def clear_request():
+                project.visual_request=None
+                if _context is not None:
+                    try:
+                        from java import jclass
+                        jclass("id.qpeo.local.Device").workflowNotice(_context,"")
+                    except Exception:pass
+            project.clear_visual_request=clear_request
             original_run=project.run
             def journaled_run(packet):
                 before=project.preview_revision
@@ -427,6 +449,7 @@ def make_panel(runtime):
                     if not interrupted:project.runtime_bridge.close()
                     project.session.stop()
                     with self.lock:
+                        project.clear_visual_request()
                         self.reconnect_available=interrupted;self.local_resume=False
                         self.endpoint=None;self.key=None
                         if interrupted:self.notice="Connection interrupted. Staged work retained; reconnect to resume, or stop and review."
@@ -562,6 +585,7 @@ def make_panel(runtime):
                     if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
                     try:self.project.runtime_bridge.enable(a["enable"],a.get("mode","local"))
                     except ValueError as ex:raise runtime.Fail(str(ex)) from None
+                    if a["enable"] and self.project.visual_request==a.get("mode","local")+"_runtime":self.project.clear_visual_request()
                     return self.status()
                 if name=="settings":
                     lang=a.get("language")
@@ -718,24 +742,14 @@ def project_handoff():
         d=_panel.status();w=d.get("workspace",{})
         if not w.get("access"):raise RuntimeError("Activate a project first")
         name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
-        prompt="Work with my Qpeo workspace "+json.dumps(name,ensure_ascii=False)+" (session "+w["id"]+")."
-        prompt+=" Use the Qpeo connected app to inspect the active workspace first. Confirm the workspace and files before starting; stop if the workspace does not match."
-        if w["readonly"]:
-            prompt+=" This session is read-only. Analyze and suggest changes without editing."
-        else:
-            prompt+=" Make changes inside this workspace only. Qpeo stages edits for my review before saving on my device."
-        if d.get("runtime",{}).get("enabled"):
-            if d["runtime"].get("mode") in ("local","native"):
-                prompt+=" On-device runtime is enabled. First inspect runtime_capabilities and its task routing. Ordinary source edits need no runtime. Select a compatible authorized engine before writing its script; use native for supported Linux libraries or desktop engines, Python/WebAssembly for supported data tasks, JavaScript for JS, WebView for interactive web. Open a viewport only when the task needs real visual inspection. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual tasks compatible with WebView, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. Use viewport_watch for sequential frames. If and only if the owner enables the trusted native companion, discover installed executables and display in runtime_capabilities, then use engine native with Bash and optional on-demand X11 viewport; native packages still need real device testing. No automatic cloud fallback. Use runtime_capabilities and runtime_packages to discover real support. Pass assets for local inputs; requested outputs go through the shared artifact vault. Python writes files in $QPEO_OUTPUT_DIR; JavaScript calls writeArtifact(name,data). Local project owner reviews and saves generated artifacts; never claim they are already saved. Keep persistent source edits via Qpeo."
-            else:
-                prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
-        rt=d.get("runtime",{})
-        if rt.get("job"):
-            prompt+=" Existing runtime job "+rt["job"]+" is recorded. Inspect runtime_poll first if that job is pending; do not re-run blindly."
+        prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Use the connector; verify this workspace."
+        if w["readonly"]:prompt+=" Read only."
         if getattr(_panel,"previous_provider",None):
             from qpeo_hub import PROVIDERS
-            prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
-        prompt+="\n\n"+(_panel.task or ("Help me plan and build this project. Ask what I want to create if the folder is empty." if not w["file_count"] else "Review the project structure, explain how to run it, and ask what I want to change."))
+            prompt+=" Resume after switching from "+PROVIDERS[_panel.previous_provider]+"."
+        rt=d.get("runtime",{})
+        if rt.get("job") and rt.get("state")=="pending":prompt+=" Poll existing job "+rt["job"]+"."
+        prompt+="\n\n"+(_panel.task or "Ask what I want to do.")
         return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
 
 
@@ -788,6 +802,7 @@ def visual_publish(expected,provider,revision,kind,width,height,encoded):
         if not (4<=len(raw)<=42000 and raw[:2]==b"\xff\xd8" and raw[-2:]==b"\xff\xd9"):raise RuntimeError("Expected compressed JPEG")
         p.preview_frame={"origin":kind,"revision":revision,"width":width,"height":height,"captured_at":__import__("time").time(),"data":encoded,
                          "note":"User-selected external render; not independently verified as generated from this code." if kind=="imported_render" else "Actual locally captured WebView frame; user shared."}
+        if getattr(p,"visual_request",None)=="preview":p.clear_visual_request()
         return json.dumps({"shared":True,"revision":revision})
 
 

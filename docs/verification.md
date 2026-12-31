@@ -99,3 +99,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - [Rendered browser acceptance](https://github.com/Imlevion/Qpeo/actions/runs/52965446255/job/163988292418) passed 320×640, 360×720, 420×900, 800×1200 and 1200×800. The audit now compares visible interactive leaves across section boundaries, including the reported diagnostic/provider spacing, connecting, stopping, prepared, active, review, complete, folder picker, settings, approval, and dialogs. Tests exercise clipboard-only, app-only, app handoff, and explicit web route selection; they do not launch real third-party Android apps.
 - Android compile gate and Java provider-destination policy passed; native preview controls have explicit spacing. [Packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) after the complete gate. APK versionCode 29004, existing release certificate, v2/v3 signatures, ZIP integrity verified.
 - Signed main APK: Qpeo-0.29.0-rc5-release.apk (30,512,769 bytes), SHA-256 `1dd5780aff85f6ab47a36c0c28276ec4c9f6a99542beb9d9cc812f900e9d049b`. Runtime extension 0.29.0-rc1 unchanged.
+
+## RC6 workflow candidate (local regression evidence)
+
+- Android adapter fixture: comparable full-capability tool list 8,656 to 3,872 serialized bytes; quickstart prefix 78–79 UTF-8 bytes, excluding task text. This is not a model-token measurement.
+- Live viewport contract: existing authorized frame reused, metadata-only and unchanged-frame replies, paged logs; consent gates preserved.
+- Loopback hub forwards four bounded JPEG blocks beyond the old 64 KiB relay limit.
+- Pending preview and runtime consent return owner-action status and a native notification request; actual notification display depends on Android permission/settings.
+- Full real-browser and Android source verification pending. No RC6 APK assembled.

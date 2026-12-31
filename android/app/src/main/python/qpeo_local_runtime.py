@@ -85,7 +85,7 @@ class LocalRuntime(ExternalRuntime):
             if self.native_enabled:
                 try:native_caps.update(self.native.capabilities(),available=True)
                 except ValueError:native_caps["offline"]=True
-            return self._text({"version":"qpeo-runtime-v3","compute":"device","cloud_fallback":False,"enabled":self.enabled,
+            capabilities={"version":"qpeo-runtime-v3","compute":"device","cloud_fallback":False,"enabled":self.enabled,
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
@@ -97,7 +97,15 @@ class LocalRuntime(ExternalRuntime):
                             "native_cli":{"engine":"native","viewport":False,"examples":["Linux CLI libraries","document conversion","media processing","headless Blender or Godot","native Python"],"ready":bool(native_caps["available"])},
                             "native_visual":{"engine":"native","viewport":True,"examples":["desktop application UI","3D editor inspection","engine preview","native GUI testing"],"ready":bool(native_caps["available"] and native_caps.get("display"))},
                             "if_unavailable":"Report the missing local capability; use an explicitly chosen compatible local adapter or request owner approval. Never use cloud automatically."},
-                "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16,"native_input_mib":256,"native_input_mib_per_file":128,"native_output_mib_per_file":128,"native_output_mib_per_job":256}})
+                "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16,"native_input_mib":256,"native_input_mib_per_file":128,"native_output_mib_per_file":128,"native_output_mib_per_job":256}}
+            if getattr(self.project,"compact_mobile",False):
+                for route in capabilities["routing"].values():
+                    if isinstance(route,dict):route.pop("examples",None)
+                capabilities["usage"]={"artifacts":"Run with assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Owner saves. Native Bash; no cloud fallback.",
+                    "renders":"Python/native write under renders/ (native $QPEO_RENDER_DIR); JS writeFrame(path,bytes). runtime_preview then poll.",
+                    "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
+                    "web_export":"Three.js import map ./_qpeo/three/build/three.module.js; stageArtifact from ./_qpeo/artifact.mjs then viewport_export and poll."}
+            return self._text(capabilities)
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
             if set(args)-{"query","offset","engine"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
@@ -252,9 +260,35 @@ class RuntimeManager:
             self.local.native_enabled=True
             self.local.recover_native()
     def close(self):self.local.close();self.cloud.close()
+    def owner_requirement(self,name,args):
+        # No remote approval or automatic replay. Discovery does not need consent.
+        if not isinstance(args,dict):return None
+        if name in ("runtime_status","runtime_capabilities","runtime_poll","runtime_cancel","viewport_close"):return None
+        from qpeo_viewport import OPERATIONS
+        if name not in OPERATIONS+("runtime_run","runtime_preview","runtime_packages","runtime_artifacts"):return None
+        if name.startswith("viewport_") and self.active is not self.local:return "local_runtime"
+        if not self.enabled:return "local_runtime" if self.active is self.local else "cloud_runtime"
+        if args.get("engine")=="native" and not self.local.native_enabled:return "native_runtime"
+        return None
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())
         if name in ("runtime_capabilities","runtime_packages","runtime_artifacts"):return self.local.operation(name,args)
         if name.startswith("viewport_") and self.active is not self.local:raise ValueError("Interactive viewport requires local runtime.")
+        # Model-facing output is bounded by default. Full captured logs remain
+        # accessible by explicit page requests; native execution is never redone.
+        compact_mobile=getattr(self.local.project,"compact_mobile",False)
+        if name=="runtime_poll" and compact_mobile and isinstance(args,dict):
+            if set(args)-{"job","offset","output_chars"}:raise ValueError("Invalid runtime_poll options.")
+            offset=args.get("offset",0);limit=args.get("output_chars",1600)
+            if type(offset) is not int or not 0<=offset<=12000 or type(limit) is not int or not 256<=limit<=12000:raise ValueError("Invalid log range.")
+            result=self.active.operation(name,{"job":args.get("job")})
+            blocks=result.get("content",[])
+            if len(blocks)==1 and blocks[0].get("type")=="text":
+                meta=json.loads(blocks[0]["text"])
+                if isinstance(meta.get("output"),str):
+                    output=meta["output"];end=min(len(output),offset+limit)
+                    meta.update(output=output[offset:end],output_chars=len(output),next_offset=end if end<len(output) else None)
+                    return self.active._text(meta,result.get("isError",False))
+            return result
         # No implicit cloud fallback; user must explicitly select cloud in the app.
         return self.active.operation(name,args)
