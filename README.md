@@ -12,13 +12,13 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc5 (29004) | Source verified; packaging pending |
+| Android app | 0.29.0-rc5 (29004) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
 | Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255) | Exact candidate code |
-| Candidate packaging | [Track run](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) | Triggered only after the complete gate passed |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) | App update assembled after the complete gate |
 
-**0.29.0-rc5 — 31 December 2026.** Candidate source: [`530f0aa78c68`](https://github.com/Imlevion/Qpeo/commit/530f0aa78c687120f515708b70db9d3c30554903). The update introduces cross-panel spacing checks on real rendered controls, including dynamic notices, approval forms, review and save results. It separates clipboard-only handoff, Android app launch and explicit browser/connector configuration instead of forcing browser navigation. The Runtime extension remains 0.29.0-rc1. See [verification](docs/verification.md) for evidence. No signing secrets or private project data are in this repository.
+**0.29.0-rc5 — 31 December 2026.** Exact tested and packaged source: [`530f0aa78c68`](https://github.com/Imlevion/Qpeo/commit/530f0aa78c687120f515708b70db9d3c30554903). The update introduces cross-panel spacing checks on real rendered controls, including dynamic notices, approval forms, review and save results. It separates clipboard-only handoff, Android app launch and explicit browser/connector configuration instead of forcing browser navigation. The Runtime extension remains 0.29.0-rc1. See [verification](docs/verification.md) for evidence. No signing secrets or private project data are in this repository.
 
 ## Why Qpeo?
 

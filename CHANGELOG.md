@@ -7,7 +7,7 @@
 - Separate clipboard-only project handoff, installed app launch and explicit web chat. Connector configuration in the browser remains an explicit separate action. Pairing no longer forces a browser redirect. An unavailable AI app stays on Qpeo instead of silently falling back to web.
 - The active-workspace check still applies to copied project prompts. Runtime extension remains unchanged.
 
-- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255); [gated packaging](https://github.com/Imlevion/Qpeo/actions/runs/52965995884).
+- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255); [gated packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52965995884); signed app verified using the existing certificate (v2/v3), ZIP integrity, and SHA-256.
 
 ## 0.29.0-rc4 — project navigation and quick controls (2026-12-31)
 
