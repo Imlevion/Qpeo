@@ -96,16 +96,29 @@ def check(size=None):
       return el
     }
     function auditStack(){
-      const sel='button,a.action,.row,.runtimeControls,.copyrow,.choices';
-      for(const group of document.querySelectorAll('main section,main form,main details,main .panel,main .runtimeControls,main .row')){
-        if(group.closest('#recent,#pickerItems')||!group.checkVisibility({visibilityProperty:true}))continue;
-        const visible=[...group.children].filter(el=>el.matches(sel)&&el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().height>0);
-        for(let i=1;i<visible.length;i++){
-          const a=visible[i-1].getBoundingClientRect(),b=visible[i].getBoundingClientRect();
-          if(a.bottom<=b.top+1&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>20&&b.top-a.bottom<8)
-            throw Error('Crowded actions '+(visible[i-1].id||visible[i-1].className)+' / '+(visible[i].id||visible[i].className)+': '+Math.round(b.top-a.bottom))
-        }
+      // Inspect all visible interactive leaves, including dynamically inserted
+      // controls across wrapper/section boundaries and both axes.
+      const scope=document.querySelector('main');
+      const controls=[...scope.querySelectorAll('button,a.action,summary,label.check,input:not([type=hidden]),textarea,select')].filter(el=>
+        !el.closest('header,#recent')&&!el.closest('[hidden]')&&!el.matches('label.check input')&&
+        el.checkVisibility({visibilityProperty:true})&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0);
+      const label=el=>el.id||el.textContent.trim().slice(0,32)||el.tagName;
+      for(let i=0;i<controls.length;i++)for(let j=i+1;j<controls.length;j++){
+        const el=controls[i],other=controls[j];
+        if(el.contains(other)||other.contains(el))continue;
+        const a=el.getBoundingClientRect(),b=other.getBoundingClientRect();
+        const ox=Math.min(a.right,b.right)-Math.max(a.left,b.left),oy=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+        const listRows=el.parentElement===other.parentElement&&el.parentElement.matches('#pickerItems,#changes,#recent');
+        if(ox>3&&oy>3)throw Error('Overlapping controls '+label(el)+' / '+label(other));
+        if(!listRows&&((ox>20&&oy<=1&&oy>-8)||(oy>20&&ox<=1&&ox>-8)))
+          throw Error('Crowded controls '+label(el)+' / '+label(other)+' : '+Math.round(Math.min(ox,oy)));
       }
+    }
+    function checkRoute(sel,route){
+      let observed=null;const listener=e=>observed=e.detail;
+      window.addEventListener('qpeo:native-route',listener);hit(sel).click();
+      window.removeEventListener('qpeo:native-route',listener);
+      if(observed!==route)throw Error('Wrong native route for '+sel+': '+observed);
     }
     window.confirm=()=>{throw Error('Browser confirmation')};
     window.onerror=(msg,url,line)=>report(String(msg).slice(0,100)+' '+line);
@@ -149,7 +162,7 @@ def check(size=None):
         const currentBeforeRecovery=current;
         render({...current,folder_recoveries:[{path:'/private/phone',label:'Phone project'}]});
         await sleep(200);hit('#folderRecoveryIdle button');
-        message('Safe diagnostic test');hit('#copyDiagnostics');message('');
+        message('Safe diagnostic test');hit('#copyDiagnostics');auditStack();message('');
         render(currentBeforeRecovery);await sleep(250);
         const original=current;
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
@@ -188,6 +201,23 @@ def check(size=None):
         if(inMenu||current.phase!=='active'||sectionName!=='session'||$('error').hidden)throw Error('Active folder tap failed to explain how to switch');
         hit('#stop');
         await sleep(320);hit('#hubProviderPicker');auditStack();
+        checkRoute('#copyPrompt','qpeo://copy-project');
+        checkRoute('#openWeb','qpeo://open-project-web');
+        gotoSection('setup');await sleep(400);
+        const readyHub={...active.hub,provider:'claude',label:'Claude',ready:true,oauth:true,bearer:true,url:'https://example.test/mcp',key:'test-key',pending:[]};
+        // Exact reported regression: a restore notice + diagnostics above the pairing controls.
+        render({...active,hub:readyHub,notice:'Draft restored. Runtime consent and connection must be renewed before execution.',prefs:{...active.prefs,auto:true}});
+        clearInterval(pollTimer);pollTimer=null;await sleep(400);
+        hit('#copyDiagnostics');hit('#hubProviderPicker');auditStack();
+        checkRoute('#setupApp','qpeo://open-provider-app');
+        checkRoute('#setupCopyPrompt','qpeo://copy-project');
+        if(!$('hubOpen').textContent.includes('browser')||$('hubOpen').hasAttribute('target'))throw Error('Connector setup destination ambiguous');
+        // Ready-after-pairing must stay on this screen, even with auto-open enabled.
+        launchAI=true;drawSettings(current);await sleep(450);
+        if(launchAI||sectionName!=='setup'||!location.href.includes('#test'))throw Error('Pairing redirected');
+        render({...current,hub:{...readyHub,pending:[{id:'approval1',code:'TEST12',provider:'Claude'}]}});
+        await sleep(400);message('Test approval notice');auditStack();
+        render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;await sleep(350);
         let completed=false,opened=false;
         const collect=e=>{if(e.data?.action==='provider')completed=true};
         window.addEventListener('message',collect);
@@ -228,6 +258,7 @@ def check(size=None):
       }
       if(a==='setup'){
         await sleep(650);auditStack();
+        checkRoute('#setupApp','qpeo://open-provider-app');
         exclude('#name','#gear','#exit','#langPicker','#hubChat','#openSetup','#scope');
         hit('#accountBox summary');
         hit('#hubProviderPicker').click();await sleep(400);
@@ -252,7 +283,7 @@ def check(size=None):
         document.getElementById('studio').contentWindow.postMessage({check:'settings'},'*')
       }
       if(a==='settings'){
-        await sleep(650);auditStack();
+        await sleep(650);message('Test settings error');auditStack();message('');
         exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
         hit('#settingsDiagnostics');hit('#langPicker').click();await sleep(400);
         hit('.dialogOption:nth-child(2)').click();
@@ -312,7 +343,7 @@ def check(size=None):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         proc=subprocess.Popen([chrome,'--headless',*(['--no-sandbox'] if os.geteuid()==0 else []),'--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
-            until=time.monotonic()+65
+            until=time.monotonic()+85
             while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','suspended','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
             assert events==['ready','suspended','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]

@@ -6,7 +6,7 @@ SETTINGS="""<details id="settings" class="panel" style="margin:0 0 16px">
 <p>Sign in, copy your authtoken, then return here. Only paste it into the secure Android dialog. ngrok handles HTTPS traffic and can see shared data.</p>
 <div class="row"><button type="button" id="login">Sign in</button><button type="button" id="token">Manage token</button></div>
 <label for="lang">Language</label><select id="lang"><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>
-<label class="check"><input type="checkbox" id="auto">Open AI automatically after connecting</label>
+<label class="check"><input type="checkbox" id="auto">Open AI app automatically when project starts</label>
 <label class="check"><input type="checkbox" id="safe">Start projects read-only</label>
 <button id="savePrefs" class="wide">Save settings</button>
 <h2>This device</h2><div id="deviceInfo" style="white-space:pre-line;line-height:1.7"></div>
@@ -42,11 +42,9 @@ function drawSettings(d){
  if(d.hub.error)launchAI=false;
  if(d.hub.ready&&launchAI){
   launchAI=false;
-  if(p.auto&&d.hub.provider!=='custom'){
-   location.href='qpeo://copy-url';
-   const destination=$('hubOpen').href;
-   setTimeout(()=>{location.href=destination},400);
-  }
+  // Pairing never sends the user away from Qpeo. Connector settings
+  // and the app itself are independent, explicit destinations.
+  // The auto preference applies only when a project becomes active.
  }
 }
 $('createOAuth').onclick=async()=>{
@@ -199,7 +197,7 @@ Sign in, copy your authtoken, then return here. Only paste it into the secure An
 Sign in|Masuk
 Manage token|Kelola token
 Language|Bahasa
-Open AI automatically after connecting|Buka AI otomatis setelah tersambung
+Open AI app automatically when project starts|Buka aplikasi AI otomatis saat proyek dimulai
 Start projects read-only|Mulai proyek dalam mode baca saja
 Save settings|Simpan pengaturan
 This device|Perangkat ini

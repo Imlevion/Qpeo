@@ -454,6 +454,18 @@ function beginProviderLaunch(){
  providerLaunch.timer=setTimeout(()=>finishProviderLaunch(id),8000)
 }
 $('openNow').onclick=e=>{e.preventDefault();beginProviderLaunch()};
+function localAction(id,label,uri){
+ const a=document.createElement('a');a.id=id;a.className='action wide';a.textContent=label;a.href=uri;a.onclick=e=>{if(secret==='test'){e.preventDefault();window.dispatchEvent(new CustomEvent('qpeo:native-route',{detail:uri}))}};return a
+}
+const promptActions=document.createElement('div');promptActions.className='runtimeControls';
+const copyPrompt=localAction('copyPrompt',tr('Copy project prompt only','Salin prompt proyek saja'),'qpeo://copy-project');
+const openWeb=localAction('openWeb',tr('Copy prompt & open web chat','Salin prompt & buka chat web'),'qpeo://open-project-web');
+promptActions.append(copyPrompt,openWeb);
+const setupActions=document.createElement('div');setupActions.className='runtimeControls';
+const setupApp=localAction('setupApp',tr('Open AI app','Buka aplikasi AI'),'qpeo://open-provider-app');
+const setupCopy=localAction('setupCopyPrompt',tr('Copy active project prompt','Salin prompt proyek aktif'),'qpeo://copy-project');
+setupActions.append(setupApp,setupCopy);
+$('hubDetails').before(setupActions);
 $('hubDetails').before($('hubPending'));
 $('recent').hidden=true;
 $('pickerCancel').hidden=true;
@@ -601,7 +613,7 @@ const runtimeActive=runtimeControl('runtimeActiveButton');
 
 $('start').parentElement.before(intro,taskLabel,taskField,runtimePrepared);
 $('activePath').after(access);
-$('openNow').after(handoffNote,visualPreview,runtimeActive);
+$('openNow').after(promptActions,handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 let taskViewKey='';
@@ -659,8 +671,15 @@ function drawHome(d){
   text('accessStatus',w.access?tr(h.label+' has access to this workspace. Switch AI without losing staged edits.',h.label+' memiliki akses ke proyek ini. Ganti AI tanpa kehilangan edit sementara.'):'');
  }
  text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
- text('openNow',h.provider==='custom'?tr('Copy project prompt','Salin prompt proyek'):tr('Copy prompt & open ','Salin prompt & buka ')+h.label);
- $('openNow').hidden=d.phase!=='active';
+ const custom=h.provider==='custom';
+ text('openNow',custom?tr('Copy project prompt','Salin prompt proyek'):tr('Copy prompt & open app · ','Salin prompt & buka aplikasi · ')+h.label);
+ promptActions.hidden=custom||!w?.access;
+ setupApp.hidden=custom;setupCopy.hidden=!w?.access;
+ setupActions.hidden=custom&&!w?.access;
+ text('setupApp',tr('Open app · ','Buka aplikasi · ')+h.label);
+ text('hubOpen',tr('Connector setup in browser','Atur konektor di browser'));
+ $('hubOpen').removeAttribute('target');
+ $('openNow').hidden=!w?.access;
  $('openNow').href='qpeo://open-project';
  text('handoffNote',h.provider==='gemini'?tr('Paste into your existing chat to resume work, or start a new chat. Select Qpeo with @ in Gemini.','Tempel ke chat sebelumnya untuk melanjutkan, atau mulai chat baru. Pilih Qpeo dengan @ di Gemini.'):h.provider==='custom'?tr('Paste into your MCP client.','Tempel ke klien MCP.'):tr('Paste into the existing or a new chat and enable the Qpeo connector.','Tempel ke chat sebelumnya atau baru dan aktifkan konektor Qpeo.'));
  text('workHint',tr('Other chats using this connector can also reach this active folder. Return here to stop access and review changes.','Chat lain yang memakai konektor ini juga dapat mengakses folder aktif. Kembali ke sini untuk menghentikan akses dan meninjau perubahan.'));
@@ -999,4 +1018,22 @@ main #pickerItems button,main #recent button{margin-block:0}
 #studioHome{min-height:44px;width:44px;height:44px}
 main #quickSound{border-radius:50%}
 .dialogPaper .runtimeControls{border-bottom:1px dashed var(--edge);margin-bottom:12px}
+"""
+
+STYLE += r"""
+/* A visible control reserves space before the next group, even across sections,
+   hidden siblings, dynamically inserted alerts, or expanded details. */
+:root{--action-space:14px}
+main > :is(button,a.action,.row,.runtimeControls,.providerChoice):not([hidden]){margin-block-end:var(--action-space)!important}
+main :is(section,form,.panel,details,#hubDetails,#newFields,#existingFields,#manualCredentials,#completeBody,#activeArtifacts,#reviewArtifacts,#changes,#pickerRoots) > :is(button,a.action,summary,.check,.row,.copyrow,.choices,.runtimeControls,.providerChoice,details,input,textarea,select):not([hidden]){margin-block-end:var(--action-space)!important}
+main :is(.row,.copyrow,.choices,.runtimeControls,.providerChoice) > :is(button,a.action,input,select){margin-block:0!important}
+main :is(#pickerItems,#recent,#changes) > button{margin-block:0!important}
+main .runtimeControls{gap:var(--action-space);padding-block:0!important}
+main .row,main .copyrow,main .choices,.dialogActions{gap:var(--action-space)}
+main #hubPending .panel{gap:var(--action-space)}
+main #hubPending .panel button{margin:0!important}
+main #settings .check,main #prepareForm .check{margin-block-end:var(--action-space)!important}
+main #copyDiagnostics{margin-block-end:18px!important}
+#hubOpen,#setupApp,#setupCopyPrompt,#copyPrompt,#openWeb{min-height:48px}
+#setupApp,#setupCopyPrompt,#copyPrompt,#openWeb{background:#fffdf6;color:var(--sea);border:1px solid #b6c7b9}
 """

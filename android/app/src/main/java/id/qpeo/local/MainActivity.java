@@ -168,7 +168,12 @@ public class MainActivity extends Activity {
         if ("qpeo://visual-preview".equals(u.toString()) && loaded!=null) {
             startActivity(new Intent(this,PreviewActivity.class));return true;
         }
-        if ("qpeo://open-project".equals(u.toString()) && loaded!=null) {
+        if (loaded!=null && "qpeo://open-provider-app".equals(u.toString())) {
+            try { openProviderApp(Python.getInstance().getModule("qpeo_android").callAttr("connection_value","provider").toString()); }
+            catch(Exception ex){Toast.makeText(this,"Choose an AI provider first.",Toast.LENGTH_LONG).show();}
+            return true;
+        }
+        if (loaded!=null && ("qpeo://open-project".equals(u.toString()) || "qpeo://copy-project".equals(u.toString()) || "qpeo://open-project-web".equals(u.toString()))) {
             try {
                 JSONObject data=new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("project_handoff").toString());
                 String provider=data.getString("provider"),prompt=data.getString("prompt");
@@ -180,9 +185,13 @@ public class MainActivity extends Activity {
                     clip.getDescription().setExtras(extras);
                 }
                 clipboard.setPrimaryClip(clip);
-                String url="claude".equals(provider)?"https://claude.ai/new":"chatgpt".equals(provider)?"https://chatgpt.com/":"gemini".equals(provider)?"https://gemini.google.com/app":null;
                 Toast.makeText(this,"Project prompt copied. Paste in your existing or a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
-                if(url!=null) startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+                if ("qpeo://open-project-web".equals(u.toString())) {
+                    String url=ProviderDestination.webChat(provider);
+                    if(url!=null)openBrowser(Uri.parse(url));
+                } else if("qpeo://open-project".equals(u.toString()) && ProviderDestination.appPackage(provider)!=null) {
+                    openProviderApp(provider);
+                }
             }catch(ActivityNotFoundException ex){Toast.makeText(this,"Prompt copied. Open your AI app manually.",Toast.LENGTH_LONG).show();}
             catch(Exception ex){Toast.makeText(this,"Activate your project before opening AI.",Toast.LENGTH_LONG).show();}
             return true;
@@ -230,10 +239,31 @@ public class MainActivity extends Activity {
         boolean preview = "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) &&
             u.getPort() > 0 && u.getPath()!=null && u.getPath().matches("/[A-Za-z0-9_-]{30,80}/index\\.html") && u.getFragment()==null;
         if (ai || preview) {
-            try { startActivity(new Intent(Intent.ACTION_VIEW,u).addCategory(Intent.CATEGORY_BROWSABLE)); }
+            try { if(ai)openBrowser(u);else startActivity(new Intent(Intent.ACTION_VIEW,u).addCategory(Intent.CATEGORY_BROWSABLE)); }
             catch (ActivityNotFoundException ex) { Toast.makeText(this,"Browser unavailable",Toast.LENGTH_LONG).show(); }
         }
         return true;
+    }
+    private void openProviderApp(String provider) {
+        String pkg=ProviderDestination.appPackage(provider);
+        if(pkg==null){Toast.makeText(this,"Open your MCP client manually.",Toast.LENGTH_LONG).show();return;}
+        Intent i=getPackageManager().getLaunchIntentForPackage(pkg);
+        if(i!=null){
+            try {startActivity(i);return;}catch(ActivityNotFoundException | SecurityException ignored){}
+        }
+        // Do not silently open a browser or override the clipboard.
+        Toast.makeText(this,"AI app unavailable. Open it manually or use the web option.",Toast.LENGTH_LONG).show();
+    }
+    private void openBrowser(Uri uri) {
+        Intent target=new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE);
+        Intent generic=new Intent(Intent.ACTION_VIEW,Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE);
+        android.content.pm.ResolveInfo browser=getPackageManager().resolveActivity(generic,PackageManager.MATCH_DEFAULT_ONLY);
+        if(browser!=null && browser.activityInfo!=null && !"android".equals(browser.activityInfo.packageName)
+                && !ProviderDestination.isAiPackage(browser.activityInfo.packageName)){
+            target.setPackage(browser.activityInfo.packageName);
+            try{startActivity(target);return;}catch(ActivityNotFoundException ignored){target.setPackage(null);}
+        }
+        startActivity(Intent.createChooser(target,"Choose browser"));
     }
     private static final int MANAGED_RUNTIME=6401;
     private boolean managedRuntimeTrusted(){

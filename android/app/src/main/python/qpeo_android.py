@@ -704,6 +704,7 @@ def export_project():
 def connection_value(kind):
     if not _panel:raise RuntimeError("Koneksi belum siap")
     with _panel.lock:
+        if kind=="provider":return _panel.selected_provider
         if kind in ("client_id","client_secret"):
             return _panel.hub.manual_value(_panel.selected_provider,kind)
         status=_panel.hub.status(_panel.selected_provider)

@@ -93,6 +93,8 @@ jobs:
           PYCODE
           javac -d "$RUNNER_TEMP/preview-tests" android/app/src/main/java/id/qpeo/local/PreviewLifecycle.java devtools/PreviewLifecycleTest.java
           java -cp "$RUNNER_TEMP/preview-tests" id.qpeo.local.PreviewLifecycleTest
+          javac -d "$RUNNER_TEMP/provider-tests" android/app/src/main/java/id/qpeo/local/ProviderDestination.java devtools/ProviderDestinationTest.java
+          java -ea -cp "$RUNNER_TEMP/provider-tests" id.qpeo.local.ProviderDestinationTest
   native-host-source:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
