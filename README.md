@@ -10,17 +10,15 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
-**Next candidate: 0.29.0-rc2 (in validation).** Studio sound toggle and in-app project deletion/phone-folder unlink are being tested before packaging. The signed version below remains the latest delivered build.
-
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc1 (29000) | Signed release candidate |
+| Android app | 0.29.0-rc2 (29001) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52918550486) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52919016455) | Both APKs assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52921640026) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52922250535) | App update assembled after the complete gate |
 
-**0.29.0-rc1 — 31 December 2026.** The exact tested and packaged source is [`66e820e61bfd`](https://github.com/Imlevion/Qpeo/commit/66e820e61bfd42cdc02de47f42adf2188becaf1e) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). Both APKs were privately signed and verified using the existing Qpeo release certificate; delivered separately to the owner. The existing verified Debian ARM64 rootfs is unchanged. No signing secrets or private project data are in this repository. See [verification](docs/verification.md) for signed APK checksums, test evidence and platform limits.
+**0.29.0-rc2 — 31 December 2026.** The exact tested and packaged source is [`7cbef7bb1427`](https://github.com/Imlevion/Qpeo/commit/7cbef7bb1427e3f1e4227b1eda34ad41aad839e9) on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This hotfix corrects the persistent Studio sound setting and adds guarded project deletion and phone-folder unlink from Recent Projects and Settings. The main app APK was privately signed and verified with the existing release certificate; the already distributed Runtime extension 0.29.0-rc1 remains compatible and unchanged. No signing secrets or private project data are in this repository. See [verification](docs/verification.md) for signed APK checksums, test evidence and platform limits.
 
 ## Why Qpeo?
 

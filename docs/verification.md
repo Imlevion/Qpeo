@@ -69,3 +69,11 @@ The previous complete exact-commit gate passed [7/7 jobs](https://github.com/Iml
 | Qpeo-Runtime-0.29.0-rc1-release.apk | 3 | `bad6cd7c1336242aeaaa4861d1b7efac44eaaaa3e4cb69473615f49f362dc1b4` |
 
 Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4e8f237a46a48177611367bd3a9` (unchanged). All engineering acceptance jobs are green; this is a release candidate rather than a claim of universal OEM, provider, desktop application, or GPU compatibility.
+
+## 0.29.0-rc2 app hotfix acceptance
+
+- Tested source: [`7cbef7bb1427e3f1e4227b1eda34ad41aad839e9`](https://github.com/Imlevion/Qpeo/commit/7cbef7bb1427e3f1e4227b1eda34ad41aad839e9).
+- [Integration gate — all 7 jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/52921640026). The real browser gate passed at five viewport sizes and covered sound toggle with locked audio, mute after reload, and project management confirmation. Android adapter regressions cover confirmed local deletion, linked-folder unlink and simulated SAF deletion, active project and draft protection, and permission refusal. Android Java compilation and all native runtime regression jobs passed.
+- [Gated packaging — passed](https://github.com/Imlevion/Qpeo/actions/runs/52922250535). Unsigned input checksums verified. The main app was signed using the existing release certificate; APK v2/v3 signatures and ZIP integrity verified.
+- Signed main app: Qpeo-0.29.0-rc2-release.apk, versionCode 29001, SHA-256 `0299f04030b8129c60ccd552d02a86f5c96e3bfcd7bb4ff6f32ed7efc614b2d3` (30,508,673 bytes).
+- Runtime extension versionCode 3 (0.29.0-rc1) remains unchanged; no new runtime install required. Physical Android storage provider behavior depends on its delete permissions.
