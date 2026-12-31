@@ -1,9 +1,9 @@
 """Real HTTP roundtrip through the companion, plus installed engine probes. No Android APK."""
-import importlib.util,json,os,shutil,socket,subprocess,sys,tempfile,threading,time
+import importlib.util,json,os,shutil,socket,subprocess,sys,tempfile,threading,time,hmac,hashlib,secrets
 from pathlib import Path
 from http.client import HTTPConnection
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
-from qpeo_native import NativeBridge
+from qpeo_native import NativeBridge,PORT
 from qpeo_artifacts import ArtifactVault
 from qpeo_assets import AssetResolver
 from qpeo_local_runtime import LocalRuntime,RuntimeManager
@@ -27,6 +27,17 @@ with tempfile.TemporaryDirectory() as tmp:
         if os.environ.get("QPEO_COMPANION_COMMAND"):
             assert caps["installed"]["blender"] and caps["installed"]["godot3-server"],caps
         refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())
+        # A valid authenticated request must not be accepted twice, even
+        # with the larger bounded replay cache used for streaming assets.
+        nonce=secrets.token_hex(16);stamp=str(int(time.time()));body=b'{"op":"capabilities"}'
+        proof=hmac.new(key.encode(),(stamp+"."+nonce+".").encode()+body,hashlib.sha256).hexdigest()
+        def replay_request():
+            conn=HTTPConnection("127.0.0.1",PORT,timeout=10)
+            try:
+                conn.request("POST","/v1",body,{"X-Qpeo-Nonce":nonce,"X-Qpeo-Time":stamp,"X-Qpeo-Proof":proof})
+                res=conn.getresponse();res.read();return res.status
+            finally:conn.close()
+        assert replay_request()==200 and replay_request()==403
         project=q.RemoteProject(q.Engine(src,root/"state",False),["main.py"],stage,True)
         vault=ArtifactVault(stage/"vault",cache);assets=AssetResolver(src,cache=cache,vault=vault)
         def no_cloud(_):raise AssertionError("No implicit cloud or WASM")
@@ -71,13 +82,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call("runtime_capabilities")["adapters"][-1]["available"]
         assert call("runtime_packages",engine="native",query="python")["registry"]=="installed native distro packages"
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
-        assert r["exit_code"]==0,r
+        assert r.get("exit_code")==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
         # Exercise actual binary transfer beyond the previous 8 MiB output cap.
         # Simulate app process loss after an accepted native job. Restore from
         # only the durable job identifier; never re-submit the original script.
         from qpeo_drafts import atomic_json
-        import secrets
         wid=secrets.token_hex(16);jid=secrets.token_hex(8)
         native.upload(wid,jid,[])
         native.send("start",workspace=wid,job=jid,script='sleep 1; printf recovered > "$QPEO_OUTPUT_DIR/recovered.txt"',seconds=30,outputs=["recovered.txt"],frame_path="renders/frame.png")
@@ -116,20 +126,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert json.loads(journal.read_text())["state"]=="done"
         recovered_manager.close()
         print("Native job recovery without script replay: PASS",flush=True)
-        r=wait(call("runtime_run",engine="native",script='dd if=/dev/zero of="$QPEO_OUTPUT_DIR/large.bin" bs=1M count=10 status=none',outputs=["large.bin"]))
-        assert r["exit_code"]==0,r
+        stress=os.environ.get("QPEO_NATIVE_STRESS")=="1"
+        size_mib=128 if stress else 10
+        r=wait(call("runtime_run",engine="native",script=f'dd if=/dev/zero of="$QPEO_OUTPUT_DIR/large.bin" bs=1M count={size_mib} status=none',outputs=["large.bin"]),timeout=360 if stress else 90)
+        assert r.get("exit_code")==0,r
         large,meta=vault.get("artifacts/large.bin")
-        assert large.stat().st_size==10*1024*1024
-        r=wait(call("runtime_run",engine="native",script='cp artifacts/large.bin "$QPEO_OUTPUT_DIR/large-copy.bin"',assets=["artifacts/large.bin"],outputs=["large-copy.bin"]))
-        assert r["exit_code"]==0,r
+        assert large.stat().st_size==size_mib*1024*1024
+        r=wait(call("runtime_run",engine="native",script='cp artifacts/large.bin "$QPEO_OUTPUT_DIR/large-copy.bin"',assets=["artifacts/large.bin"],outputs=["large-copy.bin"]),timeout=360 if stress else 90)
+        assert r.get("exit_code")==0,r
         assert vault.get("artifacts/large-copy.bin")[1]["sha256"]==meta["sha256"]
-        print("Native 10 MiB binary output, input reuse, checksum: PASS",flush=True)
+        print(f"Native {size_mib} MiB binary output, input reuse, checksum: PASS",flush=True)
         r=wait(call("runtime_run",engine="native",script="printf '#!/bin/sh\\nprintf persistent\\n' > \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\"; chmod 700 \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\""))
-        assert r["exit_code"]==0,r
+        assert r.get("exit_code")==0,r
         r=wait(call("runtime_run",engine="native",script="qpeo-probe"))
         assert r["output"]=="persistent",r
         r=wait(call("runtime_run",engine="native",script='cp artifacts/report.csv "$QPEO_OUTPUT_DIR/reuse.csv"',assets=["artifacts/report.csv"],outputs=["reuse.csv"]))
-        assert r["exit_code"]==0,r
+        assert r.get("exit_code")==0,r
         r=wait(call("runtime_run",engine="native",script='ln -s /etc/passwd "$QPEO_OUTPUT_DIR/bad.txt"',outputs=["bad.txt"]))
         assert r["status"]=="error" and not any(x["path"].endswith("bad.txt") for x in vault.list()),r
         r=call("runtime_run",engine="native",script="sleep 60",seconds=60)
@@ -145,8 +157,45 @@ RENDER
         if caps["installed"]["blender"]:
             script='blender -b --factory-startup --python-expr "import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ[\'QPEO_OUTPUT_DIR\'],\'scene.blend\'))"'
             r=wait(call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"]),timeout=130)
-            assert r["exit_code"]==0,r
+            assert r.get("exit_code")==0,r
             print("Actual Blender bpy save and transfer: PASS",flush=True)
+            if os.environ.get("QPEO_NATIVE_PBR")=="1":
+                # Generated test assets, not downloaded materials. Exercise a
+                # real packed material with a source texture over the old cap.
+                from PIL import Image
+                texture_paths=["albedo.png","roughness.png","normal.png"]
+                for name,side in zip(texture_paths,(4096,1024,1024)):
+                    Image.frombytes("RGB",(side,side),os.urandom(side*side*3)).save(src/name,compress_level=1)
+                assert (src/"albedo.png").stat().st_size>16*1024*1024
+                pbr_script="""cat > material_probe.py <<'PYCODE'
+import bpy,os
+m=bpy.data.materials.new("Qpeo Material Probe")
+m.use_nodes=True
+nodes=m.node_tree.nodes
+links=m.node_tree.links
+bsdf=nodes.get("Principled BSDF")
+for path,key in [("albedo.png","Base Color"),("roughness.png","Roughness"),("normal.png","Normal")]:
+    tex=nodes.new("ShaderNodeTexImage")
+    tex.image=bpy.data.images.load(os.path.abspath(path))
+    if key!="Base Color":tex.image.colorspace_settings.name="Non-Color"
+    tex.image.pack()
+    if key=="Normal":
+        normal=nodes.new("ShaderNodeNormalMap")
+        links.new(tex.outputs["Color"],normal.inputs["Color"])
+        links.new(normal.outputs["Normal"],bsdf.inputs[key])
+    else:links.new(tex.outputs["Color"],bsdf.inputs[key])
+bpy.context.active_object.data.materials.append(m)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["QPEO_OUTPUT_DIR"],"pbr.blend"))
+PYCODE
+blender -b --factory-startup --python material_probe.py"""
+                r=wait(call("runtime_run",engine="native",script=pbr_script,seconds=120,assets=texture_paths,outputs=["pbr.blend"]),timeout=360)
+                assert r.get("exit_code")==0,r
+                packed,metadata=vault.get("artifacts/pbr.blend")
+                assert packed.stat().st_size>16*1024*1024
+                verify="""blender -b artifacts/pbr.blend --python-expr 'import bpy; m=bpy.data.materials["Qpeo Material Probe"]; assert len([n for n in m.node_tree.nodes if n.type=="TEX_IMAGE" and n.image.packed_file])==3; assert m.node_tree.nodes["Principled BSDF"].inputs["Normal"].is_linked; print("PBR_OK")'"""
+                r=wait(call("runtime_run",engine="native",script=verify,seconds=120,assets=["artifacts/pbr.blend"]),timeout=360)
+                assert r["exit_code"]==0 and "PBR_OK" in r["output"],r
+                print("Actual Blender large texture PBR pack, transfer and reopen: PASS",flush=True)
         godot=next((x for x in ("godot","godot4") if caps["installed"][x]),None)
         if godot:
             script="printf '[application]\\nconfig/name=\\\"QpeoProbe\\\"\\n' > project.godot\n"+"""cat > probe.gd <<'EOF'
@@ -159,7 +208,7 @@ func _initialize():
 EOF
 """+godot+" --headless --path . --script probe.gd"
             r=wait(call("runtime_run",engine="native",script=script,seconds=90,outputs=["godot.csv"]))
-            assert r["exit_code"]==0,r
+            assert r.get("exit_code")==0,r
             assert vault.get("artifacts/godot.csv")[0].read_text()=="engine,ready"
             print("Actual Godot headless script and artifact: PASS",flush=True)
         if caps["installed"].get("godot3-server"):
@@ -176,7 +225,7 @@ EOF
 godot3-server --path . --script probe.gd
 """
             r=wait(call("runtime_run",engine="native",script=script,seconds=90,outputs=["godot3.csv"]))
-            assert r["exit_code"]==0,r
+            assert r.get("exit_code")==0,r
             assert vault.get("artifacts/godot3.csv")[0].read_text()=="engine,ready"
             print("Actual Godot 3 headless script and artifact: PASS",flush=True)
         if caps["display"]:

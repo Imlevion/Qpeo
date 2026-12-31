@@ -40,10 +40,10 @@ A feature must have functional tests and a reproducible real workload when possi
 | Area | Implemented in source | Remaining gate |
 |---|---|---|
 | Session continuity | Relay reconnect retains in-process jobs; private durable source, artifact and native job journals; explicit suspend/restore; remove process-wide timer pause | Native surviving-job recovery tested without replay; OEM/network lifecycle and complete regression gate still required |
-| Project switching | Completed or empty review unlock; pending work can be suspended | Actual touch/layout validation; incomplete SAF recovery UX |
+| Project switching | Completed or empty review unlock; pending work can be suspended | Chrome hit-target and no-change review unlock test passed at four sizes; incomplete SAF recovery UX, OEM layout validation |
 | Local execution | Native additive to WASM/JS/WebView; explicit cloud isolation | Task-aware routing beyond explicit engine selection; broader adapters |
-| File workflow | Save all staged files; verified create-only writes; native 128 MiB per-file / 256 MiB transfer budgets | Authenticated partial-download offset resume implemented and tested; full-size stress and real large PBR workflow |
-| User viewport | On-demand actual runtime frames, separate native peek, Android PiP, in-app/split-screen fallback | Android compile and live PiP/resize/freshness tests; user input ownership and performance |
-| UI | Spaced runtime controls and OAuth panel, disabled state, draft navigation, save/resume feedback | Browser/device viewport and font-scaling audit; complete diagnostics audit |
+| File workflow | Save all staged files; verified create-only writes; native 128 MiB per-file / 256 MiB transfer budgets | Authenticated partial-download offset resume implemented and tested; 128 MiB roundtrip and real packed Blender material reopen passed; exact-commit integration gate |
+| User viewport | On-demand actual runtime frames, separate native peek, Android PiP, in-app/split-screen fallback | Android compilation passed at earlier checkpoint; live PiP/resize/freshness tests; user input ownership and performance |
+| UI | Spaced runtime controls and OAuth panel, disabled state, draft navigation, save/resume feedback | Chrome studio gate passed at four sizes; device font-scaling and remaining viewport audit; complete diagnostics audit |
 
-Host-side tests passed for source lifecycle, runtime routing, shared artifacts, 10 MiB native roundtrip, actual Blender save and actual Godot headless output. Native X11 integration was not run in this host (display dependencies absent). No APK has been built.
+Host-side tests passed for source lifecycle, runtime routing, shared artifacts, 128 MiB native roundtrip, actual Blender packed PBR material save/reopen and actual Godot headless output. The earlier [native platform gate](https://github.com/Imlevion/Qpeo/actions/runs/52915200216) passed real X11 and ARM64/Bionic verification; exact-commit results must be checked separately. No APK has been built.

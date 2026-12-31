@@ -21,6 +21,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender proot mesa-utils
       - name: Native transport and actual display tests
+        env:
+          QPEO_NATIVE_STRESS: ${{ matrix.runner == 'ubuntu-24.04' && '1' || '0' }}
+          QPEO_NATIVE_PBR: ${{ matrix.runner == 'ubuntu-24.04' && '1' || '0' }}
         run: QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
       - name: ARM64 Linux PRoot compatibility (not Android)
         if: matrix.runner == 'ubuntu-24.04-arm'

@@ -357,10 +357,16 @@ def serve(root,port=38741,token=None,stop_on_stdin=False):
                 raw=self.rfile.read(size);nonce=self.headers.get("X-Qpeo-Nonce","");stamp=self.headers.get("X-Qpeo-Time","");proof=self.headers.get("X-Qpeo-Proof","")
                 if not re.fullmatch("[a-f0-9]{32}",nonce) or not re.fullmatch("[0-9]{1,12}",stamp) or abs(time.time()-int(stamp))>60 or not hmac.compare_digest(proof,hmac.new(token.encode(),(stamp+"."+nonce+".").encode()+raw,hashlib.sha256).hexdigest()):self.send_error(403);return
                 with auth_lock:
-                    now=time.time()
-                    for n,t in list(seen.items()):
-                        if now-t>120:seen.pop(n,None)
-                    if nonce in seen or len(seen)>=8192:self.send_error(403);return
+                    # Preserve the replay window for every authenticated chunk.
+                    # A single 128 MiB output and reuse takes >8192 requests.
+                    # Insertion-ordered expiry avoids scanning the entire cache
+                    # for each chunk, and the hard cap bounds memory.
+                    now=time.monotonic()
+                    while seen:
+                        oldest=next(iter(seen))
+                        if now-seen[oldest]<=120:break
+                        seen.pop(oldest)
+                    if nonce in seen or len(seen)>=65536:self.send_error(403);return
                     seen[nonce]=now
                 data=json.loads(raw);reply=runner.call(data)
             except Exception as e:
