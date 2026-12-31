@@ -59,7 +59,7 @@ class LocalRuntime(ExternalRuntime):
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
-                "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16}})
+                "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16,"native_input_mib":256,"native_input_mib_per_file":128,"native_output_mib_per_file":128,"native_output_mib_per_job":256}})
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
             if set(args)-{"query","offset","engine"} or not isinstance(args.get("query",""),str) or len(args.get("query",""))>80 or type(args.get("offset",0)) is not int or not 0<=args.get("offset",0)<=5000:raise ValueError("Invalid package query.")
@@ -98,7 +98,7 @@ class LocalRuntime(ExternalRuntime):
                 if engine=="native":request=self.native.request
                 extra={}
                 if assets:
-                    asset_temp,paths=self.assets.snapshot(assets);extra={"asset_root":asset_temp.name,"assets":paths}
+                    asset_temp,paths=self.assets.snapshot(assets,native=(engine=="native"));extra={"asset_root":asset_temp.name,"assets":paths}
                 if cancel.is_set():raise ValueError("Cancelled before execution.")
                 reply=request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
                 release=True
@@ -154,18 +154,35 @@ class RuntimeManager:
     def enabled(self):return self.active.enabled
     def status(self):
         return {**self.active.status(),"mode":("native" if self.local.native_enabled else "local") if self.active is self.local else "cloud",
-                "local_available":bool(self.local.configured()),"native_configured":bool(self.local.native and self.local.native.config()),"cloud_configured":bool(self.cloud.configured())}
+                "local_enabled":self.local.enabled,"native_enabled":self.local.native_enabled,"cloud_enabled":self.cloud.enabled,"local_available":bool(self.local.configured()),"native_configured":bool(self.local.native and self.local.native.config()),"cloud_configured":bool(self.cloud.configured())}
     def enable(self,value,mode="local"):
         if mode not in ("local","cloud","native"):raise ValueError("Invalid runtime mode.")
-        if not value:self.active.close();return
+        # Native is an additive capability of the local adapter, not a replacement
+        # for Python/JS/WebView. Cloud stays an explicit, exclusive selection.
+        if not value:
+            if mode=="native":
+                if not self.local.native_enabled:return
+                with self.local.lock:
+                    if self.local.status()["state"]=="pending":
+                        raise ValueError("Wait for or cancel the active runtime job before disabling native Linux.")
+                    if self.local.viewport.engine=="native":self.local.viewport.close()
+                    self.local.native.request({"op":"close","workspace":self.local.workspace})
+                    self.local.native_enabled=False
+                return
+            target=self.cloud if mode=="cloud" else self.local
+            target.close()
+            return
         target=self.local if mode in ("local","native") else self.cloud
         if mode=="native":
             if not self.local.native:raise ValueError("Native companion unavailable.")
             self.local.native.capabilities()
-        if target is self.local and self.local.native_enabled!=(mode=="native"):self.local.close()
-        if target is not self.active:self.active.close()
-        target.enable(True);self.active=target
-        if target is self.local:self.local.native_enabled=mode=="native"
+        if target is not self.active:
+            if self.active.status()["state"]=="pending":
+                raise ValueError("Wait for or cancel the active runtime job before switching compute.")
+            # Validate the new target before revoking the existing one.
+            target.enable(True);self.active.close();self.active=target
+        else:target.enable(True)
+        if mode=="native":self.local.native_enabled=True
     def close(self):self.local.close();self.cloud.close()
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())

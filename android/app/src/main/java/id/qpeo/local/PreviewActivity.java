@@ -2,6 +2,9 @@ package id.qpeo.local;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
+import android.util.Rational;
 import android.content.Intent;
 import android.graphics.*;
 import android.net.Uri;
@@ -28,6 +31,8 @@ public final class PreviewActivity extends Activity {
     private long nextAutoCapture=0;
     private WebView web;
     private FrameLayout stage;
+    private LinearLayout top,bottom;
+    private Button floating;
     private ImageView image;
     private Bitmap imported;
     private volatile String workspace=null,provider="";
@@ -54,14 +59,17 @@ public final class PreviewActivity extends Activity {
             if(Build.VERSION.SDK_INT>=35)v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
             return ins;
         });
-        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(4),dp(8),0);
+        top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(4),dp(8),0);
         top.addView(button("‹  Qpeo",this::finish),new LinearLayout.LayoutParams(-2,dp(48)));
         TextView title=new TextView(this);title.setText("Visual preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh);
         root.addView(top);
         runtimeFrame=button("Runtime / interactive viewport",this::showRuntimeFrame);
-        root.addView(runtimeFrame,new LinearLayout.LayoutParams(-1,dp(44)));
+        root.addView(runtimeFrame,new LinearLayout.LayoutParams(-1,dp(48)));
+        floating=button("Floating viewport",this::floatViewport);
+        floating.setVisibility(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
+        root.addView(floating,new LinearLayout.LayoutParams(-1,dp(48)));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");root.addView(status);
         stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
         web=new WebView(this);web.setBackgroundColor(0xffffffff);
@@ -106,7 +114,7 @@ public final class PreviewActivity extends Activity {
         stage.addView(web,new FrameLayout.LayoutParams(-1,-1));
         image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setVisibility(View.GONE);stage.addView(image,new FrameLayout.LayoutParams(-1,-1));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout bottom=new LinearLayout(this);bottom.setPadding(dp(8),dp(6),dp(8),dp(6));
+        bottom=new LinearLayout(this);bottom.setPadding(dp(8),dp(6),dp(8),dp(6));
         importImage=button("Import render",()->{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
             try{importedRevision=revision;startActivityForResult(i,PICK_RENDER);}catch(Exception ex){status.setText("No image picker available.");}
@@ -143,6 +151,7 @@ public final class PreviewActivity extends Activity {
     private void updateButtons(){
         share.setEnabled(workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
         if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
+        if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&liveMode&&!busy);
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
         if(autoShare!=null)autoShare.setEnabled(workspace!=null&&!importMode&&entry!=null);
     }
@@ -177,14 +186,33 @@ public final class PreviewActivity extends Activity {
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }
-                    if(runtimeMode&&liveMode&&!busy)showRuntimeFrame();
+                    if(runtimeMode&&!busy)showRuntimeFrame();
                     ui.postDelayed(this,1600);
                 });
-            }catch(Exception ex){ui.post(()->{polling=false;if(!stopped){workspace=null;loading=true;autoShare.setChecked(false);status.setText("Workspace closed. Return to Qpeo.");updateButtons();web.stopLoading();}});}
+            }catch(Exception ex){ui.post(()->{polling=false;if(!stopped){workspace=null;loading=true;autoShare.setChecked(false);status.setText("Workspace closed. Return to Qpeo.");releaseImport();updateButtons();web.stopLoading();if(isInPictureInPictureMode())finish();}});}
         });
     }};
     @Override protected void onResume(){super.onResume();stopped=false;if(web!=null)web.onResume();ui.removeCallbacks(poll);ui.post(poll);}
-    @Override protected void onPause(){stopped=true;autoShare.setChecked(false);ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onPause(){autoShare.setChecked(false);super.onPause();}
+    @Override protected void onStop(){stopped=true;ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onStop();}
+    private void floatViewport(){
+        if(!runtimeMode||!liveMode||workspace==null)return;
+        autoShare.setChecked(false);
+        try{
+            if(!enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9)).build()))
+                status.setText("Floating window unavailable. Use Android split-screen or stay in Preview.");
+        }catch(IllegalStateException|IllegalArgumentException e){
+            status.setText("Floating window unavailable. Use Android split-screen or stay in Preview.");
+        }
+    }
+    @Override public void onPictureInPictureModeChanged(boolean pip,Configuration configuration){
+        super.onPictureInPictureModeChanged(pip,configuration);
+        int visible=pip?View.GONE:View.VISIBLE;
+        top.setVisibility(visible);bottom.setVisibility(visible);runtimeFrame.setVisibility(visible);
+        floating.setVisibility(!pip&&getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
+        status.setVisibility(visible);autoShare.setVisibility(visible);autoShare.setChecked(false);
+        if(pip){stopped=false;ui.removeCallbacks(poll);ui.post(poll);}
+    }
     @Override protected void onDestroy(){stopped=true;ui.removeCallbacksAndMessages(null);io.shutdownNow();releaseImport();if(web!=null){stage.removeView(web);web.destroy();}super.onDestroy();}
     private void releaseImport(){image.setImageDrawable(null);if(imported!=null){imported.recycle();imported=null;}}
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -211,7 +239,7 @@ public final class PreviewActivity extends Activity {
     }
     private void showRuntimeFrame(){
         if(workspace==null||busy)return;
-        final String id=workspace;busy=true;updateButtons();autoShare.setChecked(false);
+        final String id=workspace;runtimeMode=true;busy=true;updateButtons();autoShare.setChecked(false);
         io.execute(()->{
             Bitmap bmp=null;boolean live=false;String description="No runtime frame yet. Ask the AI to open an interactive viewport or run a renderer.";
             try{
@@ -227,7 +255,7 @@ public final class PreviewActivity extends Activity {
                     releaseImport();imported=frame;runtimeMode=true;liveMode=isLive;importMode=true;loading=false;web.stopLoading();web.setVisibility(View.GONE);
                     image.setImageBitmap(frame);image.setVisibility(View.VISIBLE);
                 }
-                if(frame==null&&liveMode){liveMode=false;releaseImport();}
+                if(frame==null&&liveMode){liveMode=false;releaseImport();if(isInPictureInPictureMode())finish();}
                 status.setText(message);updateButtons();
             });
         });

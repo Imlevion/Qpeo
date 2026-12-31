@@ -23,7 +23,7 @@ The Android runtime extension packages an ARM64 Bionic PRoot executable and load
 
 A visual task can launch a private project X11 display. FFmpeg captures at a bounded 5 fps; the companion maintains the latest image/sequence and input support. Observations return actual pixels plus optional state, not a generated description. VirGL is requested on demand using the private vtest socket and selects the bridge only after an actual running GL context reports a VirGL renderer; otherwise software rendering continues with a fallback reason. The CI host uses software EGL, so bridge verification does not establish real GPU acceleration.
 
-The Android user's own floating view and cross-provider automatic engine routing are planned; the current user-facing preview and provider frames are distinct. No whole-phone screenshot capture is required.
+Unreleased source adds a user-side Picture-in-Picture view of the same runtime frame stream, independent from provider display. Native user peeks do not consume model observations. Android device behavior and automatic engine routing remain unverified or planned. No whole-phone screenshot capture is required.
 
 ## Tool contract overview
 
@@ -48,7 +48,7 @@ Actual catalog and schema are supplied by the current connector session; the AI 
 ## Boundaries and limits
 
 - One active workspace/provider connection at a time; changing project during review currently requires finishing/resetting.
-- Selected source and input snapshots are bounded. Existing source snapshots are limited to approximately 4 MiB; individual eligible binary inputs up to 16 MiB and 64 MiB total; declared generated output up to 8 MiB per file and 16 MiB per run/export. These are implementation limits to improve, not performance goals.
+- Selected source and input snapshots are bounded. Existing source snapshots are limited to approximately 4 MiB; individual eligible binary inputs up to 16 MiB and 64 MiB total; declared WASM/WebView generated output up to 8 MiB per file and 16 MiB per run/export. Unreleased native adapters use bounded 48 KiB chunks for up to 128 MiB per asset/output and 256 MiB per transfer, with disk checks and checksum verification. These are implementation limits to improve, not performance goals.
 - Native package availability is ABI/OS/driver dependent; no guarantee of all desktop libraries. The optional external runner is never an automatic fallback.
 - User data, model inference and control traffic are separate from local compute. The relay requires internet and depends on its own availability.
 - Security design: explicit project scoping, authenticated pairing, bounded operations, checksum verification, user-approved saves. Native code is trusted in a separate UID, not safe to run from an untrusted source.

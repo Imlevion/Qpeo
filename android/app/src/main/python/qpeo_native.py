@@ -1,5 +1,5 @@
 """Loopback-only authenticated transport to an explicitly trusted local companion."""
-import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time
+import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time,shutil
 from pathlib import Path
 from qpeo_artifacts import valid_name
 
@@ -49,8 +49,15 @@ class NativeBridge:
             for f in files:put(f["path"],base64.b64decode(f["data"],validate=True),f["sha256"])
             for name in assets:
                 p=Path(asset_root)/name
-                if p.resolve()!=p or not p.is_file() or p.stat().st_size>16*1024*1024:raise ValueError("Invalid asset snapshot.")
-                b=p.read_bytes();put(name,b,hashlib.sha256(b).hexdigest())
+                if p.resolve()!=p or not p.is_file() or not 0<p.stat().st_size<=128*1024*1024:raise ValueError("Invalid asset snapshot.")
+                size=p.stat().st_size
+                with p.open("rb") as f:sha=hashlib.file_digest(f,"sha256").hexdigest()
+                with p.open("rb") as f:
+                    for offset in range(0,size,CHUNK):
+                        chunk=f.read(min(CHUNK,size-offset))
+                        if len(chunk)!=min(CHUNK,size-offset):raise ValueError("Asset snapshot changed.")
+                        r=self.send("put",**scope,path=name,size=size,sha256=sha,offset=offset,data=base64.b64encode(chunk).decode())
+                        if r.get("offset")!=offset+len(chunk):raise ValueError("Input transfer failed.")
         except BaseException:
             try:self.send("release",**scope)
             except Exception:pass
@@ -63,13 +70,19 @@ class NativeBridge:
             rows=[];total=0;names=set()
             for index,row in enumerate(manifest):
                 name,size,h=row.get("name"),row.get("bytes"),row.get("sha256")
-                if not valid_name(name) or name in names or type(size) is not int or not 0<size<=8*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
+                if not valid_name(name) or name in names or type(size) is not int or not 0<size<=128*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
                 total+=size;names.add(name)
-                if total>16*1024*1024:raise ValueError("Output budget exceeded.")
+                if total>256*1024*1024 or shutil.disk_usage(temp.name).free<size+64*1024*1024:raise ValueError("Output storage budget exceeded.")
                 path=Path(temp.name)/("part-"+str(index));digest=hashlib.sha256()
                 with path.open("xb") as f:
                     for offset in range(0,size,CHUNK):
-                        result=self.send("read",workspace=workspace,job=job,name=name,offset=offset)
+                        for attempt in range(3):
+                            try:
+                                result=self.send("read",workspace=workspace,job=job,name=name,offset=offset)
+                                break
+                            except ValueError as exc:
+                                if str(exc)!="Local companion offline; start it on this phone." or attempt==2:raise
+                                time.sleep(.2*(attempt+1))
                         data=base64.b64decode(result["data"],validate=True)
                         if len(data)!=min(CHUNK,size-offset):raise ValueError("Native artifact chunk mismatch.")
                         f.write(data);digest.update(data)
@@ -124,7 +137,7 @@ class NativeVisual:
             return {"phase":"closed"}
         if not self.job:raise ValueError("Native viewport closed.")
         scope={"workspace":workspace,"job":self.job}
-        if op=="observe":return self.bridge.send("observe",**scope)
+        if op in ("observe","peek"):return self.bridge.send(op,**scope)
         if op=="status":return self.bridge.send("status",**scope)
         if op=="input":return self.bridge.send("input",**scope,**{k:v for k,v in a.items() if k!="revision"})
         if op=="export":

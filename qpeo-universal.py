@@ -2211,6 +2211,7 @@ class LocalPanel:
             try:remote_project_root(path)
             except (Fail,OSError):selectable=False
         return {'path':str(path),'label':label,'parent':str(path.parent) if path!=anchor else None,'roots':roots,'items':page,'next_offset':offset+len(page) if offset+len(page)<total else None,'selectable':bool(selectable)}
+    def new_workspace_temp(self):return tempfile.TemporaryDirectory(prefix='qpeo-panel-')
     def prepare(self,a):
         if self.phase!='idle':fail('Finish the current project first')
         mode=a.get('mode');scope=integer(a.get('scope',64),1,512);readonly=a.get('readonly',False);share=a.get('share',[])
@@ -2231,7 +2232,7 @@ class LocalPanel:
             if not root.is_absolute():root=Path.home()/root
             root=remote_project_root(root)
         else:fail('Pilih jenis folder')
-        self.temp=tempfile.TemporaryDirectory(prefix='qpeo-panel-')
+        self.temp=self.new_workspace_temp()
         try:
             selected=share or chat_share(root,scope)
             self.project=RemoteProject(Engine(root,BASE,False),selected,Path(self.temp.name),not readonly,scope)

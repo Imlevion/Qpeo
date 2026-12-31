@@ -226,7 +226,7 @@ def make_panel(runtime):
         def __init__(self):
             super().__init__()
             self.bridge=None
-            self.external_rows=[];self.task="";self.recent_cache=[]
+            self.external_rows=[];self.task="";self.recent_cache=[];self.reconnect_available=False
             def probe(url,method,token,body):
                 from java import jclass
                 result=json.loads(str(jclass("id.qpeo.local.PublicProbe").request(url,method,token or "",body or "")))
@@ -246,7 +246,7 @@ def make_panel(runtime):
             tmp.write_text(json.dumps(self.prefs));tmp.replace(path)
         def status(self):
             d=super().status()
-            d["device"]=device();d["prefs"]=self.prefs
+            d["device"]=device();d["prefs"]=self.prefs;d["reconnect_available"]=self.reconnect_available and self.phase=="review"
             d["hub"]=self.hub.status(self.selected_provider)
             d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"native_configured":bool(native_config()),"mode":"local","enabled":False,"state":"idle"}
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
@@ -257,9 +257,21 @@ def make_panel(runtime):
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
                     "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
+            if self.phase=="idle":
+                from qpeo_drafts import Draft
+                drafts=Draft.list(runtime.BASE/"workspace-drafts")
+                for row in drafts:
+                    row["name"]="Resume draft · "+_links.get(row["path"],{}).get("label",row["name"])
+                d["recent"]=drafts+[r for r in d["recent"] if r["path"] not in {x["path"] for x in drafts}]
             for row in d.get("recent",[]):
-                if row["path"] in _links:row["name"]=_links[row["path"]]["label"]
+                if row["path"] in _links and not row.get("draft"):row["name"]=_links[row["path"]]["label"]
             return d
+        def new_workspace_temp(self):
+            from qpeo_drafts import Draft
+            return Draft(runtime.BASE/"workspace-drafts")
+        def checkpoint(self):
+            if self.project and self.temp and hasattr(self.temp,"write"):
+                self.temp.write(self.project,self.task)
         def prepare(self,a):
             if self.phase!="idle":raise runtime.Fail("Selesaikan proyek dahulu")
             stats=device()
@@ -270,6 +282,9 @@ def make_panel(runtime):
             mode=a.get("mode")
             raw=a.get("path") if mode=="existing" else a.get("parent")
             given=Path(str(raw or "~/Projects")).expanduser().resolve()
+            from qpeo_drafts import Draft
+            if mode=="existing" and any(x["path"]==str(given) for x in Draft.list(runtime.BASE/"workspace-drafts")):
+                raise runtime.Fail("A saved draft exists for this folder. Resume it from Recent projects.")
             link=_links.get(str(given)) if mode=="existing" else None
             for path in _links:
                 if given.is_relative_to(Path(path)) and not link:raise runtime.Fail("Pilih folder HP melalui pemilih Android, bukan subfolder salinan")
@@ -284,8 +299,12 @@ def make_panel(runtime):
                     raise runtime.Fail("Folder HP tidak dapat dibaca: "+str(ex)[:150]) from ex
             super().prepare(a)
             self.task=""
-            self.previous_provider=None
+            self.reconnect_available=False
+            self.previous_provider=None;self.restored_draft=False
             self.project.workspace_id=__import__("secrets").token_hex(8)
+            self.configure_project()
+            self.checkpoint()
+        def configure_project(self):
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
@@ -298,17 +317,27 @@ def make_panel(runtime):
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
+            project=self.project
+            original_run=project.run
+            def journaled_run(packet):
+                before=project.preview_revision
+                result=original_run(packet)
+                if project.preview_revision!=before:self.checkpoint()
+                return result
+            project.run=journaled_run
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
             self.hub.target=self.selected_provider
-            self.hub.start()
-            self.stop_event=threading.Event();self.phase="connecting";self.notice=""
+            self.stop_event=threading.Event();self.phase="connecting";self.notice="";self.reconnect_available=False
             project=self.project;provider=self.selected_provider;stop=self.stop_event
             def work():
                 attached=False
                 try:
                     until=__import__("time").monotonic()+240
+                    if not self.hub.ready and self.hub.thread and self.hub.thread.is_alive() and self.hub.error:
+                        self.hub.thread.join(timeout=25)
+                    if not stop.is_set():self.hub.start()
                     while not stop.is_set() and not self.hub.ready:
                         if self.hub.error:raise runtime.Fail(self.hub.error)
                         if __import__("time").monotonic()>until:raise runtime.Fail("Koneksi belum siap")
@@ -323,37 +352,119 @@ def make_panel(runtime):
                 except Exception as ex:
                     with self.lock:self.notice="Koneksi berhenti: "+str(ex)[:160]
                 finally:
-                    if attached:self.hub.detach()
+                    # A lost relay is not an owner request to terminate compute.
+                    # Keep in-process job IDs, staged source and artifacts available
+                    # for an explicit reconnect. Expiry or Stop still revoke them.
+                    interrupted=not stop.is_set() and not self.hub.ready
+                    if attached:self.hub.detach(preserve_runtime=interrupted)
+                    if not interrupted:project.runtime_bridge.close()
                     project.session.stop()
                     with self.lock:
+                        self.reconnect_available=interrupted
                         self.endpoint=None;self.key=None
+                        if interrupted:self.notice="Connection interrupted. Staged work retained; reconnect to resume, or stop and review."
                         try:self.changes=project.changed();self.phase="review"
                         except Exception as ex:self.notice="Tinjauan gagal: "+str(ex)[:120];self.result={"error":self.notice};self.phase="complete"
             self.thread=threading.Thread(target=work,daemon=True,name="qpeo-project-session");self.thread.start()
         def close(self):
-            super().close();self.hub.close()
+            # Preserve a durable local draft when the service ends; an explicit
+            # discard/reset deletes it instead. Remote grants are never persisted.
+            self.stop_preview()
+            if self.stop_event:self.stop_event.set()
+            if self.thread and self.thread.is_alive():self.thread.join(timeout=18)
+            if self.project and hasattr(self.project,"runtime_bridge"):
+                self.project.runtime_bridge.close()
+                self.checkpoint()
+            self.hub.close()
         def action(self,a):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
-                if name=="discard" and self.project and hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
+                if name=="restore_draft":
+                    if self.phase!="idle":raise runtime.Fail("Finish or suspend the current project first.")
+                    from qpeo_drafts import Draft,restore
+                    if not isinstance(a.get("draft"),str):raise runtime.Fail("Select a saved draft.")
+                    draft=Draft(runtime.BASE/"workspace-drafts",a["draft"])
+                    folder,project,task=restore(runtime,draft)
+                    link=_links.get(str(folder))
+                    if link and link.get("recovery"):raise runtime.Fail("Resolve the incomplete folder save before resuming.")
+                    bridge=_factory(link["uri"]) if link else None
+                    self.temp=draft;self.folder=folder;self.project=project;self.task=task;self.bridge=bridge
+                    self.external_rows=[];self.reconnect_available=False;self.previous_provider=None;self.restored_draft=True
+                    try:
+                        self.configure_project();self.changes=project.changed();self.phase="review"
+                        self.reconnect_available=True
+                        self.notice="Draft restored. Runtime consent and connection must be renewed before execution."
+                    except BaseException:
+                        self.temp=None;self.folder=None;self.project=None;self.bridge=None;self.phase="idle"
+                        raise
+                    return self.status()
+                if name=="suspend":
+                    if self.phase not in ("prepared","review") or not self.project:
+                        raise runtime.Fail("Stop access and review before suspending.")
+                    if self.thread and self.thread.is_alive():raise runtime.Fail("Wait for connection cleanup.")
+                    if self.project.runtime_bridge.status()["state"]=="pending":
+                        raise runtime.Fail("Reconnect to finish or cancel the pending job before suspending.")
+                    self.project.runtime_bridge.close();self.checkpoint()
+                    # clear without deleting the durable staging directory
+                    self.temp=None;self.clear();self.reconnect_available=False
+                    return self.status()
+                if name=="resume":
+                    if self.phase!="review" or not self.reconnect_available or not self.project:
+                        raise runtime.Fail("No interrupted project to reconnect.")
+                    self.phase="prepared"
+                    if getattr(self,"restored_draft",False):
+                        self.restored_draft=False;self.reconnect_available=False
+                        return self.status()
+                    try:self.start()
+                    except Exception:
+                        self.phase="review";self.reconnect_available=True
+                        raise
+                    return self.status()
+                if name in ("discard","reset","apply","exit") and self.project and hasattr(self.project,"runtime_bridge"):
+                    if name in ("discard","reset") and self.phase not in ("prepared","review","complete","idle"):
+                        raise runtime.Fail("Stop access before closing the project.")
+                    if name=="apply" and self.phase=="review":
+                        if self.project.runtime_bridge.status()["state"]=="pending":
+                            raise runtime.Fail("Reconnect to inspect the pending job, or discard the project.")
+                    elif name in ("discard","reset","exit"):
+                        self.project.runtime_bridge.close()
+                        self.reconnect_available=False
                 if name=="start":
                     if self.phase!="prepared":raise runtime.Fail("Choose a project first")
                     task=a.get("task","")
                     if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Task must be at most 2400 characters")
                     self.task=task.strip()
-                if name in ("artifact_save","artifact_discard"):
+                    self.checkpoint()
+                if name in ("artifact_save","artifact_discard","artifact_save_all"):
                     if self.phase not in ("active","review") or not self.project or not hasattr(self.project,"artifacts") or not self.project.write_enabled or a.get("confirm") is not True:raise runtime.Fail("Confirm this local artifact action in an active or reviewed writable project.")
+                    if name=="artifact_save_all":
+                        count=0
+                        with self.hub.lock:
+                            for artifact in self.project.artifacts.pending():
+                                try:self.project.artifacts.save(artifact["path"],self.folder,self.bridge);count+=1
+                                except Exception as ex:
+                                    self.notice=f"{count} file(s) saved; {artifact['path']} could not be saved: "+str(ex)[:120]
+                                    return self.status()
+                        self.notice=f"{count} generated file(s) saved and verified."
+                        return self.status()
                     path=a.get("path")
                     if not isinstance(path,str):raise runtime.Fail("Invalid artifact path.")
                     try:
                         with self.hub.lock:
-                            if name=="artifact_save":self.project.artifacts.save(path,self.folder,self.bridge)
-                            else:self.project.artifacts.discard(path)
+                            if name=="artifact_save":
+                                self.project.artifacts.save(path,self.folder,self.bridge)
+                                self.notice="Saved and verified: "+path
+                            else:
+                                self.project.artifacts.discard(path)
+                                self.notice="Discarded staged output: "+path
                     except Exception as ex:raise runtime.Fail("Artifact action failed: "+str(ex)[:140]) from None
                     return self.status()
                 if name=="apply" and self.project and hasattr(self.project,"artifacts") and self.project.artifacts.pending():
                     raise runtime.Fail("Save or discard pending generated artifacts before finalizing the project.")
+                if name=="apply" and self.phase=="review" and self.project:
+                    self.project.runtime_bridge.close()
+                    self.reconnect_available=False
                 if name=="runtime_enable":
                     if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
                     if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
@@ -585,7 +696,7 @@ def visual_runtime_frame(expected):
         with bridge.lock:
             if bridge.enabled and bridge.active is bridge.local and bridge.local.viewport.revision is not None:
                 try:
-                    frame=bridge.local.viewport.operation("viewport_observe",{})
+                    frame=bridge.local.viewport.operation("viewport_observe",{},local_viewer=True)
                     if len(frame["content"])==2:
                         meta=json.loads(frame["content"][0]["text"])
                         return json.dumps({"data":frame["content"][1]["data"],"live":True,"sequence":meta.get("sequence",0),"stale":False,"path":meta.get("entry","viewport")})

@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
                 }
                 clipboard.setPrimaryClip(clip);
                 String url="claude".equals(provider)?"https://claude.ai/new":"chatgpt".equals(provider)?"https://chatgpt.com/":"gemini".equals(provider)?"https://gemini.google.com/app":null;
-                Toast.makeText(this,"Project prompt copied. Paste in a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
+                Toast.makeText(this,"Project prompt copied. Paste in your existing or a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
                 if(url!=null) startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
             }catch(ActivityNotFoundException ex){Toast.makeText(this,"Prompt copied. Open your AI app manually.",Toast.LENGTH_LONG).show();}
             catch(Exception ex){Toast.makeText(this,"Activate your project before opening AI.",Toast.LENGTH_LONG).show();}
@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){return false;}
     }
     private void openManagedRuntime(){
-        if(!managedRuntimeTrusted()){Toast.makeText(this,"Qpeo Runtime extension missing or signature mismatch. No APK release yet.",Toast.LENGTH_LONG).show();return;}
+        if(!managedRuntimeTrusted()){Toast.makeText(this,"Qpeo Runtime extension missing or signature mismatch. Install the matching Qpeo Runtime extension.",Toast.LENGTH_LONG).show();return;}
         Intent i=new Intent().setClassName("id.qpeo.runtime","id.qpeo.runtime.SetupActivity");
         try{startActivityForResult(i,MANAGED_RUNTIME);}
         catch(Exception e){Toast.makeText(this,"Could not open trusted runtime extension.",Toast.LENGTH_LONG).show();}
@@ -282,9 +282,9 @@ public class MainActivity extends Activity {
         try { startActivityForResult(i,PICK_FOLDER); }
         catch(ActivityNotFoundException ex){Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
     }
-    @Override protected void onResume() { super.onResume(); view.onResume(); view.resumeTimers(); ui.removeCallbacks(refresh); ui.post(refresh); }
-    @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); view.pauseTimers(); super.onPause(); }
-    @Override protected void onDestroy() { ui.removeCallbacks(refresh); view.destroy(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); view.onResume(); if(loaded!=null)view.evaluateJavascript("refresh()",null); ui.removeCallbacks(refresh); ui.post(refresh); }
+    @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); super.onPause(); }
+    @Override protected void onDestroy() { ui.removeCallbacks(refresh); ui.removeCallbacks(openingTimeout); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
         if(request==MANAGED_RUNTIME){

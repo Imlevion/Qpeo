@@ -5,9 +5,10 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
 CHUNK=48*1024
-MAX_INPUT=68*1024*1024
-MAX_FILE=16*1024*1024
-MAX_OUTPUT=8*1024*1024
+MAX_INPUT=260*1024*1024
+MAX_FILE=128*1024*1024
+MAX_OUTPUT=128*1024*1024
+MAX_OUTPUT_TOTAL=256*1024*1024
 ID=re.compile(r"[0-9a-f]{16,32}")
 def validate_path(path):
     if not isinstance(path,str) or not 1<=len(path)<=240 or "\\" in path or any(not p or p.startswith(".") or not p.isprintable() or re.search(r"(?i)(credential|secret|password|token|private[_-]?key)",p) for p in path.split("/")):raise ValueError("Invalid path")
@@ -97,11 +98,23 @@ class Session:
         if not isinstance(names,list) or len(names)>8 or len(set(names))!=len(names):raise ValueError("Invalid output list")
         out={};total=0
         for name in names:
-            data=bounded_file(self.outputs,name,MAX_OUTPUT);total+=len(data)
-            if total>16*1024*1024:raise ValueError("Output budget exceeded")
-            out[name]=data
+            candidate=self.outputs/validate_path(name)
+            if candidate.resolve()!=candidate or not candidate.is_relative_to(self.outputs):raise ValueError("Linked output forbidden")
+            fd=os.open(candidate,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,"rb") as f:
+                st=os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or not 0<st.st_size<=MAX_OUTPUT:raise ValueError("Invalid output file")
+                total+=st.st_size
+                if total>MAX_OUTPUT_TOTAL:raise ValueError("Output budget exceeded")
+                h=hashlib.sha256();count=0
+                while block:=f.read(65536):
+                    count+=len(block)
+                    if count>st.st_size:raise ValueError("Output changed while hashing")
+                    h.update(block)
+                if count!=st.st_size:raise ValueError("Output changed while hashing")
+                out[name]=(candidate,st.st_size,h.hexdigest())
         self.export=out
-        return [{"name":n,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()} for n,b in out.items()]
+        return [{"name":n,"bytes":v[1],"sha256":v[2]} for n,v in out.items()]
     def render_frame(self):
         if not getattr(self,"frame_name",None):return None
         try:
@@ -201,12 +214,13 @@ class Session:
             finally:
                 with self.frame_cv:self.frame_cv.notify_all()
         threading.Thread(target=read_frames,daemon=True,name="qpeo-native-capture").start()
-    def frame(self):
+    def frame(self,peek=False):
         if not self.display or self.display.poll() is not None or self.capture.poll() is not None:raise ValueError("Display capture closed")
         with self.frame_cv:
-            self.frame_cv.wait_for(lambda:self.latest and self.latest[0]>self.last_delivered or self.capture.poll() is not None,timeout=5)
+            if not peek:self.frame_cv.wait_for(lambda:self.latest and self.latest[0]>self.last_delivered or self.capture.poll() is not None,timeout=5)
             if not self.latest:raise ValueError("Display has not produced a frame")
-            seq,stamp,frame=self.latest;self.last_delivered=seq
+            seq,stamp,frame=self.latest
+            if not peek:self.last_delivered=seq
         state={}
         try:
             state=json.loads(bounded_file(self.root,"visual-state.json",8192))
@@ -244,7 +258,7 @@ class Runner:
         with self.lock:
             now=time.monotonic()
             for k,s in list(self.sessions.items()):
-                if (s.deadline and now>s.deadline+30) or now-s.last>300:
+                if (s.deadline and now>s.deadline+30 and s.result is None) or now-s.last>300:
                     s.close();del self.sessions[k]
     def call(self,a):
         op=a.get("op")
@@ -284,7 +298,7 @@ class Runner:
                 if len(data)>CHUNK or offset<0 or offset+len(data)>size or (not data and size):raise ValueError("Invalid chunk")
                 p=s.project/name
                 if name not in s.files:
-                    if offset or s.total+size>MAX_INPUT or len(s.files)>=1128:raise ValueError("Input limit")
+                    if offset or s.total+size>MAX_INPUT or len(s.files)>=1128 or shutil.disk_usage(s.root).free<size+64*1024*1024:raise ValueError("Input limit")
                     p.parent.mkdir(parents=True,exist_ok=True);s.files[name]={"size":size,"sha":sha,"offset":0,"done":False};s.total+=size
                 r=s.files[name]
                 if r["done"] or (r["size"],r["sha"],r["offset"])!=(size,sha,offset):raise ValueError("Input ordering")
@@ -315,13 +329,20 @@ class Runner:
                     if frame:s.result["frame"]=frame
                 return s.result
             if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence,"graphics":getattr(s,"graphics",None)}
-            if op=="observe":return s.frame()
+            if op in ("observe","peek"):return s.frame(peek=op=="peek")
             if op=="input":return s.input(a)
             if op=="export":return {"artifacts":s.result_files(a.get("outputs"))}
             if op=="read":
-                data=s.export.get(a.get("name"));offset=a.get("offset")
-                if data is None or type(offset) is not int or not 0<=offset<len(data):raise ValueError("Unknown output chunk")
-                return {"data":base64.b64encode(data[offset:offset+CHUNK]).decode()}
+                record=s.export.get(a.get("name"));offset=a.get("offset")
+                if record is None or type(offset) is not int or not 0<=offset<record[1]:raise ValueError("Unknown output chunk")
+                path,size,_=record
+                if path.resolve()!=path:raise ValueError("Output path changed")
+                fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                with os.fdopen(fd,"rb") as f:
+                    st=os.fstat(f.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size!=size:raise ValueError("Output changed")
+                    f.seek(offset);data=f.read(min(CHUNK,size-offset))
+                return {"data":base64.b64encode(data).decode()}
             raise ValueError("Unknown operation")
 
 def serve(root,port=38741,token=None,stop_on_stdin=False):

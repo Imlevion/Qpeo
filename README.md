@@ -18,7 +18,7 @@ The goal is a general-purpose creation and development platform: software, websi
 | Native integration CI | [6/6 passed](https://github.com/Imlevion/Qpeo/actions/runs/52823024199) | Tested candidate code |
 | Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52823736075) | Verified signing input |
 
-The default branch now contains the current candidate source and documentation. The exact tested revision remains on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This is not a new APK release. Signed app/runtime packages and the verified rootfs were supplied to the owner separately; no signing secrets or private projects are stored in Git.
+The default branch contains unreleased workflow-first development source on top of the current 0.28 release candidate. The rows above refer to the previous distributed builds, not this new revision. The exact tested revision remains on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This is not a new APK release. Signed app/runtime packages and the verified rootfs were supplied to the owner separately; no signing secrets or private projects are stored in Git.
 
 ## Why Qpeo?
 
@@ -64,7 +64,7 @@ The MCP gateway is the AI-facing protocol, not the execution engine. Blender, Go
 | Managed Linux | Phone, Debian ARM64 through PRoot | Native packages, Bash, Python, Blender, compatible engines and CLI tools |
 | External runner (optional) | User-configured service | Tasks the owner explicitly chooses to run off-device |
 
-Native and WASM modes are currently mutually exclusive per workspace; simultaneous engine availability and automatic routing are planned. Installing packages may require internet, and AI inference and connector traffic may use the provider's infrastructure. Local execution itself does not consume a cloud runner's CPU quota.
+In unreleased workflow development, native Linux is additive to WASM/JavaScript/WebView; AI selects the engine explicitly per task. Optional cloud remains an exclusive, explicit opt-in. Installing packages may require internet, and AI inference and connector traffic may use the provider's infrastructure. Local execution itself does not consume a cloud runner's CPU quota.
 
 Managed Linux includes an on-demand X11 display, FFmpeg capture, scoped input and a measured VirGL graphics bridge with software fallback. The local producer captures continuously when opened; the provider receives requested image/state blocks, not an unlimited continuous video feed. GPU acceleration and application compatibility are device-dependent.
 
@@ -122,7 +122,7 @@ The highest priority is **fast, reliable workflow**, not adding unnecessary laye
 - Larger project assets and outputs, clear save states and less manual file shuttling.
 - UI spacing, navigation, onboarding and accessible diagnostics.
 
-These are planned improvements, not shipped features. See the [detailed roadmap and known limitations](docs/roadmap.md).
+The development source now implements initial steps for each of these areas; it is not yet a shipped APK. Full verification and outstanding limitations are tracked in the roadmap. See the [detailed roadmap and known limitations](docs/roadmap.md).
 
 ## Scope and safety
 

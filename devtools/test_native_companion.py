@@ -73,6 +73,15 @@ with tempfile.TemporaryDirectory() as tmp:
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
         assert r["exit_code"]==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
+        # Exercise actual binary transfer beyond the previous 8 MiB output cap.
+        r=wait(call("runtime_run",engine="native",script='dd if=/dev/zero of="$QPEO_OUTPUT_DIR/large.bin" bs=1M count=10 status=none',outputs=["large.bin"]))
+        assert r["exit_code"]==0,r
+        large,meta=vault.get("artifacts/large.bin")
+        assert large.stat().st_size==10*1024*1024
+        r=wait(call("runtime_run",engine="native",script='cp artifacts/large.bin "$QPEO_OUTPUT_DIR/large-copy.bin"',assets=["artifacts/large.bin"],outputs=["large-copy.bin"]))
+        assert r["exit_code"]==0,r
+        assert vault.get("artifacts/large-copy.bin")[1]["sha256"]==meta["sha256"]
+        print("Native 10 MiB binary output, input reuse, checksum: PASS",flush=True)
         r=wait(call("runtime_run",engine="native",script="printf '#!/bin/sh\\nprintf persistent\\n' > \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\"; chmod 700 \"$QPEO_PACKAGE_DIR/bin/qpeo-probe\""))
         assert r["exit_code"]==0,r
         r=wait(call("runtime_run",engine="native",script="qpeo-probe"))

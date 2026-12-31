@@ -49,6 +49,8 @@ jobs:
           /usr/bin/python3 devtools/test_local_runtime.py
           /usr/bin/python3 devtools/test_live_viewport.py
           /usr/bin/python3 devtools/test_artifact_exchange.py
+          /usr/bin/python3 devtools/test_workflow_continuity.py
+          /usr/bin/python3 devtools/test_android_adapter.py
   android-compile-only:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

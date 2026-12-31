@@ -44,3 +44,9 @@ This establishes a useful real-device feasibility milestone, not a universal ben
 ## Acceptance criteria for future changes
 
 Preserve the full runtime integration gate, verify real outputs rather than mock-only results, test workspace state transitions and long-running background/resume, and explicitly label provider-specific and device-dependent behavior. See [roadmap](roadmap.md).
+
+## Unreleased workflow source verification
+
+Local development checks, not a new Android release: offline engine checks, Android adapter fixtures, connection hub fixtures, local runtime routing, live viewport contract, artifact exchange, workflow continuity (relay reconnect, review/reset, durable draft suspend/restore), and native companion HTTP transfer. A 10 MiB binary output was transferred, reused as an input, and compared by SHA-256. Actual installed Blender generated a .blend file and Godot produced a headless artifact. JavaScript syntax was checked for both languages.
+
+Native X11 display checks could not run on this host because Xvfb/xdotool/xauth were unavailable; studio browser tests also lacked Chrome. Android/PiP and the exact-commit native platform gate are still required. Do not package or sign an APK until all required work is complete.

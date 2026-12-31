@@ -14,7 +14,7 @@ import java.util.*;
 /** Exactly one user-granted local document tree; no broad storage access. */
 public final class SafFolder {
     private final ContentResolver resolver;
-    private final File cache;
+    private final File cache, drafts;
     private final Uri tree;
     private final String root;
     private static final String[] COLS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE};
@@ -24,7 +24,7 @@ public final class SafFolder {
                 !DocumentsContract.isTreeUri(tree)) throw new IllegalArgumentException("Pilih folder penyimpanan lokal HP");
         root=DocumentsContract.getTreeDocumentId(tree);
         if(root.endsWith(":")||root.matches("(?i)^[^:]+:Android(?:/.*)?$")) throw new IllegalArgumentException("Pilih folder proyek tertentu, bukan root atau folder Android");
-        resolver=context.getContentResolver();cache=context.getCacheDir();
+        resolver=context.getContentResolver();cache=context.getCacheDir();drafts=new File(context.getFilesDir(),"home/.qpeo-local/workspace-drafts");
         boolean granted=false;
         for(UriPermission p:resolver.getPersistedUriPermissions())
             if(p.getUri().equals(tree)&&p.isReadPermission()&&p.isWritePermission()) granted=true;
@@ -101,7 +101,7 @@ public final class SafFolder {
     }
     /** Copy a specifically selected project asset into Qpeo's private ephemeral viewport cache. */
     public void copyAsset(String path,String output,int limit)throws Exception{
-        if(limit<1||limit>16*1024*1024)throw new IOException("Invalid asset limit");
+        if(limit<1||limit>128*1024*1024)throw new IOException("Invalid asset limit");
         File dest=new File(output).getCanonicalFile(),cacheDir=cache.getCanonicalFile();
         String prefix=cacheDir.getPath()+File.separator+"qpeo-viewport-assets-";
         if(!dest.getPath().startsWith(prefix)||dest.exists()||!dest.getParentFile().isDirectory())throw new IOException("Invalid asset destination");
@@ -114,9 +114,9 @@ public final class SafFolder {
     }
     /** Local UI-approved create-only artifact commit. Source is from the project's private vault. */
     public void writeArtifact(String path,String source,String expectedHash,int size)throws Exception{
-        if(!path.startsWith("artifacts/")||size<1||size>8*1024*1024||!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid artifact");
+        if(!path.startsWith("artifacts/")||size<1||size>128*1024*1024||!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid artifact");
         File src=new File(source).getCanonicalFile();String prefix=cache.getCanonicalPath()+File.separator+"qpeo-panel-";
-        if(!src.getPath().startsWith(prefix)||!src.getPath().contains(File.separator+"artifact-vault"+File.separator)||!src.isFile()||src.length()!=size||!RuntimeArtifactIO.hash(src).equals(expectedHash))throw new IOException("Artifact changed");
+        if(!(src.getPath().startsWith(prefix)||src.getPath().startsWith(drafts.getCanonicalPath()+File.separator))||!src.getPath().contains(File.separator+"artifact-vault"+File.separator)||!src.isFile()||src.length()!=size||!RuntimeArtifactIO.hash(src).equals(expectedHash))throw new IOException("Artifact changed");
         if(file(path)!=null)throw new IOException("Artifact destination already exists; no overwrite");
         int cut=path.lastIndexOf('/');String id=directory(path.substring(0,cut),true),name=path.substring(cut+1);
         if(child(id,name)!=null)throw new IOException("Destination already exists");

@@ -208,7 +208,7 @@ class Hub:
         finally:
             with self.lock:
                 self.ready=False;self.origin=None;self.public_host=None
-                self.detach()
+                self.detach(preserve_runtime=not self.stop_event.is_set())
             # Never wait on the HTTP worker while holding the request lock.
             if self.http:
                 if self.http_thread and self.http_thread.is_alive():self.http.shutdown()
@@ -240,11 +240,11 @@ class Hub:
             self.project.refresh()
             self.backend=replacement;self.provider=provider
             old.close()
-    def detach(self):
+    def detach(self,preserve_runtime=False):
         with self.lock:
             if self.project:
                 self.project.session.stop()
-                if hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
+                if not preserve_runtime and hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
             old=self.backend;self.backend=None;self.project=None;self.provider=None
             if old:old.close()
     def resource(self,p):return self.origin+ROUTES[p]

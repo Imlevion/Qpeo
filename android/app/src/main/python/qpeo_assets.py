@@ -8,6 +8,8 @@ SKIP={".git","node_modules","__pycache__","venv","dist","build","vendor","site-p
 MAX_ASSET=16*1024*1024
 MAX_TOTAL=64*1024*1024
 MAX_COUNT=128
+NATIVE_ASSET=128*1024*1024
+NATIVE_TOTAL=256*1024*1024
 
 def safe_part(x):return bool(x and x.isprintable() and not x.startswith(".") and x not in SKIP and "/" not in x and "\\" not in x and not re.search(r"(?i)(credential|secret|password|token|private[_-]?key|auth\.json)",x))
 def valid_asset(p):
@@ -16,7 +18,7 @@ def valid_asset(p):
 class AssetResolver:
     def __init__(self,root,bridge=None,cache=None,vault=None):
         self.root=Path(root).resolve();self.bridge=bridge;self.cache=cache;self.vault=vault
-    def _inventory(self):
+    def _inventory(self,limit=MAX_ASSET):
         rows=[];count=0;truncated=False
         stack=[("",0)]
         while stack:
@@ -42,20 +44,26 @@ class AssetResolver:
                 if len(p)>240:continue
                 if item["dir"]:stack.append((p,depth+1));continue
                 size=item["size"]
-                if valid_asset(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=MAX_ASSET:rows.append({"path":p,"bytes":size})
+                if valid_asset(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
         return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
-    def inventory(self):
-        info=self._inventory()
+    def inventory(self,native=False):
+        limit=NATIVE_ASSET if native else MAX_ASSET
+        info=self._inventory(limit)
         rows={r["path"]:r for r in info["assets"]}
         if self.vault:
-            for r in self.vault.list():rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
+            for r in self.vault.list():
+                if r["bytes"]<=limit:rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
         return {"assets":sorted(rows.values(),key=lambda r:r["path"]),"limited":info["limited"]}
-    def snapshot(self,paths):
+    def snapshot(self,paths,native=False):
+        file_limit=NATIVE_ASSET if native else MAX_ASSET
+        total_limit=NATIVE_TOTAL if native else MAX_TOTAL
         if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
         if not paths:return None,[]
-        allowed={r["path"]:r["bytes"] for r in self.inventory()["assets"]}
+        allowed={r["path"]:r["bytes"] for r in self.inventory(native)["assets"]}
         if any(p not in allowed for p in paths):raise ValueError("Asset not in local inventory.")
-        if sum(allowed[p] for p in paths)>MAX_TOTAL:raise ValueError("Local asset budget exceeds 64 MiB.")
+        size=sum(allowed[p] for p in paths)
+        if size>total_limit:raise ValueError("Local asset budget exceeded.")
+        if shutil.disk_usage(self.cache or tempfile.gettempdir()).free<size+64*1024*1024:raise ValueError("Insufficient disk for asset snapshot.")
         temp=tempfile.TemporaryDirectory(prefix="qpeo-viewport-assets-",dir=self.cache)
         try:
             total=0
@@ -65,23 +73,23 @@ class AssetResolver:
                     source,_=self.vault.get(p)
                     shutil.copyfile(source,dest)
                 elif self.bridge is not None:
-                    self.bridge.copyAsset(p,str(dest),min(MAX_ASSET,MAX_TOTAL-total))
+                    self.bridge.copyAsset(p,str(dest),min(file_limit,total_limit-total))
                 else:
                     source=self.root/p
                     if source.resolve()!=source or not source.is_file():raise ValueError("Linked or missing asset.")
                     fd=os.open(source,os.O_RDONLY|os.O_NOFOLLOW)
                     with os.fdopen(fd,"rb") as f,dest.open("xb") as out:
                         s=os.fstat(f.fileno())
-                        if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_size>min(MAX_ASSET,MAX_TOTAL-total):raise ValueError("Asset changed or exceeded limits.")
+                        if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_size>min(file_limit,total_limit-total):raise ValueError("Asset changed or exceeded limits.")
                         copied=0
                         while True:
                             block=f.read(65536)
                             if not block:break
                             copied+=len(block)
-                            if copied>min(MAX_ASSET,MAX_TOTAL-total):raise ValueError("Asset exceeds budget.")
+                            if copied>min(file_limit,total_limit-total):raise ValueError("Asset exceeds budget.")
                             out.write(block)
                 actual=dest.stat().st_size
-                if not 0<actual<=MAX_ASSET or total+actual>MAX_TOTAL:raise ValueError("Asset exceeds budget.")
+                if not 0<actual<=file_limit or total+actual>total_limit:raise ValueError("Asset exceeds budget.")
                 total+=actual
             return temp,paths
         except Exception:

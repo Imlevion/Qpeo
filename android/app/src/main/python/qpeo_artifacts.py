@@ -1,10 +1,10 @@
 """Shared local artifact exchange. Bytes stay on-device, metadata goes over MCP."""
-import hashlib,os,re,shutil,stat,tempfile,threading
+import hashlib,os,re,shutil,stat,tempfile,threading,json
 from pathlib import Path
 from qpeo_assets import safe_part
-MAX_OUTPUT=8*1024*1024
-MAX_RUN=16*1024*1024
-MAX_SESSION=64*1024*1024
+MAX_OUTPUT=128*1024*1024
+MAX_RUN=256*1024*1024
+MAX_SESSION=512*1024*1024
 MAX_ITEMS=32
 EXTENSIONS={".png",".jpg",".jpeg",".webp",".svg",".pdf",".csv",".tsv",".txt",".json",".xml",".html",".md",".blend",".fbx",".usd",".usda",".usdc",".usdz",".dae",".gltf",".glb",".gltf",".obj",".stl",".ply",".mtl",".bin",".ktx2",".wav",".ogg",".mp3",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".woff",".woff2",".dat"}
 def valid_name(p):
@@ -18,6 +18,18 @@ class ArtifactVault:
         self.root=Path(root);self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.cache=Path(cache or tempfile.gettempdir()).resolve()
         self.lock=threading.RLock();self.records={}
+        self.index=self.root/".manifest.json"
+        if self.index.exists():
+            if self.index.is_symlink() or self.index.stat().st_size>65536:raise ValueError("Invalid artifact journal")
+            rows=json.loads(self.index.read_text())
+            if not isinstance(rows,list) or len(rows)>MAX_ITEMS:raise ValueError("Invalid artifact journal")
+            for r in rows:
+                path=r["path"]
+                if not path.startswith("artifacts/") or not valid_name(path.removeprefix("artifacts/")) or path in self.records or type(r["saved"]) is not bool:raise ValueError("Invalid artifact journal")
+                self.records[path]=r;self.get(path)
+    def persist(self):
+        from qpeo_drafts import atomic_json
+        atomic_json(self.index,list(self.records.values()))
     def list(self):
         with self.lock:return [dict(v) for v in self.records.values()]
     def pending(self):return [r for r in self.list() if not r["saved"]]
@@ -36,9 +48,11 @@ class ArtifactVault:
             if len(self.records)+len(names)>MAX_ITEMS:raise ValueError("Artifact count limit reached.")
             if any("artifacts/"+n in self.records for n in names):raise ValueError("Artifact path already staged; use a new name.")
             prepared=[];total=0
+            per_file=MAX_OUTPUT if origin in ("native","native_viewport") else 8*1024*1024
+            per_run=MAX_RUN if origin in ("native","native_viewport") else 16*1024*1024
             for entry in manifest:
                 n=entry["name"];size=entry.get("bytes");h=entry.get("sha256");raw_path=entry.get("local_path")
-                if not valid_name(n) or type(size) is not int or not 0<size<=MAX_OUTPUT or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h) or not isinstance(raw_path,str):raise ValueError("Invalid artifact metadata.")
+                if not valid_name(n) or type(size) is not int or not 0<size<=per_file or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h) or not isinstance(raw_path,str):raise ValueError("Invalid artifact metadata.")
                 src=Path(raw_path)
                 if not src.is_absolute() or src.resolve()!=src or not src.is_relative_to(self.cache):raise ValueError("Artifact outside local output cache.")
                 rel=src.relative_to(self.cache)
@@ -46,10 +60,11 @@ class ArtifactVault:
                 st=src.lstat()
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size!=size or sha_file(src)!=h:raise ValueError("Output checksum mismatch.")
                 total+=size
-                if total>MAX_RUN or total+sum(r["bytes"] for r in self.records.values())>MAX_SESSION:raise ValueError("Artifact storage budget exceeded.")
+                if total>per_run or total+sum(r["bytes"] for r in self.records.values())>MAX_SESSION:raise ValueError("Artifact storage budget exceeded.")
                 dest=self.root/n
                 if dest.exists():raise ValueError("Output already exists.")
                 prepared.append((src,dest,{"path":"artifacts/"+n,"bytes":size,"sha256":h,"origin":origin,"revision":revision,"saved":False}))
+            if shutil.disk_usage(self.root).free<total+64*1024*1024:raise ValueError("Insufficient space for verified output staging.")
             created=[]
             try:
                 for src,dest,row in prepared:
@@ -58,15 +73,20 @@ class ArtifactVault:
                     created.append(dest)
                     if sha_file(dest)!=row["sha256"]:raise ValueError("Artifact copied incorrectly.")
                 for _,_,row in prepared:self.records[row["path"]]=row
+                self.persist()
                 return [dict(r) for _,_,r in prepared]
             except Exception:
+                for _,_,row in prepared:self.records.pop(row["path"],None)
                 for dest in created:dest.unlink(missing_ok=True)
                 raise
     def discard(self,path):
         with self.lock:
             f,r=self.get(path)
             if r["saved"]:raise ValueError("Saved project files cannot be discarded here.")
-            f.unlink();self.records.pop(path)
+            self.records.pop(path)
+            try:self.persist()
+            except Exception:self.records[path]=r;raise
+            f.unlink()
     def save(self,path,root,bridge=None):
         with self.lock:
             f,r=self.get(path)
@@ -87,4 +107,5 @@ class ArtifactVault:
                     if created:target.unlink(missing_ok=True)
                     raise
             self.records[path]["saved"]=True
+            self.persist()
             return dict(self.records[path])

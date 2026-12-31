@@ -6,6 +6,6 @@
     <queries><package android:name="id.qpeo.app"/></queries>
     <application android:label="Qpeo Runtime" android:allowBackup="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".SetupActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true" android:permission="id.qpeo.runtime.PAIR"/>
-        <service android:name=".RuntimeService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <service android:name=".RuntimeService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>

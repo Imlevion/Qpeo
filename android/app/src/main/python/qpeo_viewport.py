@@ -24,7 +24,7 @@ class Viewport:
         if not isinstance(r,dict):raise ValueError("Invalid viewport reply.")
         if r.get("error"):raise ValueError(str(r["error"])[:180])
         return r
-    def operation(self,name,args):
+    def operation(self,name,args,local_viewer=False):
         if name not in OPERATIONS or not isinstance(args,dict):raise ValueError("Invalid viewport operation.")
         if not self.runtime.enabled:raise ValueError("Enable local runtime and interactive project preview in Qpeo first.")
         text=self.runtime._text
@@ -36,7 +36,7 @@ class Viewport:
             if self.revision is None:return text({"phase":"closed","adapters":["webview"]+(["native"] if getattr(self.runtime,"native_enabled",False) else []),"on_demand":True,"libraries":{"three":"0.178.0","scene_state":"_qpeo/scene-state.mjs"}})
         if name=="viewport_assets":
             if args:raise ValueError("viewport_assets takes no arguments.")
-            return text(self.assets.inventory() if self.assets else {"assets":[],"limited":False})
+            return text(self.assets.inventory(native=getattr(self.runtime,"native_enabled",False)) if self.assets else {"assets":[],"limited":False})
         if name=="viewport_open":
             engine=args.get("engine","webview")
             if engine not in ("webview","native") or set(args)-({"entry","width","height","engine","assets"} if engine=="webview" else {"script","width","height","engine","assets","seconds"}):raise ValueError("Invalid viewport arguments.")
@@ -56,7 +56,7 @@ class Viewport:
             if isinstance(selected,list) and any(p in {f["path"] for f in files} for p in selected):raise ValueError("Asset conflicts with selected source.")
             if selected and not self.assets:raise ValueError("Asset resolver unavailable.")
             try:
-                self.asset_temp,paths=self.assets.snapshot(selected) if self.assets else (None,[])
+                self.asset_temp,paths=self.assets.snapshot(selected,native=(engine=="native")) if self.assets else (None,[])
                 extra={"asset_root":self.asset_temp.name,"assets":paths} if self.asset_temp else {}
                 if engine=="native":extra.update(script=script,seconds=seconds)
                 result=self._call("open",entry=entry,files=files,revision=rev,width=w,height=h,**extra)
@@ -85,7 +85,7 @@ class Viewport:
             try:
                 result=self._call("export_poll",revision=self.revision,job=job)
                 if result.get("pending"):keep=True;return text({"job":job,"status":"pending"})
-                rows=self.runtime.vault.ingest(result.get("artifacts"),names,"viewport",self.revision)
+                rows=self.runtime.vault.ingest(result.get("artifacts"),names,"native_viewport" if self.engine=="native" else "viewport",self.revision)
                 return text({"job":job,"status":"done","artifacts":rows})
             finally:
                 if not keep:
@@ -118,7 +118,7 @@ class Viewport:
                 if len(r["content"])<2:break
             return {"content":blocks,"isError":False}
         if args:raise ValueError("Observe/status take no arguments.")
-        reply=self._call("observe" if name=="viewport_observe" else "status",revision=self.revision)
+        reply=self._call(("peek" if local_viewer and self.engine=="native" else "observe") if name=="viewport_observe" else "status",revision=self.revision)
         raw_data=reply.pop("frame",None)
         if reply.get("phase")=="closed":self.close();return text(reply)
         reply.update(entry=self.entry,source_revision=self.revision,origin="live_viewport",engine=self.engine,on_demand=True)
