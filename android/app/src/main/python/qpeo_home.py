@@ -59,6 +59,7 @@ function studio(){
 }
 function gotoSection(name){
  sectionName=name;message('');
+ if(name==='new'||name==='folder')choose(name==='new'?'new':'existing');
  settings.hidden=name!=='settings';settings.open=!settings.hidden;
  togglePage(true);
  if(current)drawHome(current);
