@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — workflow continuity
+## 0.29.0-rc1 — workflow continuity (candidate source)
 
 - Keep the service separate from the activity; remove process-wide WebView timer suspension.
 - Retain staged source and output journals in private storage, opt-in draft restore and suspend/switch; reconnect a live in-memory workspace after relay failure.
@@ -8,7 +8,10 @@
 - Add Android Picture-in-Picture for the actual runtime viewport, with system-controlled resize and an in-app fallback.
 - Native binary transfers stream bounded chunks and support larger assets/output; batch save remains create-only and verifies each file.
 - Improve completed/no-change folder navigation, runtime button state, OAuth approval spacing, save feedback and resume instructions.
-- Source development, not a new release. See roadmap and verification for remaining gate work.
+- Distinguish fresh, waiting and closed live frames; keep observation through visible PiP/split-screen, reject stale callbacks, label retained frames, and adapt system PiP aspect ratio. Native preview is read-only; model viewport input remains serialized through its tools.
+- Write-ahead SAF save recovery and conflict-safe retry, private redacted copyable diagnostics, narrow-screen controls and scrollable Preview controls.
+- Native general workloads: verified NumPy computation, C compilation and silent video processing, in addition to Blender/Godot.
+- Candidate source only until the exact gate succeeds and both APKs are packaged and signed.
 
 ## 0.28.0-rc2 — Runtime extension hotfix (2026-12-31)
 

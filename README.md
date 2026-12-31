@@ -18,7 +18,7 @@ The goal is a general-purpose creation and development platform: software, websi
 | Native integration CI | [6/6 passed](https://github.com/Imlevion/Qpeo/actions/runs/52823024199) | Tested candidate code |
 | Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52823736075) | Verified signing input |
 
-The default branch contains unreleased workflow-first development source on top of the current 0.28 release candidate. The rows above refer to the previous distributed builds, not this new revision. The exact tested revision remains on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This is not a new APK release. Signed app/runtime packages and the verified rootfs were supplied to the owner separately; no signing secrets or private projects are stored in Git.
+The default branch contains **0.29.0-rc1 workflow-first candidate source**, pending its exact-commit integration gate, on top of the distributed 0.28 release candidate. The rows above refer to the previous distributed builds, not this new revision. The exact tested revision remains on [runtime-candidate](https://github.com/Imlevion/Qpeo/tree/runtime-candidate). This is not a new APK release. Signed app/runtime packages and the verified rootfs were supplied to the owner separately; no signing secrets or private projects are stored in Git.
 
 ## Why Qpeo?
 

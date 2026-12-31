@@ -4,7 +4,7 @@ from pathlib import Path
 
 def check(size=None):
     if size is None:
-        for viewport in ("360,720","420,900","800,1200","1200,800"):check(viewport)
+        for viewport in ("320,640","360,720","420,900","800,1200","1200,800"):check(viewport)
         return
     chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable')
     if not chrome:
@@ -85,6 +85,11 @@ def check(size=None):
       if(a==='new'){
         await sleep(600);
         hit('#name');hit('#pickParent');hit('#prepare');
+        const currentBeforeRecovery=current;
+        render({...current,folder_recoveries:[{path:'/private/phone',label:'Phone project'}]});
+        await sleep(200);hit('#folderRecoveryIdle button');
+        message('Safe diagnostic test');hit('#copyDiagnostics');message('');
+        render(currentBeforeRecovery);await sleep(250);
         const original=current;
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
@@ -148,7 +153,7 @@ def check(size=None):
       if(a==='settings'){
         await sleep(650);
         exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
-        hit('#langPicker').click();await sleep(400);
+        hit('#settingsDiagnostics');hit('#langPicker').click();await sleep(400);
         hit('.dialogOption:nth-child(2)').click();
         if(document.getElementById('lang').value!=='id')throw Error('Language selection failed');
         hit('#langPicker').click();await sleep(360);

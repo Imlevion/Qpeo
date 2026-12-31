@@ -19,9 +19,10 @@ jobs:
       - name: Install actual virtual display and system Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil blender proot mesa-utils
+          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil python3-numpy gcc blender proot mesa-utils
       - name: Native transport and actual display tests
         env:
+          QPEO_REQUIRE_GENERAL: '1'
           QPEO_NATIVE_STRESS: ${{ matrix.runner == 'ubuntu-24.04' && '1' || '0' }}
           QPEO_NATIVE_PBR: ${{ matrix.runner == 'ubuntu-24.04' && '1' || '0' }}
         run: QPEO_REQUIRE_DISPLAY=1 /usr/bin/python3 devtools/test_native_companion.py
@@ -54,12 +55,14 @@ jobs:
           /usr/bin/python3 devtools/test_artifact_exchange.py
           /usr/bin/python3 devtools/test_workflow_continuity.py
           /usr/bin/python3 devtools/test_android_adapter.py
+          /usr/bin/python3 devtools/test_visual_feedback.py
+          /usr/bin/python3 devtools/test_connection_hub.py
   studio-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - name: Require real browser and verify studio controls at four sizes
+      - name: Require real browser and verify studio controls at five sizes
         run: QPEO_REQUIRE_BROWSER=1 python3 devtools/test_studio.py
   android-compile-only:
     runs-on: ubuntu-24.04
@@ -79,6 +82,17 @@ jobs:
       - name: Validate Android integration source without assembling or packaging any APK
         working-directory: android
         run: gradle --no-daemon :app:compileReleaseJavaWithJavac
+      - name: Test preview visibility and generation guard without packaging
+        run: |
+          python3 - <<'PYCODE'
+          import sys
+          sys.path.insert(0,'android/app/src/main/python')
+          from qpeo_version import ANDROID_VERSION
+          for p in ('android/app/build.gradle','android/runtime-host/build.gradle'):
+              assert "versionName '"+ANDROID_VERSION+"'" in open(p).read()
+          PYCODE
+          javac -d "$RUNNER_TEMP/preview-tests" android/app/src/main/java/id/qpeo/local/PreviewLifecycle.java devtools/PreviewLifecycleTest.java
+          java -cp "$RUNNER_TEMP/preview-tests" id.qpeo.local.PreviewLifecycleTest
   native-host-source:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

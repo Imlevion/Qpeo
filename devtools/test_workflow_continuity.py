@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as directory:
     os.environ["HOME"]=str(home);os.environ["QPEO_ANDROID_HOME"]=str(home)
     (home/"Projects").mkdir();q.BASE=home/".qpeo";q.BASE.mkdir()
     app._home=home;app._context=None
-    panel=app.make_panel(q)
+    panel=app.make_panel(q);app._panel=panel
     panel.hub.local_only=True
     panel.action({"action":"prepare","mode":"new","parent":"~/Projects","name":"Resume"})
     project=panel.project
@@ -44,12 +44,18 @@ with tempfile.TemporaryDirectory() as directory:
     with panel.hub.lock:panel.hub.ready=False
     await_phase(panel,"review")
     assert panel.status()["reconnect_available"] and manager.enabled
+    assert not json.loads(app.visual_state(project.workspace_id))["connected"]
     assert panel.project is project and project.changed()[0][0]=="script.py"
     panel.hub.close()
-    panel.action({"action":"resume"});await_phase(panel,"active")
+    panel.action({"action":"resume"})
+    # The local viewer remains authorized over the reconnect transition.
+    assert json.loads(app.visual_state(project.workspace_id))["id"]==project.workspace_id
+    await_phase(panel,"active")
     assert panel.project is project and manager.enabled
     panel.action({"action":"stop"});await_phase(panel,"review")
     assert not panel.status()["reconnect_available"] and not manager.enabled
+    try:app.visual_state(project.workspace_id);raise AssertionError("Stopped workspace still visible")
+    except RuntimeError:pass
     panel.action({"action":"apply"})
     assert (home/"Projects/Resume/script.py").read_text()=="print(42)"
     panel.action({"action":"reset"})

@@ -82,7 +82,8 @@ def save_links():
     import qpeo_runtime as runtime
     fd,tmp=tempfile.mkstemp(prefix=".folders-",dir=runtime.BASE)
     try:
-        with os.fdopen(fd,"w") as f:json.dump(_links,f)
+        with os.fdopen(fd,"w") as f:
+            json.dump(_links,f);f.flush();os.fsync(f.fileno())
         os.replace(tmp,runtime.BASE/"android-folders.json")
     finally:Path(tmp).unlink(missing_ok=True)
 
@@ -226,7 +227,7 @@ def make_panel(runtime):
         def __init__(self):
             super().__init__()
             self.bridge=None
-            self.external_rows=[];self.task="";self.recent_cache=[];self.reconnect_available=False
+            self.external_rows=[];self.task="";self.recent_cache=[];self.reconnect_available=False;self.local_resume=False
             def probe(url,method,token,body):
                 from java import jclass
                 result=json.loads(str(jclass("id.qpeo.local.PublicProbe").request(url,method,token or "",body or "")))
@@ -248,6 +249,7 @@ def make_panel(runtime):
             d=super().status()
             d["device"]=device();d["prefs"]=self.prefs;d["reconnect_available"]=self.reconnect_available and self.phase=="review"
             d["hub"]=self.hub.status(self.selected_provider)
+            d["folder_recoveries"]=[{"path":path,"label":link.get("label","Phone folder")} for path,link in _links.items() if link.get("recovery")]
             d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"native_configured":bool(native_config()),"mode":"local","enabled":False,"state":"idle"}
             if self.folder and str(self.folder) in _links:d["folder"]=_links[str(self.folder)]["label"]
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
@@ -329,6 +331,7 @@ def make_panel(runtime):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
             self.hub.target=self.selected_provider
+            self.local_resume=self.reconnect_available and not getattr(self,"restored_draft",False)
             self.stop_event=threading.Event();self.phase="connecting";self.notice="";self.reconnect_available=False
             project=self.project;provider=self.selected_provider;stop=self.stop_event
             def work():
@@ -346,7 +349,7 @@ def make_panel(runtime):
                         self.hub.attach(provider,project);attached=True
                         with self.lock:
                             if not stop.is_set():
-                                self.endpoint=self.hub.resource(provider);self.key=self.hub.keys[provider];self.phase="active"
+                                self.endpoint=self.hub.resource(provider);self.key=self.hub.keys[provider];self.phase="active";self.local_resume=False
                         while not stop.wait(.25):
                             if not self.hub.ready or __import__("time").monotonic()>project.deadline:break
                 except Exception as ex:
@@ -360,7 +363,7 @@ def make_panel(runtime):
                     if not interrupted:project.runtime_bridge.close()
                     project.session.stop()
                     with self.lock:
-                        self.reconnect_available=interrupted
+                        self.reconnect_available=interrupted;self.local_resume=False
                         self.endpoint=None;self.key=None
                         if interrupted:self.notice="Connection interrupted. Staged work retained; reconnect to resume, or stop and review."
                         try:self.changes=project.changed();self.phase="review"
@@ -380,6 +383,26 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="folder_recover":
+                    if self.phase not in ("idle","complete") or a.get("confirm") is not True:raise runtime.Fail("Finish other work and confirm the folder recovery.")
+                    path=a.get("path");link=_links.get(path) if isinstance(path,str) else None
+                    if not link or not link.get("recovery"):raise runtime.Fail("No pending folder save.")
+                    backup=link["recovery"]
+                    try:
+                        from qpeo_saf_recovery import retry
+                        engine=runtime.Engine(Path(path),runtime.BASE,False)
+                        bridge=_factory(link["uri"])
+                        rows=retry(runtime,engine,bridge,backup,read_doc,encoded)
+                        link.pop("recovery");save_links()
+                        shutil.rmtree(runtime.BASE/"android-recovery"/backup,ignore_errors=True)
+                        if self.phase=="complete" and str(self.folder)==path:
+                            self.result={"applied":True,"verified":True,"files":[r["path"] for r in rows],"backup":backup}
+                            self.external_rows=rows;self.bridge=bridge
+                        self.notice="Interrupted folder save completed and verified."
+                    except Exception as ex:
+                        link["recovery"]=backup
+                        raise runtime.Fail("Folder recovery stopped safely: "+str(ex)[:140]) from None
+                    return self.status()
                 if name=="restore_draft":
                     if self.phase!="idle":raise runtime.Fail("Finish or suspend the current project first.")
                     from qpeo_drafts import Draft,restore
@@ -515,24 +538,27 @@ def make_panel(runtime):
                     engine=self.project.original
                     super().action(a)
                     if not self.result.get("verified"):return self.status()
-                    backup=engine.state/"remote-project-backups"/self.result["backup"]
-                    manifest=json.loads((backup/"manifest.json").read_text())
-                    self.external_rows=manifest
+                    backup=self.result["backup"]
+                    link=_links[str(self.folder)]
                     try:
-                        for row in manifest:
-                            before=(backup/row["file"]).read_bytes() if row["before"] else None
-                            after=(engine.root/row["path"]).read_bytes()
-                            self.bridge.write(row["path"],encoded(after),encoded(before))
+                        from qpeo_saf_recovery import prepare,retry
+                        self.external_rows=prepare(runtime,engine,backup)
+                        # Journal the pending external write before its first mutation.
+                        link["recovery"]=backup;save_links()
+                        retry(runtime,engine,self.bridge,backup,read_doc,encoded)
+                        link.pop("recovery");save_links()
+                        shutil.rmtree(runtime.BASE/"android-recovery"/backup,ignore_errors=True)
                         self.notice="Folder HP tersimpan dan diverifikasi."
                     except Exception as ex:
-                        self.result.update(applied=False,verified=False,partial=True,error="Sinkronisasi folder HP tidak tuntas. Ekspor salinan Qpeo; backup lokal dipertahankan. "+str(ex)[:100])
+                        self.result.update(applied=False,verified=False,partial=True,error="Phone folder save incomplete. Retry from Qpeo; reviewed copy and backup retained. "+str(ex)[:100])
                         self.notice=self.result["error"]
-                        # Preserve the local reviewed project before a future refresh.
-                        recovery=runtime.BASE/"android-recovery"/self.result["backup"]
-                        _links[str(self.folder)]["recovery"]=self.result["backup"];save_links()
-                        try:
-                            recovery.parent.mkdir(exist_ok=True);shutil.copytree(engine.root,recovery)
-                        except OSError:pass
+                        # If preparing the recovery journal itself failed, use the
+                        # verified reviewed mirror as the legacy recovery copy.
+                        recovery=runtime.BASE/"android-recovery"/backup
+                        if not recovery.exists():
+                            try:recovery.parent.mkdir(exist_ok=True);shutil.copytree(engine.root,recovery)
+                            except OSError:pass
+                        link["recovery"]=backup;save_links()
                     return self.status()
                 if self.bridge and a.get("action")=="rollback" and self.phase=="complete":
                     if not self.result or not self.result.get("verified") or not self.external_rows:
@@ -650,8 +676,10 @@ def _visual_project(expected=None,local_only=False):
     if not _panel or not _panel.project:raise RuntimeError("Activate a project first")
     p=_panel.project
     if expected is not None and p.workspace_id!=expected:raise RuntimeError("Preview workspace changed")
-    if local_only and _panel.phase=="review" and _panel.reconnect_available and not getattr(_panel,"restored_draft",False):
-        return p
+    if local_only:
+        if _panel.phase=="active" and not (_panel.stop_event and _panel.stop_event.is_set()):return p
+        if _panel.phase=="connecting" and getattr(_panel,"local_resume",False):return p
+        if _panel.phase=="review" and _panel.reconnect_available and not getattr(_panel,"restored_draft",False):return p
     if _panel.phase!="active" or _panel.hub.project is not p or not _panel.hub.ready or p.session.armed_until<=time.monotonic():
         raise RuntimeError("Preview workspace is no longer active")
     return p
@@ -662,7 +690,7 @@ def visual_state(expected=None):
         p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
         entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider,"connected":_panel.phase=="active"})
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")
@@ -693,21 +721,63 @@ def visual_publish(expected,provider,revision,kind,width,height,encoded):
         return json.dumps({"shared":True,"revision":revision})
 
 
+def diagnostics():
+    """Local-only report with no raw errors, paths, tokens, URLs or project source."""
+    if not _panel:return "Qpeo: local panel unavailable"
+    from qpeo_version import ANDROID_VERSION
+    with _panel.lock:
+        d=_panel.status();h=d.get("hub",{});r=d.get("runtime",{})
+        rows={"version":ANDROID_VERSION,"phase":d.get("phase"),"provider":h.get("provider"),
+              "relay_ready":bool(h.get("ready")),"relay_running":bool(h.get("running")),
+              "relay_error":bool(h.get("error")),"credential_warning":bool(h.get("credential_warning")),
+              "runtime_mode":r.get("mode"),"runtime_state":r.get("state"),
+              "local_enabled":bool(r.get("local_enabled")),"native_enabled":bool(r.get("native_enabled")),
+              "cloud_enabled":bool(r.get("cloud_enabled")),"native_configured":bool(r.get("native_configured")),
+              "recoverable_job":bool(r.get("recoverable_native_job")),"reconnect_available":bool(d.get("reconnect_available")),
+              "pending_source_edits":len(d.get("changes",[])),"pending_outputs":sum(not a.get("saved") for a in d.get("artifacts",[])),
+              "pending_folder_recoveries":len(d.get("folder_recoveries",[])),"notice_present":bool(d.get("notice"))}
+        return "Qpeo safe diagnostics\n"+"\n".join(f"{k}: {v}" for k,v in rows.items())
+
 def visual_runtime_frame(expected):
+    """Local viewer observes the same session without consuming AI's native frames.
+    A temporarily missing image is not proof that its viewport closed."""
     if not _panel:raise RuntimeError("No active project")
     with _panel.lock,_panel.hub.lock:
         p=_visual_project(expected,local_only=True)
         bridge=p.runtime_bridge
-        with bridge.lock:
-            if bridge.enabled and bridge.active is bridge.local and bridge.local.viewport.revision is not None:
-                try:
-                    frame=bridge.local.viewport.operation("viewport_observe",{},local_viewer=True)
-                    if len(frame["content"])==2:
-                        meta=json.loads(frame["content"][0]["text"])
-                        return json.dumps({"data":frame["content"][1]["data"],"live":True,"sequence":meta.get("sequence",0),"stale":False,"path":meta.get("entry","viewport")})
-                except ValueError:pass
-            if not bridge.enabled or not bridge.frame:raise RuntimeError("No runtime render available yet")
-            content=bridge.frame["content"]
-            meta=json.loads(content[0]["text"])
-            meta["stale"]=meta.get("source_revision")!=p.preview_revision
-            return json.dumps({"data":content[1]["data"],"stale":meta["stale"],"path":meta["path"]})
+    with bridge.lock:
+        result=_runtime_viewer_frame(p,bridge)
+    # A slow frame cannot be delivered after another workspace wins access.
+    with _panel.lock,_panel.hub.lock:
+        if _visual_project(expected,local_only=True) is not p:raise RuntimeError("Preview workspace changed")
+        return json.dumps(result)
+
+def _runtime_viewer_frame(p,bridge):
+    if not bridge.enabled:return {"phase":"closed","reason":"Local runtime disabled"}
+    viewport=bridge.local.viewport if bridge.active is bridge.local else None
+    if viewport is not None and viewport.revision is not None:
+        try:
+            frame=viewport.operation("viewport_observe",{},local_viewer=True)
+            meta=json.loads(frame["content"][0]["text"])
+            if meta.get("phase")=="closed" or viewport.revision is None:
+                return {"phase":"closed","reason":"Interactive viewport closed"}
+            age=meta.get("frame_age_ms")
+            if len(frame["content"])!=2 or type(age) not in (int,float) or age<0 or age>5000:
+                return {"phase":"waiting","reason":"Waiting for a fresh interactive frame"}
+            return {"phase":"ready","data":frame["content"][1]["data"],"live":True,
+                    "sequence":meta.get("sequence",0),"frame_age_ms":age,
+                    "width":meta.get("frame_width",meta.get("width")),
+                    "height":meta.get("frame_height",meta.get("height")),
+                    "stale":False,"path":meta.get("entry") or "interactive viewport"}
+        except ValueError:
+            if viewport.revision is None:return {"phase":"closed","reason":"Source changed or interactive viewport closed"}
+            try:
+                status=json.loads(viewport.operation("viewport_status",{})["content"][0]["text"])
+                if status.get("phase")=="closed":return {"phase":"closed","reason":"Interactive viewport closed"}
+            except ValueError:pass
+            return {"phase":"waiting","reason":"Interactive frame temporarily unavailable"}
+    if not bridge.frame:return {"phase":"closed","reason":"No runtime render or interactive viewport"}
+    content=bridge.frame["content"]
+    meta=json.loads(content[0]["text"])
+    return {"phase":"ready","data":content[1]["data"],"live":False,
+            "stale":meta.get("source_revision")!=p.preview_revision,"path":meta["path"]}

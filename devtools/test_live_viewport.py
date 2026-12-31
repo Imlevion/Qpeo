@@ -7,6 +7,7 @@ from qpeo_assets import AssetResolver
 from qpeo_local_runtime import LocalRuntime,RuntimeManager
 from qpeo_external import ExternalRuntime
 from qpeo_hub import Backend
+from qpeo_android import _runtime_viewer_frame
 spec=importlib.util.spec_from_file_location("qpeo",ROOT/"qpeo-universal.py");q=importlib.util.module_from_spec(spec);spec.loader.exec_module(q)
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);src=root/"src";src.mkdir();(src/"index.html").write_text("<button>Play</button>");(src/"models").mkdir();(src/"models/hero.glb").write_bytes(b"glTF"+os.urandom(32));(src/"secret.png").write_bytes(b"private");(src/"models/link.glb").symlink_to(src/"secret.png")
@@ -14,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     project=q.RemoteProject(q.Engine(src,root/"state",False),["index.html"],stage,True)
     assets=AssetResolver(src,cache=cache);assert [a["path"] for a in assets.inventory()["assets"]]==["models/hero.glb"]
     im=io.BytesIO();Image.new("RGB",(64,64),"green").save(im,"JPEG");encoded=base64.b64encode(im.getvalue()).decode()
-    calls=[];open_session={};seq=0
+    calls=[];open_session={};seq=0;age=100
     def native(body):
         global seq
         calls.append(body);op=body["op"]
@@ -25,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
             open_session.update(body);seq=1;return {"phase":"starting"}
         if op=="close":open_session.clear();return {"phase":"closed"}
         if op=="input":seq+=1;return {"accepted":True}
-        if op=="observe":return {"phase":"running","sequence":seq,"state":{"project_state":{"score":seq}},"frame":encoded,"frame_age_ms":100}
+        if op=="observe":return {"phase":"running","sequence":seq,"state":{"project_state":{"score":seq}},"frame":encoded,"frame_age_ms":age}
         return {"phase":"running"}
     def cloud(_):raise AssertionError("Cloud fallback not permitted")
     local=LocalRuntime(project,lambda _: {},lambda:True,q.remote_secret_guard,native,assets)
@@ -50,10 +51,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call("viewport_open",assets=["../secret.png"])["isError"]
         assert not call("viewport_open",assets=["models/hero.glb"])["isError"]
         r=call("viewport_observe");assert r["content"][1]["data"]==encoded and meta(r)["sequence"]==1
+        local_view=_runtime_viewer_frame(project,bridge)
+        assert local_view["phase"]=="ready" and local_view["live"] and local_view["data"]==encoded
+        age=6000
+        assert _runtime_viewer_frame(project,bridge)["phase"]=="waiting"
+        age=100
         assert not call("viewport_input",action="tap",x=20,y=20)["isError"]
         assert meta(call("viewport_observe"))["sequence"]==2
         assert call("viewport_input",action="tap",x=-1,y=10)["isError"]
         project.preview_revision+=1
+        assert _runtime_viewer_frame(project,bridge)["phase"]=="closed" and not open_session
         assert call("viewport_observe")["isError"] and not open_session
         assert not list(cache.iterdir())
         bridge.enable(False);assert call("viewport_observe")["isError"]

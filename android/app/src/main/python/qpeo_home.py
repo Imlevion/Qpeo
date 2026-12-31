@@ -529,6 +529,31 @@ const suspendPrepared=suspendButton.cloneNode(true);suspendPrepared.onclick=susp
 $('back').parentElement.after(suspendPrepared);
 const draftList=document.createElement('div');draftList.className='runtimeControls';draftList.hidden=true;
 $('prepareForm').before(draftList);
+const recoveryIdle=document.createElement('div'),recoveryComplete=document.createElement('div');
+recoveryIdle.id='folderRecoveryIdle';recoveryComplete.id='folderRecoveryComplete';
+for(const box of [recoveryIdle,recoveryComplete]){box.className='runtimeControls';box.hidden=true}
+$('prepareForm').before(recoveryIdle);$('complete').prepend(recoveryComplete);
+function drawRecovery(d){
+ for(const box of [recoveryIdle,recoveryComplete]){
+  const rows=(d.folder_recoveries||[]).filter(r=>box===recoveryIdle?d.phase==='idle':d.phase==='complete');
+  box.hidden=!rows.length;box.replaceChildren();
+  if(!rows.length)continue;
+  const p=document.createElement('p');p.textContent=tr('Interrupted folder save. Retry only if the original files still match the reviewed revisions.','Penyimpanan folder terputus. Ulangi hanya jika file asli masih cocok dengan revisi yang ditinjau.');box.append(p);
+  for(const r of rows){
+   const b=document.createElement('button');b.type='button';b.textContent=tr('Retry save · ','Ulangi simpan · ')+r.label;
+   b.disabled=locked;b.onclick=async()=>{if(await qpeoConfirm(tr('Retry the reviewed folder save? Qpeo will refuse changed files.','Ulangi penyimpanan folder yang ditinjau? Qpeo akan menolak file yang berubah.')))await act('folder_recover',{path:r.path,confirm:true})};
+   box.append(b);
+  }
+ }
+}
+const diagnosticLink=document.createElement('a');
+diagnosticLink.id='copyDiagnostics';diagnosticLink.className='action wide';diagnosticLink.href='qpeo://copy-diagnostics';diagnosticLink.textContent=tr('Copy safe diagnostics','Salin diagnostik aman');diagnosticLink.hidden=true;
+$('error').after(diagnosticLink);
+const settingsDiagnostic=diagnosticLink.cloneNode(true);
+settingsDiagnostic.id='settingsDiagnostics';settingsDiagnostic.hidden=false;settings.append(settingsDiagnostic);
+const originalMessage=message;
+message=function(value){originalMessage(value);diagnosticLink.hidden=!value};
+
 const reconnectButton=document.createElement('button');
 reconnectButton.type='button';reconnectButton.className='primary wide';reconnectButton.textContent=tr('Reconnect & resume project','Hubungkan & lanjutkan proyek');
 reconnectButton.onclick=()=>act('resume');
@@ -569,7 +594,7 @@ $('openNow').after(handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 function drawHome(d){
- drawArtifacts(d);
+ drawArtifacts(d);drawRecovery(d);
  draftList.replaceChildren();
  const drafts=(d.recent||[]).filter(r=>r.draft);
  draftList.hidden=d.phase!=='idle'||!drafts.length;
@@ -850,7 +875,8 @@ def home(s,language):
       if(!item.permission_needed||pickerMode==='new')continue;
       item.name=tr('Browse Android storage','Buka penyimpanan Android');''')
     s=s.replace('for="lang"','for="langPicker"')
-    return s.replace('Qpeo __VERSION__','Qpeo 0.23.0')
+    from qpeo_version import ANDROID_VERSION
+    return s.replace('Qpeo __VERSION__','Qpeo '+ANDROID_VERSION)
 
 STYLE += r"""
 .runtimeControls{display:grid;gap:12px;padding-block:8px!important}
@@ -861,4 +887,14 @@ STYLE += r"""
 #hubPending .panel button{flex:1;min-height:48px;margin:0}
 main{scroll-padding-bottom:24px;padding-bottom:max(24px,env(safe-area-inset-bottom))!important}
 button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none!important}
+"""
+
+STYLE += r"""
+/* Large text wraps and small screens retain full-width touch targets. */
+main button,main a.action{min-height:48px;white-space:normal;overflow-wrap:anywhere}
+main .row{flex-wrap:wrap;gap:10px}
+main .row>button,main .row>a.action{min-width:0}
+main #error{overflow-wrap:anywhere;white-space:pre-wrap}
+main #hubPending .panel button{min-width:100px}
+@media(max-width:360px){main .copyrow{flex-wrap:wrap;gap:10px}main .copyrow input{min-width:0;flex:1 1 100%}main .copyrow button{flex:1}main[data-screen=setup],main[data-screen=settings]{top:23%}}
 """

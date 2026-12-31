@@ -35,15 +35,15 @@ The main objective of the next iteration is **fast, seamless creation**, not fea
 
 A feature must have functional tests and a reproducible real workload when possible. Do not mark an issue fixed on an unspecified device/provider merely because a fixture passed. Publish source and documentation as changes land; build candidates only after the integration gate passes. Keep the stable baseline recoverable.
 
-## Current development checkpoint (unreleased)
+## Current development checkpoint (0.29.0-rc1 candidate source)
 
-| Area | Implemented in source | Remaining gate |
+| Area | Engineering acceptance | Scope limits |
 |---|---|---|
-| Session continuity | Relay reconnect retains in-process jobs; private durable source, artifact and native job journals; explicit suspend/restore; remove process-wide timer pause | Native surviving-job recovery tested without replay; OEM/network lifecycle and complete regression gate still required |
-| Project switching | Completed or empty review unlock; pending work can be suspended | Chrome hit-target and no-change review unlock test passed at four sizes; incomplete SAF recovery UX, OEM layout validation |
-| Local execution | Native additive to WASM/JS/WebView; explicit cloud isolation | Task-aware capability hints and provider-facing readiness tested; broader native libraries and adapters still need real workloads |
-| File workflow | Save all staged files; verified create-only writes; native 128 MiB per-file / 256 MiB transfer budgets | Authenticated partial-download offset resume implemented and tested; 128 MiB roundtrip and real packed Blender material reopen passed; exact-commit integration gate |
-| User viewport | On-demand actual runtime frames, separate native peek, Android PiP, in-app/split-screen fallback | Android compilation passed at earlier checkpoint; live PiP/resize/freshness tests; user input ownership and performance |
-| UI | Spaced runtime controls and OAuth panel, disabled state, draft navigation, save/resume feedback | Chrome studio gate passed at four sizes; device font-scaling and remaining viewport audit; complete diagnostics audit |
+| Session continuity | Durable source/artifact/job journals, reconnect, suspend/restore, old-job inspection without replay; local viewer stays authorized over relay reconnect | The Android OS may terminate a process; a terminated engine cannot recover an in-memory job |
+| Project switching | Empty review unlock and state transitions; write-ahead SAF recovery and idempotent retry with conflict refusal | A revoked folder permission must be restored by the owner |
+| Local execution | Additive authorized adapters and task routing; real NumPy, GCC, FFmpeg, Blender and Godot workloads | Individual desktop packages still require compatibility/ABI checks, not a separate MCP |
+| File workflow | 128 MiB roundtrip, packed PBR save/reopen, resumable downloads and verified saves | 128 MiB per native file, 256 MiB per job; smaller sandbox limits retained |
+| User viewport | Real X11/native and local WebView frame contract; freshness and lifetime guards; PiP/split-screen/in-app fallback | OS controls PiP resizing and placement; viewer is read-only and does not steal AI input |
+| UI | Narrow-screen controls, safe diagnostics, recovery navigation and scrollable Preview controls | Review owner feedback after candidate acceptance |
 
-Host-side tests passed for source lifecycle, runtime routing, shared artifacts, 128 MiB native roundtrip, actual Blender packed PBR material save/reopen and actual Godot headless output. The earlier [native platform gate](https://github.com/Imlevion/Qpeo/actions/runs/52915200216) passed real X11 and ARM64/Bionic verification; exact-commit results must be checked separately. No APK has been built.
+The previous exact source checkpoint [910026f](https://github.com/Imlevion/Qpeo/actions/runs/52916419107) passed all seven jobs. The candidate source requires its own exact commit gate before APK packaging. Device-specific behavior, additional library families and unrestricted window management are ongoing compatibility work, not claims of universal support.

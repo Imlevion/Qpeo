@@ -100,6 +100,38 @@ with tempfile.TemporaryDirectory() as d:
     except urllib.error.HTTPError as ex:assert ex.code==400
     assert (existing/"new.js").read_text()=="external"
     call("discard")
+    # Interrupt an external save after the first successful write; retries
+    # must skip that row, and preflight must reject an unrelated edit.
+    (existing/"first.txt").write_text("before-one")
+    (existing/"second.txt").write_text("before-two")
+    call("prepare",mode="existing",path=selected["path"])
+    project=app._panel.project
+    for label,old,new in (("first.txt","before-one","after-one"),("second.txt","before-two","after-two")):
+        row=project.run({"ops":[{"tool":"read","args":{"path":label}}]})["results"][0]["result"]
+        project.run({"ops":[{"tool":"edit","args":{"path":label,"sha256":row["sha256"],"changes":[{"old":old,"new":new}]}}]})
+    with app._panel.lock:
+        app._panel.changes=project.changed();app._panel.phase="review"
+    original_write=app._panel.bridge.write
+    def fail_second(path,data,expected):
+        if path=="second.txt":raise OSError("simulated SAF provider interruption")
+        original_write(path,data,expected)
+    app._panel.bridge.write=fail_second
+    failed=call("apply")
+    assert not failed["result"]["verified"] and failed["folder_recoveries"]
+    assert (existing/"first.txt").read_text()=="after-one" and (existing/"second.txt").read_text()=="before-two"
+    call("reset")
+    assert call("status")["folder_recoveries"]
+    (existing/"second.txt").write_text("unrelated external edit")
+    try:call("folder_recover",path=selected["path"],confirm=True);raise AssertionError("Conflict was overwritten")
+    except urllib.error.HTTPError as ex:assert ex.code==400
+    assert (existing/"second.txt").read_text()=="unrelated external edit"
+    (existing/"second.txt").write_text("before-two")
+    repaired=call("folder_recover",path=selected["path"],confirm=True)
+    assert not repaired["folder_recoveries"] and (existing/"second.txt").read_text()=="after-two"
+    call("prepare",mode="existing",path=selected["path"]);call("discard")
+    # Safe diagnostics are useful without connector keys, URLs or paths.
+    report=app.diagnostics()
+    assert "pending_folder_recoveries: 0" in report and str(base) not in report and "https://" not in report and "content://" not in report
     # A single tunnel/credential can be reused across separate project sessions.
     app._panel.hub.local_only=True
     def wait_for(predicate):

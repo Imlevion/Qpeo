@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         root.addView(failure,new FrameLayout.LayoutParams(-1,-1));
         view = new WebView(this); view.setVisibility(android.view.View.GONE);
         WebSettings settings = view.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
+        settings.setTextZoom(Math.round(getResources().getConfiguration().fontScale*100));
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false); settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
@@ -149,6 +150,14 @@ public class MainActivity extends Activity {
                 ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(clip);
                 Toast.makeText(this,key?"Key copied. Only paste in connector settings.":"MCP URL copied.",Toast.LENGTH_SHORT).show();
             }catch(Exception ex){Toast.makeText(this,"Connection is not ready.",Toast.LENGTH_SHORT).show();}
+            return true;
+        }
+        if ("qpeo://copy-diagnostics".equals(u.toString()) && loaded!=null) {
+            try{
+                String value=Python.getInstance().getModule("qpeo_android").callAttr("diagnostics").toString();
+                ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Qpeo safe diagnostics",value));
+                new AlertDialog.Builder(this).setTitle("Safe diagnostics copied").setMessage(value).setPositiveButton("Close",null).show();
+            }catch(Exception ex){new AlertDialog.Builder(this).setMessage("Diagnostics are currently unavailable.").setPositiveButton("Close",null).show();}
             return true;
         }
         if ("qpeo://native-managed".equals(u.toString()) && loaded!=null) {openManagedRuntime();return true;}
@@ -282,7 +291,7 @@ public class MainActivity extends Activity {
         try { startActivityForResult(i,PICK_FOLDER); }
         catch(ActivityNotFoundException ex){Toast.makeText(this,"Android folder picker unavailable.",Toast.LENGTH_LONG).show();}
     }
-    @Override protected void onResume() { super.onResume(); view.onResume(); if(loaded!=null)view.evaluateJavascript("refresh()",null); ui.removeCallbacks(refresh); ui.post(refresh); }
+    @Override protected void onResume() { super.onResume(); view.getSettings().setTextZoom(Math.round(getResources().getConfiguration().fontScale*100)); view.onResume(); if(loaded!=null)view.evaluateJavascript("refresh()",null); ui.removeCallbacks(refresh); ui.post(refresh); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); view.onPause(); super.onPause(); }
     @Override protected void onDestroy() { ui.removeCallbacks(refresh); ui.removeCallbacks(openingTimeout); view.destroy(); io.shutdown(); super.onDestroy(); }
     @Override protected void onActivityResult(int request, int result, Intent data) {

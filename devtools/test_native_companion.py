@@ -8,6 +8,7 @@ from qpeo_artifacts import ArtifactVault
 from qpeo_assets import AssetResolver
 from qpeo_local_runtime import LocalRuntime,RuntimeManager
 from qpeo_external import ExternalRuntime
+from qpeo_android import _runtime_viewer_frame
 spec=importlib.util.spec_from_file_location("qpeo",ROOT/"qpeo-universal.py");q=importlib.util.module_from_spec(spec);spec.loader.exec_module(q)
 def refused(fn):
     try:fn()
@@ -159,6 +160,23 @@ RENDER
 """))
         assert r["frame_available"],r
         assert wait(call("runtime_preview",path="renders/frame.png"))["origin"]=="local_runtime"
+        if os.environ.get("QPEO_REQUIRE_GENERAL")=="1":
+            script="""python3 - <<'DATA'
+import numpy as np,os
+a=np.arange(100,dtype=np.float64).reshape(10,10)
+np.savetxt(os.path.join(os.environ["QPEO_OUTPUT_DIR"],"matrix.csv"),a@a.T,delimiter=",",fmt="%.0f")
+DATA
+printf '#include <stdio.h>\nint main(void){puts("compiler,ready");return 0;}\n' > probe.c
+gcc probe.c -o probe && ./probe > "$QPEO_OUTPUT_DIR/compiler.csv" &&
+ffmpeg -v error -f lavfi -i testsrc2=size=128x96:rate=12 -t 1 -an -c:v mpeg4 "$QPEO_OUTPUT_DIR/silent.mp4" &&
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$QPEO_OUTPUT_DIR/silent.mp4"
+"""
+            r=wait(call("runtime_run",engine="native",script=script,outputs=["matrix.csv","compiler.csv","silent.mp4"],seconds=120),timeout=180)
+            assert r.get("exit_code")==0 and "128,96" in r["output"],r
+            assert vault.get("artifacts/matrix.csv")[0].read_text().split(",")[0]=="285"
+            assert vault.get("artifacts/compiler.csv")[0].read_text()=="compiler,ready\n"
+            assert vault.get("artifacts/silent.mp4")[0].stat().st_size>1000
+            print("Actual native NumPy data, GCC compile, FFmpeg media and verified artifacts: PASS",flush=True)
         if caps["installed"]["blender"]:
             script='blender -b --factory-startup --python-expr "import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ[\'QPEO_OUTPUT_DIR\'],\'scene.blend\'))"'
             r=wait(call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"]),timeout=130)
@@ -260,6 +278,10 @@ PYVIS
                     time.sleep(.3)
                 raise AssertionError("Expected actual display pixels")
             before=seen()
+            viewer=_runtime_viewer_frame(project,bridge)
+            assert viewer["phase"]=="ready" and viewer["live"] and viewer["frame_age_ms"]<=5000,viewer
+            pixel=Image.open(io.BytesIO(base64.b64decode(viewer["data"]))).getpixel((300,300))
+            assert pixel[0]>pixel[1]+40
             expected_virgl=bool(os.environ.get("QPEO_EXPECT_VIRGL"))
             assert before["graphics"]["requested_profile"]==("virgl" if expected_virgl else "software"),before["graphics"]
             assert before["graphics"]["bridge_verified"]==expected_virgl,before["graphics"]
@@ -269,6 +291,9 @@ PYVIS
                 else:assert "virgl" in before["graphics"]["renderer"].lower(),before["graphics"]
             assert remote_text("viewport_input",action="tap",x=60,y=50)["accepted"]
             later=seen(True);assert later["sequence"]>before["sequence"] and later["project_state"]["clicked"]
+            viewer=_runtime_viewer_frame(project,bridge)
+            assert viewer["phase"]=="ready" and viewer["sequence"]>=later["sequence"]
+            assert Image.open(io.BytesIO(base64.b64decode(viewer["data"]))).getpixel((300,300))[1]>Image.open(io.BytesIO(base64.b64decode(viewer["data"]))).getpixel((300,300))[0]+40
             watched=remote("viewport_watch",count=2,interval_ms=250)
             assert len(watched["content"])==4 and all(watched["content"][i]["type"]=="image" for i in (1,3))
             samples=[json.loads(watched["content"][i]["text"]) for i in (0,2)]
