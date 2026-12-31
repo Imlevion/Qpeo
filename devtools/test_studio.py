@@ -22,14 +22,28 @@ def check(size=None):
     addEventListener('message',e=>{
       if(e.source!==parent)return;
       if(e.data?.check==='busy'){
-        if(!document.body.classList.contains('busyProject')||!$('currentInfo').textContent.includes('Moon')||!all('#new button')[1].disabled||$('recover').getBoundingClientRect().width===0||$('recent').getBoundingClientRect().width===0)throw Error('Confusing current project state');
+        if(!document.body.classList.contains('busyProject')||!$('currentInfo').textContent.includes('Moon')||all('#new button')[1].disabled||all('#recent button').some(b=>b.disabled)||$('recover').getBoundingClientRect().width===0||$('recent').getBoundingClientRect().width===0)throw Error('Confusing current project state');
         parent.postMessage({busyOk:true},'*')
       }
       if(e.data?.check==='unlocked'){
         if(document.body.classList.contains('busyProject')||!$('currentInfo').hidden||all('#new button')[1].disabled||all('#recent button').some(b=>b.disabled))throw Error('Project controls stayed locked after review');
         parent.postMessage({unlockedOk:true},'*')
       }
+      function tapScene(b){
+        b.scrollIntoView({block:'nearest',inline:'nearest'});
+        const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+        const hit=document.elementFromPoint(x,y);
+        if(b.disabled||b.closest('[inert]')||!b.contains(hit)||!b.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw Error('Home action not tappable: '+b.textContent);
+        for(const type of ['pointerdown','pointerup'])hit.dispatchEvent(new PointerEvent(type,{pointerId:44,pointerType:'touch',isPrimary:true,bubbles:true,clientX:x,clientY:y,button:0}));
+        hit.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX:x,clientY:y}));
+      }
+      if(e.data?.check==='resumePrepared')tapScene(all('#new button')[0]);
+      if(e.data?.check==='switchFolder'||e.data?.check==='activeFolder')tapScene(all('#new button')[1]);
       if(e.data?.check==='directSound'){
+        const a=$('repeat').getBoundingClientRect(), b0=$('sound').getBoundingClientRect();
+        if(Math.abs(a.width-b0.width)>1||Math.abs(a.height-b0.height)>1||Math.abs(a.top-b0.top)>1||b0.left-a.right<10||a.width<44||b0.width<44)throw Error('Quick controls not aligned/spaced: '+JSON.stringify([a.toJSON(),b0.toJSON()]));
+        if(!$('repeat').contains(document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)))throw Error('Replay icon not tappable');
+
         const b=$('sound'),r=b.getBoundingClientRect();
         const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
         if(b.inert||!b.contains(target)||!b.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw Error('Sound icon not tappable after returning');
@@ -107,6 +121,7 @@ def check(size=None):
       if(e.data.busyOk){window.busyVerified=true;return}
       if(e.data.unlockedOk){window.unlockVerified=true;return}
       const a=e.data.action;
+      if(a==='folder'&&window.testingSwitch)return;
       if(a==='ready'){
         if(sessionStorage.getItem('replay')){
           await sleep(500);
@@ -150,12 +165,28 @@ def check(size=None):
         document.getElementById('studio').contentWindow.postMessage({check:'busy'},'*');
         await sleep(350);
         if(!window.busyVerified)throw Error('Current project not verified');
+        clearInterval(pollTimer);pollTimer=null;
+        const scene=document.getElementById('studio').contentWindow;
+        scene.postMessage({check:'resumePrepared'},'*');await sleep(450);
+        if(inMenu||sectionName!=='session'||current.phase!=='prepared')throw Error('Prepared resume did not open current project');
+        hit('#start');hit('#projectTask').value='Keep draft task text';
+        hit('#studioHome').click();await sleep(450);
+        window.testingSwitch=true;
+        scene.postMessage({check:'switchFolder'},'*');await sleep(850);
+        if(inMenu||current.phase!=='idle'||pickerMode!=='existing'||!pickerData)throw Error('Prepared switch did not suspend and open folder');
+        hit('#pickerItems button');closePicker();window.testingSwitch=false;
+        render(fake);studio();await sleep(400);
         render({...fake,phase:'review',changes:[],artifacts:[],reconnect_available:false});await sleep(300);
         document.getElementById('studio').contentWindow.postMessage({check:'unlocked'},'*');
         await sleep(350);
         if(!window.unlockVerified)throw Error('Project menu did not unlock after review');
         const active={...fake,phase:'active',workspace:{...fake.workspace,access:true}};
         render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;
+        studio();await sleep(400);
+        window.testingSwitch=true;scene.postMessage({check:'activeFolder'},'*');await sleep(450);
+        window.testingSwitch=false;
+        if(inMenu||current.phase!=='active'||sectionName!=='session'||$('error').hidden)throw Error('Active folder tap failed to explain how to switch');
+        hit('#stop');
         await sleep(320);hit('#hubProviderPicker');auditStack();
         let completed=false,opened=false;
         const collect=e=>{if(e.data?.action==='provider')completed=true};
@@ -263,6 +294,7 @@ def check(size=None):
             if request['action']=='hub_select':events.append(request['provider'])
             if request['action']=='settings':events.append('saved' if request.get('language')=='en' else 'wrong-language')
             if request['action']=='exit':events.append('unexpected-exit')
+            if request['action']=='suspend':events.append('suspended' if request.get('task')=='Keep draft task text' else 'lost-task')
             data=b'{"phase":"idle","recent":[{"name":"Moon","path":"/Moon"}],"prefs":{"language":"en","auto":false},"hub":{"provider":"gemini","label":"Gemini","pending":[],"ready":false,"running":false},"device":{"configured":true,"free":5000}}'
             if request['action']=='browse':
                 data=b'{"roots":[{"name":"Projects","path":"/Projects"},{"name":"Android","permission_needed":true}],"path":"/Projects","label":"Projects","selectable":false,"items":[{"name":"Moon","path":"/Projects/Moon"}],"next_offset":null}'
@@ -280,10 +312,10 @@ def check(size=None):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         proc=subprocess.Popen([chrome,'--headless',*(['--no-sandbox'] if os.geteuid()==0 else []),'--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--autoplay-policy=no-user-gesture-required','--window-size='+size,'--user-data-dir='+profile,'http://127.0.0.1:'+str(server.server_port)+"/#test"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
-            until=time.monotonic()+55
-            while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
+            until=time.monotonic()+65
+            while time.monotonic()<until and proc.poll() is None and 'replayed' not in events and all(x in ('ready','suspended','new','folder','chatgpt','setup','settings','saved') for x in events):time.sleep(.15)
             if not events and proc.poll() is not None:raise AssertionError('Studio Chrome quit before launch')
-            assert events==['ready','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]
+            assert events==['ready','suspended','new','folder','chatgpt','setup','settings','saved','replayed'],events[:8]
             print('Studio: PASS (sandboxed Chrome, '+size+', visible hit targets, touch slide, distinct new/folder/AI/settings controls, provider, language, SFX, confirm cancel, back, save replay)')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)

@@ -256,6 +256,7 @@ def make_panel(runtime):
             if "recent" in d:self.recent_cache=[dict(row) for row in d["recent"]]
             else:d["recent"]=[dict(row) for row in self.recent_cache]
             if self.project and hasattr(self.project,"artifacts"):d["artifacts"]=self.project.artifacts.list()
+            if self.phase=="prepared":d["task"]=self.task
             if self.project:
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
@@ -492,6 +493,10 @@ def make_panel(runtime):
                     if self.thread and self.thread.is_alive():raise runtime.Fail("Wait for connection cleanup.")
                     if self.project.runtime_bridge.status()["state"]=="pending":
                         raise runtime.Fail("Reconnect to finish or cancel the pending job before suspending.")
+                    if self.phase=="prepared" and "task" in a:
+                        task=a["task"]
+                        if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Task must be at most 2400 characters")
+                        self.task=task.strip()
                     self.project.runtime_bridge.close();self.checkpoint()
                     # clear without deleting the durable staging directory
                     self.temp=None;self.clear();self.reconnect_available=False

@@ -138,10 +138,12 @@ with tempfile.TemporaryDirectory() as d:
     disposable=base/"home/Projects/Delete me"
     (disposable/"asset.txt").write_text("test")
     rejected(path=str(disposable),mode="delete",confirm=True)
-    call("suspend")
+    call("suspend",task="Keep draft task text")
     rejected(path=str(disposable),mode="delete",confirm=True)
     draft=next(r for r in call("status")["recent"] if r["path"]==str(disposable))
-    call("restore_draft",draft=draft["draft"]);call("discard")
+    call("restore_draft",draft=draft["draft"])
+    assert call("resume")["task"]=="Keep draft task text"
+    call("discard")
     rejected(path=str(disposable),mode="delete",confirm=False)
     rejected(path=str(disposable.parent),mode="delete",confirm=True)
     outside=base/"outside";outside.mkdir()

@@ -9,16 +9,17 @@ const page=document.querySelector('main');
 const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka folder'],settings:['Settings','Pengaturan'],setup:['AI connection','Koneksi AI'],prepared:['Start project','Mulai proyek'],active:['Active project','Proyek aktif'],connecting:['Connecting','Menghubungkan'],review:['Review edits','Tinjau edit'],complete:['Project result','Hasil proyek'],stopping:['Finishing','Menyelesaikan'],picker:['Choose folder','Pilih folder']};
 const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
 let menuKey='',menuRevision=0;
-const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved)&&!d.reconnect_available);
+const canSuspendProject=d=>['prepared','review'].includes(d.phase)&&d.runtime?.state!=='pending';
+const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&d.runtime?.state!=='pending'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved)&&!d.reconnect_available);
 function sendMenu(menu){
  if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
  const switchable=canSwitchProject(current);
  const resume=switchable?'':tr(...(phaseNames[current.phase]||phaseNames.active));
- const key=JSON.stringify([current.phase,resume,current.hub.label,current.workspace?.name,studioRows.map(f=>[f.name,f.path,f.draft,f.recovery])]);
+ const key=JSON.stringify([current.phase,resume,current.hub.label,current.workspace?.name,canSuspendProject(current),studioRows.map(f=>[f.name,f.path,f.draft,f.recovery])]);
  if(!menu&&key===menuKey)return;
  menuKey=key;menuRevision++;
- postScene({home:true,menu,revision:menuRevision,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume,project:current.workspace?.name||''})
+ postScene({home:true,menu,revision:menuRevision,id:!en,provider:current.hub.label,names:studioRows.map(f=>f.name),resume,canSuspend:canSuspendProject(current),project:current.workspace?.name||''})
 }
 function togglePage(show){
  inMenu=!show;
@@ -32,11 +33,23 @@ function resetFolder(){
  $('folder').value='';$('share').value='';fileOptions.open=false;
  text('folderLabel',tr('Choose folder','Pilih folder'))
 }
+function suspendArgs(){return current?.phase==='prepared'?{task:taskField.value}:{}}
+async function ensureSwitchable(){
+ if(!current||locked)return false;
+ if(current.phase==='idle')return true;
+ // Show the working session before a network action, including error feedback.
+ gotoSection('session');
+ if(canSwitchProject(current))return !!await act('reset');
+ if(canSuspendProject(current))return !!await act('suspend',suspendArgs());
+ message(current.runtime?.state==='pending'?tr('A runtime job is still running. Finish or cancel it before switching.','Pekerjaan runtime masih berjalan. Selesaikan atau batalkan sebelum mengganti proyek.'):tr('Stop and review the current project before switching.','Hentikan dan tinjau proyek saat ini sebelum mengganti.'));
+ return false
+}
 function browseExisting(){
  if(locked)return;pickerMode='existing';
  browse('~/Projects')
 }
 function studio(){
+ if(providerLaunch)cancelProviderLaunch();
  message('');
  if(!sceneReady)return;
  if(pickerMode)closePicker();
@@ -59,7 +72,7 @@ function paintPage(d){
  }
  for(const b of page.querySelectorAll('#menuFallback button')){
   const dest=b.dataset.dest;
-  b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')||(['new','folder'].includes(dest)&&!canSwitchProject(d))
+  b.hidden=dest===sectionName||!!pickerMode||(dest==='session'&&d.phase==='idle')
  }
  if(inMenu&&sceneReady&&!providerLaunch)sendMenu(false);
  const folder=state==='folder'&&!!$('folder').value;
@@ -83,8 +96,7 @@ function fallbackMenu(){
   const b=dialogButton(tr(...(phaseNames[dest]||['Resume','Lanjutkan'])),async()=>{
    if(!current||locked)return;
    if(dest==='new'||dest==='folder'){
-    if(!canSwitchProject(current)){gotoSection('session');return}
-    if(current.phase!=='idle'&&!await act('reset')){gotoSection('session');return}
+    if(!await ensureSwitchable())return;
     resetFolder();choose(dest==='new'?'new':'existing')
    }
    gotoSection(dest);if(dest==='folder')browseExisting()
@@ -122,26 +134,22 @@ window.addEventListener('message',async e=>{
  if(action==='minimize'&&inMenu){location.href='qpeo://minimize';return}
  if(!current||!inMenu||!['resume','new','folder','setup','settings','recent','manage','project_context'].includes(action))return;
  if(locked){gotoSection('session');message(tr('Wait for the current operation to finish.','Tunggu operasi selesai.'));return}
- if(action==='manage'){await manageProjects();return}
- if(action==='project_context'){
-  if(e.data.revision!==menuRevision||!Number.isInteger(index)||!studioRows[index])return;
-  await manageProjects(studioRows[index]);return
- }
+ if(action==='resume'){gotoSection(current.phase==='idle'?'new':'session');cueUI('open');return}
  if(action==='settings'||action==='setup'){gotoSection(action);cueUI('open');return}
- if(current.phase!=='idle'){
-  const wantsFolder=['new','folder','recent'].includes(action);
-  if(wantsFolder&&canSwitchProject(current)){
-   if(!await act('reset')){gotoSection('session');return}
-  }else{
-   gotoSection('session');
-   if(wantsFolder)message(tr('Finish or resume the current project before opening another folder.','Selesaikan atau lanjutkan proyek saat ini sebelum membuka folder lain.'));
-   return
-  }
+ // Resolve recent index against the exact shelf revision before any await.
+ const recentAction=action==='recent'||action==='project_context';
+ const selected=recentAction&&e.data.revision===menuRevision&&Number.isInteger(index)?studioRows[index]:null;
+ if(recentAction&&!selected){sendMenu(true);postScene({cmd:'notice',text:tr('Project list changed. Tap again.','Daftar proyek berubah. Ketuk lagi.')});return}
+ if(!await ensureSwitchable())return;
+ if(action==='manage'||action==='project_context'){
+  // Re-read a suspended entry so its draft cannot be deleted as an ordinary folder.
+  const row=selected&&(current.recent||[]).find(r=>r.path===selected.path);
+  await manageProjects(row||null);return
  }
  cueUI('open');
  if(action==='folder'||action==='recent'){
   resetFolder();choose('existing');gotoSection('folder');
-  const f=action==='recent'&&Number.isInteger(index)&&studioRows[index];
+  const f=action==='recent'&&((current.recent||[]).find(r=>r.path===selected.path)||selected);
   if(f?.draft){if(await act('restore_draft',{draft:f.draft}))gotoSection('session');return}
   if(f){setSelected('existing',f.path,f.name);$('prepareForm').requestSubmit()}
   else browseExisting();
@@ -524,7 +532,7 @@ function artifactPanel(id){
 }
 const suspendButton=document.createElement('button');
 suspendButton.type='button';suspendButton.className='wide secondary';suspendButton.textContent=tr('Suspend & switch project','Tunda & ganti proyek');
-suspendButton.onclick=async()=>{if(await act('suspend'))studio()};
+suspendButton.onclick=async()=>{if(await act('suspend',suspendArgs()))studio()};
 $('reviewNote').after(suspendButton);
 const suspendPrepared=suspendButton.cloneNode(true);suspendPrepared.onclick=suspendButton.onclick;
 $('back').parentElement.after(suspendPrepared);
@@ -595,8 +603,12 @@ $('activePath').after(access);
 $('openNow').after(handoffNote,visualPreview,runtimeActive);
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
+let taskViewKey='';
 function drawHome(d){
- manageButton.disabled=locked||!canSwitchProject(d);
+ const taskKey=(d.workspace?.id||'')+':'+d.phase;
+ if(d.phase==='prepared'&&taskViewKey!==taskKey)taskField.value=d.task||'';
+ taskViewKey=taskKey;
+ manageButton.disabled=locked;
  drawArtifacts(d);drawRecovery(d);
  draftList.replaceChildren();
  const drafts=(d.recent||[]).filter(r=>r.draft);
@@ -774,8 +786,8 @@ function qpeoConfirm(copy){
  return new Promise(resolve=>dialogResolve=resolve)
 }
 async function manageProjects(selected=null,picker=null){
- if(locked||!current||!canSwitchProject(current)){message(tr('Finish the current project first.','Selesaikan proyek saat ini dahulu.'));return}
- if(current.phase!=='idle'&&!await act('reset'))return;
+ if(!current||locked||!await ensureSwitchable())return;
+ if(selected)selected=(current.recent||[]).find(r=>r.path===selected.path)||selected;
  const rows=selected?[selected]:(current.recent||[]);
  openDialog(selected?selected.name:tr('Manage projects','Kelola proyek'),'confirm');
  const content=$('dialogContent');
