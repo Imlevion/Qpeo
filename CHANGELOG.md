@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.29.0-rc4 — project navigation and quick controls (2026-12-31)
+
+- Both Studio quick controls share a single fixed-size geometry and placement context, with equal hit targets and clear spacing.
+- Resume, Open folder, recent projects and settings navigation are independent of decorative animation completion. Provider handoff retains its animation.
+- Safely suspend prepared or reviewed projects when switching; retain entered task text and staged work, and restore a draft without losing its task. Active or pending sessions show the actionable session instead of silently locking the menu.
+- Align the project form mode with its navigation destination, preventing stale folder controls from appearing in New project.
+- Expanded browser regression checks exercise direct touch hit targets and project switching, not just the disabled state.
+
+- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52961056777). [Packaging run](https://github.com/Imlevion/Qpeo/actions/runs/52961597645) starts only after successful gate; Runtime extension unchanged.
+
 ## 0.29.0-rc3 — direct interaction and spacing (2026-12-31)
 
 - Restore direct sound button hit-testing after every Studio transition, add a synchronized sound toggle in the work sheet header.

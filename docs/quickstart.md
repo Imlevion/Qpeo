@@ -1,6 +1,6 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.29.0-rc1 and Qpeo Runtime 0.29.0-rc1. Update both packages for the same-certificate native workflow; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
+For Qpeo 0.29.0-rc4 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
 
 ## 1. Connect your local Linux environment
 
@@ -11,7 +11,9 @@ The original rootfs used by rc1 is still accepted by rc2. The rc2 importer trans
 ## 2. Choose the actual project
 
 - **New project:** create a folder for a new project.
-- **Open folder:** choose an existing local folder via Android's document picker; select the eligible project files Qpeo may share.
+- **Current project:** immediately reopen the current session, including a prepared project that has not started.
+- **Open folder:** choose an existing local folder via Android's document picker; select the eligible project files Qpeo may share. If a project is prepared or has unsaved review changes, switching safely suspends it as a draft first (including the entered task), unless a runtime job is still pending. While AI access is active, Qpeo opens the current session and explains that you must stop and review it before switching.
+- **Recent projects:** tap to open, or hold to manage. Saved drafts and unfinished writes remain protected; deletion requires a separate confirmation.
 - If you want the AI to edit, turn off read-only mode. Original files are not silently overwritten.
 - The selected folder is the authoritative project. Qpeo maintains a staged source snapshot and transfers relevant files to runtime jobs. It is not yet a live shared filesystem.
 
