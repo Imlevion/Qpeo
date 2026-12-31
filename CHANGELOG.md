@@ -4,7 +4,7 @@
 
 - Keep the service separate from the activity; remove process-wide WebView timer suspension.
 - Retain staged source and output journals in private storage, opt-in draft restore and suspend/switch; reconnect a live in-memory workspace after relay failure.
-- Native Linux can coexist with local WASM/JS/WebView; cloud remains explicit and exclusive.
+- Native Linux can coexist with local WASM/JS/WebView; cloud remains explicit and exclusive. A surviving native job can be recovered by its persisted ID after renewed owner consent, including partial output download resume; no script replay.
 - Add Android Picture-in-Picture for the actual runtime viewport, with system-controlled resize and an in-app fallback.
 - Native binary transfers stream bounded chunks and support larger assets/output; batch save remains create-only and verifies each file.
 - Improve completed/no-change folder navigation, runtime button state, OAuth approval spacing, save feedback and resume instructions.

@@ -236,7 +236,11 @@ class Hub:
             old=self.backend
             self.project.known.clear()
             self.project.preview_frame=None
-            if hasattr(self.project,"runtime_bridge"):self.project.runtime_bridge.close()
+            if hasattr(self.project,"runtime_bridge"):
+                bridge=self.project.runtime_bridge
+                # An owner-approved local workspace transfer includes its current
+                # local compute session; do not silently carry cloud upload consent.
+                if not hasattr(bridge,"local") or bridge.active is not bridge.local:bridge.close()
             self.project.refresh()
             self.backend=replacement;self.provider=provider
             old.close()

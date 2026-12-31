@@ -39,10 +39,10 @@ A feature must have functional tests and a reproducible real workload when possi
 
 | Area | Implemented in source | Remaining gate |
 |---|---|---|
-| Session continuity | Relay reconnect retains in-process jobs; private durable source and artifact journals; explicit suspend/restore; remove process-wide timer pause | Process-death in-flight job recovery, OEM/network lifecycle and complete regression gate |
+| Session continuity | Relay reconnect retains in-process jobs; private durable source, artifact and native job journals; explicit suspend/restore; remove process-wide timer pause | Native surviving-job recovery tested without replay; OEM/network lifecycle and complete regression gate still required |
 | Project switching | Completed or empty review unlock; pending work can be suspended | Actual touch/layout validation; incomplete SAF recovery UX |
 | Local execution | Native additive to WASM/JS/WebView; explicit cloud isolation | Task-aware routing beyond explicit engine selection; broader adapters |
-| File workflow | Save all staged files; verified create-only writes; native 128 MiB per-file / 256 MiB transfer budgets | Full-size stress and restartable transfers after process death; real large PBR workflow |
+| File workflow | Save all staged files; verified create-only writes; native 128 MiB per-file / 256 MiB transfer budgets | Authenticated partial-download offset resume implemented and tested; full-size stress and real large PBR workflow |
 | User viewport | On-demand actual runtime frames, separate native peek, Android PiP, in-app/split-screen fallback | Android compile and live PiP/resize/freshness tests; user input ownership and performance |
 | UI | Spaced runtime controls and OAuth panel, disabled state, draft navigation, save/resume feedback | Browser/device viewport and font-scaling audit; complete diagnostics audit |
 

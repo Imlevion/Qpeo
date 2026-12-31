@@ -313,7 +313,7 @@ def make_panel(runtime):
             from qpeo_artifacts import ArtifactVault
             self.project.artifacts=ArtifactVault(Path(self.temp.name)/"artifact-vault",tempfile.gettempdir())
             self.project.runtime_bridge=RuntimeManager(
-                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts,NativeBridge(native_config) if _context is not None else None),
+                LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts,NativeBridge(native_config) if _context is not None else None,journal=Path(self.temp.name)/"native-job.json"),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             self.project.instructions+=" For visual tasks use a single preview operation to inspect an actual shared image; local or optional cloud runtime operations are available only when the owner enables them for this project; never claim a visual check from source or logs alone. Workspace: "+json.dumps(label,ensure_ascii=False)+"; session "+self.project.workspace_id+". Use only this session's relative file paths. If asked for another workspace, stop."
@@ -633,6 +633,9 @@ def project_handoff():
                 prompt+=" On-device runtime is enabled. Use runtime_run with engine python or javascript, script, optional Pyodide packages and frame_path (default renders/frame.png), then runtime_poll. Python writes images under /work/renders; JavaScript uses writeFrame(path, bytes). Use runtime_preview then runtime_poll to inspect an actual rendered image. For visual tasks compatible with WebView, open an on-demand persistent WebView viewport using viewport_open (viewport_assets lists supported local binary assets; choose assets by relative path), then viewport_observe to inspect real frames, page state and console; use viewport_input to test tap, swipe or keys; reopen after source edits; viewport_close when finished. Use viewport_watch for sequential frames. If and only if the owner enables the trusted native companion, discover installed executables and display in runtime_capabilities, then use engine native with Bash and optional on-demand X11 viewport; native packages still need real device testing. No automatic cloud fallback. Use runtime_capabilities and runtime_packages to discover real support. Pass assets for local inputs; requested outputs go through the shared artifact vault. Python writes files in $QPEO_OUTPUT_DIR; JavaScript calls writeArtifact(name,data). Local project owner reviews and saves generated artifacts; never claim they are already saved. Keep persistent source edits via Qpeo."
             else:
                 prompt+=" Optional cloud runtime is explicitly enabled. Use runtime_run with Bash script and runtime_poll. Save real visual output under $QPEO_RENDER_DIR and use runtime_preview plus runtime_poll to inspect it. Keep source edits in the staged Android workspace via Qpeo."
+        rt=d.get("runtime",{})
+        if rt.get("job"):
+            prompt+=" Existing runtime job "+rt["job"]+" is recorded. Inspect runtime_poll first if that job is pending; do not re-run blindly."
         if getattr(_panel,"previous_provider",None):
             from qpeo_hub import PROVIDERS
             prompt+=" Continue the same staged workspace after switching from "+PROVIDERS[_panel.previous_provider]+". Read current files before editing; preserve completed work. The previous chat history is not transferred."
@@ -642,27 +645,29 @@ def project_handoff():
 
 # Android-only, user-initiated visual feedback. No MCP operation can read an
 # arbitrary render path, launch a WebView, request device screenshots or run code.
-def _visual_project(expected=None):
+def _visual_project(expected=None,local_only=False):
     import time
-    if not _panel or _panel.phase!="active" or not _panel.project:
-        raise RuntimeError("Activate a project first")
+    if not _panel or not _panel.project:raise RuntimeError("Activate a project first")
     p=_panel.project
-    if (expected is not None and p.workspace_id!=expected) or _panel.hub.project is not p or not _panel.hub.ready or p.session.armed_until<=time.monotonic():
+    if expected is not None and p.workspace_id!=expected:raise RuntimeError("Preview workspace changed")
+    if local_only and _panel.phase=="review" and _panel.reconnect_available and not getattr(_panel,"restored_draft",False):
+        return p
+    if _panel.phase!="active" or _panel.hub.project is not p or not _panel.hub.ready or p.session.armed_until<=time.monotonic():
         raise RuntimeError("Preview workspace is no longer active")
     return p
 
 def visual_state(expected=None):
     if not _panel:raise RuntimeError("Activate a project first")
     with _panel.lock, _panel.hub.lock:
-        p=_visual_project(expected)
+        p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
         entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider})
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider,"connected":_panel.phase=="active"})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")
     with _panel.lock, _panel.hub.lock:
-        p=_visual_project(expected)
+        p=_visual_project(expected,local_only=True)
         if path not in p.baseline:raise RuntimeError("Resource not selected")
         # No file, path, credentials, or data from the original device is exposed.
         ext=Path(path).suffix.lower()
@@ -691,7 +696,7 @@ def visual_publish(expected,provider,revision,kind,width,height,encoded):
 def visual_runtime_frame(expected):
     if not _panel:raise RuntimeError("No active project")
     with _panel.lock,_panel.hub.lock:
-        p=_visual_project(expected)
+        p=_visual_project(expected,local_only=True)
         bridge=p.runtime_bridge
         with bridge.lock:
             if bridge.enabled and bridge.active is bridge.local and bridge.local.viewport.revision is not None:

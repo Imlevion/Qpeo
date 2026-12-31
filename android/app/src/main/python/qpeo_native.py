@@ -1,5 +1,5 @@
 """Loopback-only authenticated transport to an explicitly trusted local companion."""
-import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time,shutil
+import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time,shutil,stat
 from pathlib import Path
 from qpeo_artifacts import valid_name
 
@@ -63,19 +63,44 @@ class NativeBridge:
             except Exception:pass
             raise
     def pull(self,workspace,job,manifest):
+        if not re.fullmatch(r"[0-9a-f]{16,32}",workspace) or not re.fullmatch(r"[0-9a-f]{16,32}",job):raise ValueError("Invalid native output identity.")
         if not isinstance(manifest,list) or len(manifest)>8:raise ValueError("Invalid native output manifest.")
-        self.release_local(job)
-        temp=tempfile.TemporaryDirectory(prefix="qpeo-runtime-output-",dir=self.cache)
+        cache=Path(self.cache or tempfile.gettempdir()).resolve()
+        directory=cache/("qpeo-runtime-output-"+workspace+"-"+job)
+        # The same authenticated job and manifest may continue an interrupted
+        # download at the last durable byte; a different manifest cannot reuse it.
+        rows=[];total=0;names=set();identity=[]
+        for row in manifest:
+            name,size,h=row.get("name"),row.get("bytes"),row.get("sha256")
+            if not valid_name(name) or name in names or type(size) is not int or not 0<size<=128*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
+            total+=size;names.add(name)
+            if total>256*1024*1024:raise ValueError("Output storage budget exceeded.")
+            identity.append({"name":name,"bytes":size,"sha256":h})
+        if directory.exists() and (directory.resolve()!=directory or not directory.is_dir()):raise ValueError("Unsafe output cache.")
+        directory.mkdir(mode=0o700,exist_ok=True)
+        index=directory/".resume.json"
+        old=None
+        if index.exists() and not index.is_symlink() and index.stat().st_size<65536:
+            try:old=json.loads(index.read_text())
+            except (ValueError,OSError):pass
+        if old!=identity:
+            shutil.rmtree(directory);directory.mkdir(mode=0o700)
+            from qpeo_drafts import atomic_json
+            atomic_json(index,identity)
+        with self.lock:self.outputs[job]=directory
         try:
-            rows=[];total=0;names=set()
-            for index,row in enumerate(manifest):
-                name,size,h=row.get("name"),row.get("bytes"),row.get("sha256")
-                if not valid_name(name) or name in names or type(size) is not int or not 0<size<=128*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
-                total+=size;names.add(name)
-                if total>256*1024*1024 or shutil.disk_usage(temp.name).free<size+64*1024*1024:raise ValueError("Output storage budget exceeded.")
-                path=Path(temp.name)/("part-"+str(index));digest=hashlib.sha256()
-                with path.open("xb") as f:
-                    for offset in range(0,size,CHUNK):
+            for i,row in enumerate(identity):
+                name,size,h=row["name"],row["bytes"],row["sha256"]
+                path=directory/("part-"+str(i));digest=hashlib.sha256();offset=0
+                if path.is_symlink():raise ValueError("Unsafe partial output.")
+                if path.exists():
+                    st=path.lstat()
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>size:raise ValueError("Unsafe partial output.")
+                    with path.open("rb") as f:
+                        while block:=f.read(65536):digest.update(block);offset+=len(block)
+                if shutil.disk_usage(directory).free<size-offset+64*1024*1024:raise ValueError("Output storage budget exceeded.")
+                with path.open("ab" if offset else "wb") as f:
+                    while offset<size:
                         for attempt in range(3):
                             try:
                                 result=self.send("read",workspace=workspace,job=job,name=name,offset=offset)
@@ -85,15 +110,21 @@ class NativeBridge:
                                 time.sleep(.2*(attempt+1))
                         data=base64.b64decode(result["data"],validate=True)
                         if len(data)!=min(CHUNK,size-offset):raise ValueError("Native artifact chunk mismatch.")
-                        f.write(data);digest.update(data)
-                if digest.hexdigest()!=h:raise ValueError("Native artifact integrity failure.")
-                rows.append({"name":name,"bytes":size,"sha256":h,"local_path":str(path.resolve())})
-            with self.lock:self.outputs[job]=temp
+                        f.write(data);digest.update(data);offset+=len(data)
+                        # Bound crash loss without forcing an fsync for every 48 KiB read.
+                        if offset% (CHUNK*16)==0:f.flush()
+                    f.flush();__import__("os").fsync(f.fileno())
+                if digest.hexdigest()!=h:
+                    path.unlink(missing_ok=True);raise ValueError("Native artifact integrity failure.")
+                rows.append({**row,"local_path":str(path)})
             return rows
-        except BaseException:temp.cleanup();raise
+        except BaseException:
+            # A process interruption leaves only private, untrusted partial bytes;
+            # the next poll must still validate the manifest and whole-file digest.
+            raise
     def release_local(self,job):
-        with self.lock:t=self.outputs.pop(job,None)
-        if t:t.cleanup()
+        with self.lock:p=self.outputs.pop(job,None)
+        if p:shutil.rmtree(p,ignore_errors=True)
     def request(self,body):
         body=dict(body);op=body.pop("op");workspace=body["workspace"];job=body.get("job")
         if op=="start":

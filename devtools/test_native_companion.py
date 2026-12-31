@@ -74,6 +74,48 @@ with tempfile.TemporaryDirectory() as tmp:
         assert r["exit_code"]==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
         # Exercise actual binary transfer beyond the previous 8 MiB output cap.
+        # Simulate app process loss after an accepted native job. Restore from
+        # only the durable job identifier; never re-submit the original script.
+        from qpeo_drafts import atomic_json
+        import secrets
+        wid=secrets.token_hex(16);jid=secrets.token_hex(8)
+        native.upload(wid,jid,[])
+        native.send("start",workspace=wid,job=jid,script='sleep 1; printf recovered > "$QPEO_OUTPUT_DIR/recovered.txt"',seconds=30,outputs=["recovered.txt"],frame_path="renders/frame.png")
+        journal=root/"recovery-job.json"
+        # Wait until the companion has a verified manifest, then place a
+        # correctly identified partial file as if the app died mid-transfer.
+        until=time.monotonic()+35
+        while time.monotonic()<until:
+            native_result=native.send("poll",workspace=wid,job=jid)
+            if not native_result.get("pending"):break
+            time.sleep(.1)
+        assert not native_result.get("pending"),"Recovery fixture did not finish"
+        output_dir=cache/("qpeo-runtime-output-"+wid+"-"+jid);output_dir.mkdir()
+        atomic_json(output_dir/".resume.json",native_result["artifacts"])
+        (output_dir/"part-0").write_bytes(b"rec")
+        transferred=[]
+        original_send=native.send
+        def capture_offset(op,**args):
+            if op=="read" and args.get("job")==jid:transferred.append(args["offset"])
+            return original_send(op,**args)
+        native.send=capture_offset
+        atomic_json(journal,{"workspace":wid,"job":jid,"state":"pending","revision":project.preview_revision,"deadline":time.time()+40,"frame":"renders/frame.png","outputs":["recovered.txt"]})
+        recovered=LocalRuntime(project,no_cloud,lambda:True,q.remote_secret_guard,None,assets,vault,native,journal)
+        recovered_manager=RuntimeManager(recovered,ExternalRuntime(project,no_cloud,lambda:False,q.remote_secret_guard))
+        assert recovered_manager.status()["recoverable_native_job"]==jid and not recovered_manager.enabled
+        recovered_manager.enable(True,"native")
+        end=time.monotonic()+40
+        while time.monotonic()<end:
+            result=json.loads(recovered_manager.operation("runtime_poll",{"job":jid})["content"][0]["text"])
+            if result["status"]!="pending":break
+            time.sleep(.1)
+        assert result["status"]=="done" and result["exit_code"]==0,result
+        assert vault.get("artifacts/recovered.txt")[0].read_text()=="recovered"
+        assert transferred==[3],transferred
+        native.send=original_send
+        assert json.loads(journal.read_text())["state"]=="done"
+        recovered_manager.close()
+        print("Native job recovery without script replay: PASS",flush=True)
         r=wait(call("runtime_run",engine="native",script='dd if=/dev/zero of="$QPEO_OUTPUT_DIR/large.bin" bs=1M count=10 status=none',outputs=["large.bin"]))
         assert r["exit_code"]==0,r
         large,meta=vault.get("artifacts/large.bin")

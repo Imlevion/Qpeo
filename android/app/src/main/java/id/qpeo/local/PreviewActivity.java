@@ -38,7 +38,7 @@ public final class PreviewActivity extends Activity {
     private volatile String workspace=null,provider="";
     private String entry=null;
     private int revision=-1,rendered=-1,importedRevision=-1;
-    private boolean stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,liveMode=false,polling=false;
+    private boolean connected=false,stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,liveMode=false,polling=false;
     private Object python(String name,Object...args) {
         return Python.getInstance().getModule("qpeo_android").callAttr(name,args);
     }
@@ -149,11 +149,11 @@ public final class PreviewActivity extends Activity {
         return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",h,new ByteArrayInputStream(new byte[0]));
     }
     private void updateButtons(){
-        share.setEnabled(workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
+        share.setEnabled(connected&&workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
         if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
         if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&liveMode&&!busy);
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
-        if(autoShare!=null)autoShare.setEnabled(workspace!=null&&!importMode&&entry!=null);
+        if(autoShare!=null)autoShare.setEnabled(connected&&workspace!=null&&!importMode&&entry!=null);
     }
     private void updateStatus(){
         if(runtimeMode){updateButtons();return;}
@@ -179,6 +179,8 @@ public final class PreviewActivity extends Activity {
                     polling=false;if(stopped)return;
                     String id=d.optString("id");int next=d.optInt("revision");String nextEntry=d.isNull("entry")?null:d.optString("entry");
                     String nextProvider=d.optString("provider");
+                    connected=d.optBoolean("connected",true);
+                    if(!connected)autoShare.setChecked(false);
                     boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
                     if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
                     workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
@@ -256,7 +258,7 @@ public final class PreviewActivity extends Activity {
                     image.setImageBitmap(frame);image.setVisibility(View.VISIBLE);
                 }
                 if(frame==null&&liveMode){liveMode=false;releaseImport();if(isInPictureInPictureMode())finish();}
-                status.setText(message);updateButtons();
+                status.setText(message+(connected?"":" · AI connection interrupted"));updateButtons();
             });
         });
     }

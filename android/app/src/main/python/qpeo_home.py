@@ -587,7 +587,7 @@ function drawHome(d){
    b.textContent=rt.local_enabled?tr('Disable all local execution','Nonaktifkan semua eksekusi lokal'):tr('Enable local runtime','Aktifkan runtime lokal');
    native.hidden=!rt.native_configured;native.textContent=rt.native_enabled?tr('Disable Linux only','Nonaktifkan Linux saja'):tr('Enable trusted local companion','Aktifkan companion lokal');
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.cloud_enabled?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
-   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):rt.mode==='native'?tr('Local Python / JS / WebView + Linux · ','Python / JS / WebView + Linux lokal · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.'));
+   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):rt.mode==='native'?tr('Local Python / JS / WebView + Linux · ','Python / JS / WebView + Linux lokal · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.')+(rt.recoverable_native_job?tr(' · Enable Linux to check pending job ',' · Aktifkan Linux untuk memeriksa pekerjaan ')+rt.recoverable_native_job:''));
  }
 
  $('hubDetails').hidden=!h.ready;
@@ -754,7 +754,7 @@ for(const [host,anchor] of [[activeProvider,$('openNow')],[preparedProvider,task
 $('hubProvider').onchange=async()=>{
  const p=$('hubProvider').value,old=current.hub.provider;
  if(p===old)return;
- if(current.phase==='active'&&!await qpeoConfirm(tr('Transfer this workspace to the selected AI? The previous AI loses access. Your staged files and task stay here.','Alihkan proyek ke AI pilihan? AI sebelumnya kehilangan akses. File sementara dan tugas tetap tersimpan.'))){
+ if(current.phase==='active'&&!await qpeoConfirm(tr('Transfer this workspace to the selected AI? The previous AI loses access. Your staged files, task and enabled local runtime stay here. Cloud upload permission resets.','Alihkan proyek ke AI pilihan? AI sebelumnya kehilangan akses. File sementara, tugas dan runtime lokal tetap di sini. Izin unggah cloud direset.'))){
   $('hubProvider').value=old;syncSelectors();return
  }
  await act('hub_select',{provider:p,confirm:true});

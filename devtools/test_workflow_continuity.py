@@ -59,13 +59,22 @@ with tempfile.TemporaryDirectory() as directory:
     # Durable journal exists outside the cache; restore into a new panel with no active remote grant.
     panel.action({"action":"prepare","mode":"new","parent":"~/Projects","name":"Draft"})
     panel.project.run({"ops":[{"tool":"write","args":{"path":"draft.py","text":"print('durable')"}}]})
+    import hashlib
+    transfer=Path(tempfile.mkdtemp(prefix="qpeo-runtime-output-"))
+    output=transfer/"part-0";output.write_bytes(b"durable artifact")
+    vault=panel.project.artifacts
+    vault.ingest([{"name":"draft.txt","bytes":output.stat().st_size,"sha256":hashlib.sha256(output.read_bytes()).hexdigest(),"local_path":str(output)}],["draft.txt"],"native",panel.project.preview_revision)
     panel.action({"action":"suspend"})
+    output.unlink();transfer.rmdir()
     saved=next(r for r in panel.status()["recent"] if r.get("draft"))
     panel.close()
     panel=app.make_panel(q);panel.hub.local_only=True
     restored=panel.action({"action":"restore_draft","draft":saved["draft"]})
     assert restored["phase"]=="review" and not restored["workspace"]["access"]
     assert panel.project.changed()[0][0]=="draft.py"
+    assert panel.project.artifacts.get("artifacts/draft.txt")[0].read_bytes()==b"durable artifact"
+    panel.action({"action":"artifact_save_all","confirm":True})
+    assert (home/"Projects/Draft/artifacts/draft.txt").read_bytes()==b"durable artifact"
     assert panel.action({"action":"resume"})["phase"]=="prepared"
     assert not panel.project.runtime_bridge.enabled
     panel.action({"action":"start"});await_phase(panel,"active")
