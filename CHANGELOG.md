@@ -8,7 +8,7 @@
 - Align the project form mode with its navigation destination, preventing stale folder controls from appearing in New project.
 - Expanded browser regression checks exercise direct touch hit targets and project switching, not just the disabled state.
 
-- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52961056777). [Packaging run](https://github.com/Imlevion/Qpeo/actions/runs/52961597645) starts only after successful gate; Runtime extension unchanged.
+- [Exact-source integration gate: 7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52961056777). [Packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52961597645) after successful gate; main APK verified with the existing certificate (v2/v3), ZIP integrity and SHA-256. Runtime extension unchanged.
 
 ## 0.29.0-rc3 — direct interaction and spacing (2026-12-31)
 
