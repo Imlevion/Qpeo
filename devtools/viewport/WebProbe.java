@@ -9,9 +9,9 @@ import android.webkit.WebView;
 import id.qpeo.local.LiveViewport;
 import org.json.*;
 import java.nio.charset.StandardCharsets;
-import java.lang.reflect.Field;
 
-// Standalone, emulator-only Android test process. The only input is this fixture.
+
+// Emulator-only Android test hosted by a stock scripting app. The only input is this fixture.
 public final class WebProbe {
     static final String ID="0123456789abcdef0123456789abcdef";
     static Context context;
@@ -34,7 +34,7 @@ public final class WebProbe {
                 int pixel=bitmap.getPixel(300,300);
                 bitmap.recycle();
                 if((tapped?1:-1)*(Color.green(pixel)-Color.red(pixel))>80){
-                    System.out.println("WEB_FRAME sequence="+last.getLong("sequence")+" rgb="+Integer.toHexString(pixel)+" state="+scene);
+                    android.util.Log.i("QpeoCheck","WEB_FRAME sequence="+last.getLong("sequence")+" rgb="+Integer.toHexString(pixel)+" state="+scene);
                     return last.getLong("sequence");
                 }
             }
@@ -52,35 +52,17 @@ public final class WebProbe {
         observe(true,before);
         call("close",new JSONObject());
         if(!"closed".equals(call("status",new JSONObject()).getString("phase")))throw new AssertionError("Not closed");
-        System.out.println("ANDROID_WEBVIEW_PASS");
+        android.util.Log.i("QpeoCheck","ANDROID_WEBVIEW_PASS");
     }
-    public static void main(String[] ignored)throws Exception {
-        if(!Build.FINGERPRINT.contains("generic")&&!Build.MODEL.contains("sdk")&&!Build.PRODUCT.startsWith("sdk"))throw new IllegalStateException("Emulator only");
-        Looper.prepareMainLooper();
-        Class<?> at=Class.forName("android.app.ActivityThread");
-        Object thread=at.getMethod("systemMain").invoke(null);
-        Context system=(Context)at.getMethod("getSystemContext").invoke(thread);
-        Context shell=system.createPackageContext("com.android.shell",0);
-        // A package context derived from the system context inherits the wrong
-        // attribution for Settings. Use a fresh application context belonging
-        // to this process's own shell UID, just as Android does at startup.
-        if(shell.getApplicationInfo().uid!=android.os.Process.myUid())throw new IllegalStateException("Unexpected UID");
-        Class<?> ci=Class.forName("android.app.ContextImpl");
-        Field pkg=ci.getDeclaredField("mPackageInfo");
-        pkg.setAccessible(true);
-        Object loaded=pkg.get(shell);
-        Class<?> apk=Class.forName("android.app.LoadedApk");
-        Application app=(Application)apk.getMethod("makeApplication",boolean.class,Instrumentation.class).invoke(loaded,true,null);
-        Field initial=at.getDeclaredField("mInitialApplication");
-        initial.setAccessible(true);
-        initial.set(thread,app);
-        context=app;
-        System.out.println("Context "+context.getPackageName()+" UID "+android.os.Process.myUid());
-        System.out.println("WEB_PROVIDER "+WebView.getCurrentWebViewPackage());
-        new Thread(()->{
-            try{test();System.exit(0);}
-            catch(Throwable e){e.printStackTrace();System.exit(1);}
-        }).start();
-        Looper.loop();
+    public static void run(Context host) {
+        if(!Build.PRODUCT.startsWith("sdk")||Looper.myLooper()==Looper.getMainLooper())
+            throw new IllegalStateException("Emulator worker only");
+        context=host.getApplicationContext();
+        android.util.Log.i("QpeoCheck","WEB_PROVIDER "+WebView.getCurrentWebViewPackage());
+        try {
+            test();
+        } catch(Throwable e) {
+            android.util.Log.e("QpeoCheck","WEB_FAIL",e);
+        }
     }
 }
