@@ -2,6 +2,12 @@ name: Native platform development tests (no APK)
 on:
   push:
     branches: [runtime-next, fix/native-stress-rc11]
+    paths-ignore:
+      - 'devtools/oidn/**'
+      - '.github/workflows/oidn-arm.yml'
+      - 'devtools/viewport/**'
+      - '.github/workflows/viewport-verify.yml'
+      - 'docs/**'
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+test "$(uname -m)" = aarch64
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ make cmake ninja-build libtbb-dev python3 libstdc++6
+mkdir /tmp/ispc /tmp/oidn
+tar -xzf inputs/ispc*.tar.gz -C /tmp/ispc --strip-components=1
+tar -xzf inputs/oidn*.tar.gz -C /tmp/oidn --strip-components=1
+export PATH=/tmp/ispc/bin:$PATH
+ispc --version
+cmake -S /tmp/oidn -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/qpeo/oidn -DOIDN_INSTALL_DEPENDENCIES=OFF -DOIDN_DEVICE_CPU=ON -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_HIP=OFF -DOIDN_FILTER_RTLIGHTMAP=OFF
+cmake --build /tmp/b -j 3
+cmake --install /tmp/b --strip
+cd /opt/qpeo/oidn
+export LD_LIBRARY_PATH=$PWD/lib
+bin/oidnDenoise --help
+python3 - <<'END'
+from random import Random
+import struct
+r=Random(1)
+with open('/tmp/test.pfm','wb') as f:
+    f.write(b'PF\n128 128\n-1.0\n')
+    for i in range(128*128):
+        f.write(struct.pack('<3f',*([.5+r.uniform(-.15,.15)]*3)))
+END
+bin/oidnDenoise -d cpu -hdr /tmp/test.pfm -o /tmp/clean.pfm
+test -s /tmp/clean.pfm
+! cmp -s /tmp/test.pfm /tmp/clean.pfm
+tar czf /work/oidn-arm64.tar.gz -C /opt/qpeo oidn
+sha256sum /work/oidn-arm64.tar.gz
