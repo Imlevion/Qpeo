@@ -10,5 +10,9 @@ vm.runInContext(fs.readFileSync("android/app/src/main/assets/localruntime/worker
   assert.equal(result.exit_code,0);assert.equal(result.output,"hello\n");assert.equal(result.frame,"AQID");
   await context.self.onmessage({data:{job:"bad",engine:"javascript",files:[],packages:[],frame_path:"renders/frame.png",script:'await writeFrame("../bad.png",new Uint8Array([1]));'}});
   assert.equal(result.exit_code,1);assert.equal(result.frame,null);
+  const parts=[];context.self.postMessage=r=>parts.push(r.log_part??r.output);
+  await context.self.onmessage({data:{job:"long",engine:"javascript",files:[],packages:[],frame_path:"renders/frame.png",script:'console.log("a".repeat(11999)+"🔥"+"x".repeat(50000)+"END");'}});
+  assert.equal(parts.join(""),"a".repeat(11999)+"🔥"+"x".repeat(50000)+"END\n");
+  assert(parts.length>4);
   console.log("Local JavaScript worker: PASS");
 })().catch(err=>{console.error(err);process.exit(1);});

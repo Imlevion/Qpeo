@@ -53,3 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
     bridge.enable(False);assert not bridge.enabled and not bridge.frame and not cloud_calls
     assert any(x["op"]=="close" for x in calls)
 print("Local runtime routing, consent, source and typed image contract: PASS")
+
+# The native pre-packaging workflow invokes this suite on both architectures.
+import subprocess
+subprocess.run([sys.executable,str(ROOT/"devtools/test_mobile_budget.py")],check=True)

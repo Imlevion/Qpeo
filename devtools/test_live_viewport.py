@@ -90,7 +90,9 @@ with tempfile.TemporaryDirectory() as tmp:
         local.operation=original
         jid="f"*16;output="a"*1600+"b"*2400
         local.jobs[jid]={"status":"done","result":local._text({"status":"done","output":output}),"cancel":threading.Event()}
-        first=meta(call("runtime_poll",job=jid))
+        tail=meta(call("runtime_poll",job=jid))
+        assert tail["output"]=="b"*900 and tail["output_chars"]==4000
+        first=meta(call("runtime_poll",job=jid,offset=0))
         assert first["output"]=="a"*1600 and first["next_offset"]==1600
         rest=meta(call("runtime_poll",job=jid,offset=first["next_offset"],output_chars=3000))
         assert rest["output"]=="b"*2400 and rest["next_offset"] is None

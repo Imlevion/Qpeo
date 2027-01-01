@@ -30,6 +30,38 @@ public final class SafFolder {
             if(p.getUri().equals(tree)&&p.isReadPermission()&&p.isWritePermission()) granted=true;
         if(!granted) throw new SecurityException("Izin folder belum diberikan");
     }
+    // Local owner only. Copy all files, including binary assets, before deleting a SAF tree.
+    public void snapshotProject(String destination)throws Exception{
+        File target=new File(destination).getCanonicalFile();
+        File trash=new File(drafts.getParentFile(),"project-trash").getCanonicalFile();
+        if(!target.getParentFile().equals(trash)||!target.getName().matches("[0-9a-f]{32}")||!target.mkdir())
+            throw new IOException("Invalid recovery destination");
+        snapshotDirectory(root,target,0,new HashSet<String>());
+    }
+    private void snapshotDirectory(String id,File dir,int depth,Set<String> seen)throws Exception{
+        if(depth>80||!seen.add(id))throw new IOException("Invalid folder hierarchy");
+        for(Entry e:children(id)){
+            if(e.name==null||e.name.isEmpty()||e.name.equals(".")||e.name.equals("..")||e.name.contains("/")||
+               !e.id.startsWith(root+"/"))throw new IOException("Unsafe document path");
+            File dest=new File(dir,e.name);
+            if(e.dir()){
+                if(!dest.mkdir())throw new IOException("Duplicate directory");
+                snapshotDirectory(e.id,dest,depth+1,seen);
+            }else{
+                if(e.size<0||dir.getUsableSpace()-67108864L<e.size||!dest.createNewFile())
+                    throw new IOException("Insufficient space or ambiguous file");
+                try(InputStream in=resolver.openInputStream(doc(e.id));FileOutputStream out=new FileOutputStream(dest)){
+                    if(in==null)throw new IOException("Unreadable document");
+                    byte[] buf=new byte[65536];long total=0;
+                    for(int n;(n=in.read(buf))!=-1;){
+                        total+=n;if(total>e.size)throw new IOException("Document changed");out.write(buf,0,n);
+                    }
+                    out.getFD().sync();
+                    if(total!=e.size||dest.length()!=total)throw new IOException("Incomplete recovery copy");
+                }
+            }
+        }
+    }
     /** Explicit local UI confirmation only. Never remove a storage root or standard shared directory. */
     public boolean deleteProject() throws Exception {
         String path=root.substring(root.indexOf(':')+1);

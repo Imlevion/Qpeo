@@ -28,7 +28,17 @@ public final class LocalRuntimeHost {
     private static WebView view;
     private static String workspace="", job="";
     private static JSONObject result;
-    private static File outputDir;
+    private static File outputDir, logFile;
+    private static void clearLog(){
+        if(logFile!=null){logFile.delete();logFile=null;}
+    }
+    private static synchronized void appendLog(long g,String text)throws IOException{
+        if(!active(g)||logFile==null||text.length()>13000||logFile.getParentFile().getUsableSpace()<64L*1024*1024)
+            throw new IOException("Log storage unavailable");
+        try(FileOutputStream stream=new FileOutputStream(logFile,true)){
+            stream.write(text.getBytes("UTF-8"));
+        }
+    }
     private static volatile Map<String,File> inputFiles=Collections.emptyMap();
     private static JSONArray expectedOutputs=new JSONArray();
     private static boolean pending=false;
@@ -64,6 +74,7 @@ public final class LocalRuntimeHost {
                     }
                 }
                 RuntimeArtifactIO.remove(outputDir);outputDir=null;inputFiles=Collections.unmodifiableMap(inputs);
+                clearLog();logFile=File.createTempFile("qpeo-worker-", ".log",c.getCacheDir());
                 workspace=w;job=j;result=null;pending=true;long g=++generation;
                 Context ctx=c.getApplicationContext();
                 MAIN.post(()->launch(ctx,q,g));
@@ -71,9 +82,17 @@ public final class LocalRuntimeHost {
                 return "{\"pending\":true}";
             }
             if(!w.equals(workspace))return error("Unknown local workspace");
-            if(op.equals("release_outputs")&&j.equals(job)&&!pending){RuntimeArtifactIO.remove(outputDir);outputDir=null;return "{\"released\":true}";}
+            if(op.equals("log")&&j.equals(job)&&!pending&&logFile!=null){
+                long offset=q.getLong("offset");
+                try(RandomAccessFile file=new RandomAccessFile(logFile,"r")){
+                    if(offset<0||offset>=file.length())return error("Invalid cursor");
+                    file.seek(offset);byte[] block=new byte[(int)Math.min(49152L,file.length()-offset)];
+                    file.readFully(block);return new JSONObject().put("data",Base64.encodeToString(block,Base64.NO_WRAP)).toString();
+                }
+            }
+            if(op.equals("release_outputs")&&j.equals(job)&&!pending){clearLog();RuntimeArtifactIO.remove(outputDir);outputDir=null;return "{\"released\":true}";}
             if(op.equals("close")||(op.equals("cancel")&&j.equals(job))) {
-                pending=false;result=object("error","Local execution cancelled");++generation;RuntimeArtifactIO.remove(outputDir);outputDir=null;inputFiles=Collections.emptyMap();
+                clearLog();pending=false;result=object("error","Local execution cancelled");++generation;RuntimeArtifactIO.remove(outputDir);outputDir=null;inputFiles=Collections.emptyMap();
                 MAIN.post(LocalRuntimeHost::destroy);return result.toString();
             }
             if(op.equals("poll")&&j.equals(job))return pending?"{\"pending\":true}":result==null?error("No result"):result.toString();
@@ -124,6 +143,9 @@ public final class LocalRuntimeHost {
                 if(value instanceof String&&!value.equals("null")){
                     JSONObject r=new JSONObject((String)value);
                     if(!job.equals(r.optString("job")))throw new IOException("Wrong job");
+                    if(r.has("log_part")){
+                        appendLog(g,r.getString("log_part"));MAIN.post(()->poll(g));return;
+                    }
                     String frame=r.optString("frame","");
                     r.remove("frame");r.remove("job");
                     if(!frame.isEmpty()&&!frame.equals("null")){
@@ -131,6 +153,7 @@ public final class LocalRuntimeHost {
                         if(image!=null)r.put("frame",image);
                         else r.put("output",r.optString("output")+"\nPreview rejected: invalid image or exceeds budget.");
                     }
+                    appendLog(g,r.optString("output",""));r.put("log_bytes",logFile.length());
                     JSONArray manifest=r.optJSONArray("artifacts");r.remove("artifacts");
                     if(r.optInt("exit_code")!=0){finish(g,r);return;}
                     if(manifest==null)manifest=new JSONArray();

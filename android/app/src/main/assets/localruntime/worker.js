@@ -8,7 +8,11 @@ function mkdir(fs,path){let cur="";for(const part of path.split("/").filter(Bool
 function rmTree(fs,path){if(!fs.analyzePath(path).exists)return;for(const n of fs.readdir(path).filter(x=>x!=="."&&x!=="..")){const p=path+"/"+n;const stat=fs.stat(p);if(fs.isDir(stat.mode))rmTree(fs,p);else fs.unlink(p);}fs.rmdir(path);}
 self.onmessage=async({data:j})=>{
   let output="",exit_code=0,frame=null,artifacts=[];
-  const log=(...items)=>{if(output.length<MAX_OUT)output+=(items.map(String).join(" ")+"\n").slice(0,MAX_OUT-output.length);};
+  const log=(...items)=>{output+=items.map(String).join(" ")+"\n";
+    while(output.length>MAX_OUT){
+      const end=/[\uD800-\uDBFF]/.test(output[MAX_OUT-1])?MAX_OUT-1:MAX_OUT;
+      self.postMessage({job:j.job,log_part:output.slice(0,end)});output=output.slice(end);
+    }};
   try{
     if(!validPath(j.frame_path)||!j.frame_path.startsWith("renders/"))throw Error("Invalid frame path");
     const files=new Map();

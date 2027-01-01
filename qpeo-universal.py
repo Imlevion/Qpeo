@@ -1077,6 +1077,9 @@ class WorkspaceSession:
             if planned:
                 if sum(len(x[1]) for x in planned)>2*MAX_FILE:fail('Backup batch exceeds 2 MiB')
                 if self.backup_root.is_symlink():fail('Unsafe backup directory')
+                if getattr(self,'rolling_history',False):
+                    snapshots=sorted((x for x in self.backup_root.glob('*') if x.is_dir() and not x.is_symlink() and re.fullmatch('[0-9a-f]{12}',x.name)),key=lambda x:x.stat().st_mtime_ns)
+                    for old in snapshots[:-13]:shutil.rmtree(old)
                 existing=sum(p.stat().st_size for p in self.backup_root.glob('*/*') if p.is_file() and not p.is_symlink())
                 if existing+sum(len(x[1]) for x in planned)>32*MAX_FILE:fail('Backup limit reached (32 MiB); review existing backups')
                 backup=uuid.uuid4().hex[:12];folder=self.backup_root/backup;folder.mkdir(parents=True,mode=0o700)
@@ -1189,9 +1192,9 @@ class WorkspaceSession:
             except (Fail,OSError,ValueError,TypeError) as ex:
                 result.update(stopped_at=i,reason=str(ex)[:180]);break
         return result
-    def undo(self):
-        if not self.last:fail('No edit backup in this session')
-        backup,rows=self.last;folder=self.backup_root/backup;plans=[]
+    def undo(self,*,snapshot=None):
+        if not snapshot and not self.last:fail('No edit backup in this session')
+        backup,rows=snapshot or self.last;folder=self.backup_root/backup;plans=[]
         with self.e.lock():
             for row in rows:
                 path=self.safe_path(row['path']);raw,_=self.e.data(path);rev=digest(raw);before=(folder/row['file']).read_bytes()
@@ -1202,7 +1205,8 @@ class WorkspaceSession:
             for path,before,rev in plans:
                 if digest(self.e.data(path)[0])!=rev:fail('Revision changed during undo')
                 self.e.save(path,before,True)
-            self.last=None;self.stop()
+            self.last=None
+            if snapshot is None:self.stop()
             return {'undone':True,'files':len(plans),'backup':backup}
 
 def webmcp_workspace(root,port):
@@ -1493,6 +1497,12 @@ class RemoteTrialServer(Server):
     def __init__(self,trial):
         super().__init__(trial.e);self.trial=trial
     def message(self,m):
+        if 'id' in m and m.get('method')=='tools/call' and getattr(self.trial,'compact_mobile',False) and hasattr(self.trial,'runtime_bridge'):
+            import qpeo_mobile as mobile
+            try:return mobile.guard(self.trial,m.get('params'),lambda:self._message(m))
+            except (TypeError,ValueError,RecursionError):return {'jsonrpc':'2.0','id':m.get('id'),'result':mobile.text({'error':'Invalid request'},True)}
+        return self._message(m)
+    def _message(self,m):
         meth=m.get('method');ident=m.get('id');params=m.get('params',{})
         if meth=='initialize':
             r=super().message(m)
@@ -1533,19 +1543,19 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('Local project. Batch up to 4 source operations; read before exact edit with SHA-256. '
-                      'Write new files separately. Use context/search, bounded reads and hashes; keep code out of chat. '
-                      'For execution discover runtime_capabilities; runtime_run accepts script_path or script. Overlap independent jobs when parallel_slots>0. Use runtime_preview with job/path and runtime_poll (output_chars/offset for more logs). '
-                      'For visuals use viewport_open/observe/input/close (observe image:false for state, if_frame for unchanged); renders runtime_preview then poll. '
-                      'Preview retrieves an owner-shared frame; owner_action means continue independent work, await approval, retry only after confirmation. '
-                      'Runtime/viewport calls alone. Native requires owner trust; no cloud fallback. '
-                      'Outputs via runtime_artifacts or viewport_export; owner saves staged results. Never invent visual verification.')
+                desc=('Selected project. Batch 1-4 source ops, runtime_run last. Read before SHA edit; write new separately. Staged until owner saves. '
+                      'runtime_run: script or script_path or playbook; checks=required paths, wait_ms<=3000. Parallel per slots. '
+                      'runtime_poll: job, offset + output_chars for exact log. Other runtime/viewport ops alone. '
+                      'playbook: {} lists, playbook+script saves, playbook alone removes. undo: backup. Respect owner_action; no cloud fallback.')
+                names.append('playbook')
+                if 'edit' in names:names.append('undo')
+                props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})
                 props['image']={'type':'boolean','default':True}
                 props['if_frame']=st()
                 props['output_chars']=num(256,12000,1600)
                 props['script_path']=st()
                 def slim(node):
-                    if isinstance(node,dict):return {k:slim(v) for k,v in node.items() if k not in ('description','default')}
+                    if isinstance(node,dict):return {k:slim(v) for k,v in node.items() if k not in ('description','default','minimum','maximum','maxItems','minItems') and not (k=='required' and not v)}
                     if isinstance(node,list):return [slim(v) for v in node]
                     return node
                 props=slim(props)
@@ -1554,6 +1564,20 @@ class RemoteTrialServer(Server):
             try:
                 if params.get('name')!='qpeo':fail('Only qpeo is exposed')
                 packet=params.get('arguments',{})
+                mobile_mode=getattr(self.trial,'compact_mobile',False) and hasattr(self.trial,'runtime_bridge')
+                if mobile_mode:
+                    import qpeo_mobile as mobile
+                    if self.trial.session.armed_until<=time.monotonic():fail('Access expired or stopped')
+                    if not isinstance(packet,dict) or set(packet)-{'ops','budget_bytes'}:fail('Invalid packet')
+                    ops=packet.get('ops')
+                    if not isinstance(ops,list) or not 1<=len(ops)<=4 or any(not isinstance(o,dict) or set(o)!={'tool','args'} or not isinstance(o['args'],dict) or not isinstance(o['tool'],str) for o in ops):fail('Invalid operations')
+                    name,args=ops[-1]['tool'],ops[-1]['args']
+                    if name=='playbook' and len(ops)==1:return respond(mobile.book(self.trial,args))
+                    if name=='runtime_run':
+                        if any(o['tool'] not in ('edit','write','tree','read','search','context') for o in ops[:-1]):fail('Only source ops may precede runtime_run')
+                        r=mobile.run(self.trial,args,dict(packet,ops=ops[:-1]) if len(ops)>1 else None)
+                        if self.trial.session.armed_until>time.monotonic():self.trial.refresh()
+                        return respond(r)
                 if hasattr(self.trial,'runtime_bridge') and isinstance(packet,dict) and isinstance(packet.get('ops'),list) and any(isinstance(op,dict) and str(op.get('tool','')).startswith(('runtime_','viewport_')) for op in packet['ops']):
                     if set(packet)-{'ops','budget_bytes'} or len(packet['ops'])!=1:fail('Runtime operation must be alone')
                     op=packet['ops'][0]
@@ -1571,6 +1595,7 @@ class RemoteTrialServer(Server):
                     if set(packet)-{'ops','budget_bytes'} or packet.get('ops')!=[{'tool':'preview','args':{}}]:fail('Preview must be a single operation with empty args')
                     return respond(self.trial.preview_content())
                 r=self.trial.run(packet);bad=bool(r.get('error') or r.get('reason') or r.get('remote_trial')=='FAIL')
+                if mobile_mode:r=mobile.source(r)
                 return respond({'content':[{'type':'text','text':compact(r)}],'isError':bad})
             except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:return respond({'content':[{'type':'text','text':str(ex)[:180]}],'isError':True})
         return error(-32601,'Method not found')
@@ -1768,6 +1793,25 @@ class RemoteProject:
         if not isinstance(packet,dict) or set(packet)-{'ops','budget_bytes'}:fail('Invalid packet')
         ops=packet.get('ops')
         if not isinstance(ops,list) or not 1<=len(ops)<=4:fail('Expected 1..4 operations')
+        if getattr(self,'compact_mobile',False) and len(ops)==1 and isinstance(ops[0],dict) and ops[0].get('tool')=='undo':
+            args=ops[0].get('args')
+            if set(ops[0])!={'tool','args'} or not self.write_enabled or not self.session.write or not isinstance(args,dict) or set(args)!={'backup'}:fail('Writable staging and backup ID required')
+            backup=args['backup']
+            if not isinstance(backup,str) or not re.fullmatch('[0-9a-f]{12}',backup):fail('Invalid backup ID')
+            folder=self.session.backup_root/backup
+            if not folder.is_dir() or folder.resolve()!=folder:fail('Unknown backup')
+            rows=json.loads((folder/'manifest.json').read_text())
+            delta=0
+            for i,row in enumerate(rows):
+                label=row['path']
+                if label not in self.baseline or row['file']!=str(i):fail('Snapshot outside selection')
+                delta+=(folder/str(i)).stat().st_size-self.session.safe_path(label).stat().st_size
+            if self.stage_bytes+delta>self.scope_bytes:fail('Undo exceeds scope')
+            result=self.session.undo(snapshot=(backup,rows))
+            self.stage_bytes+=delta;self.preview_revision+=1
+            for row in rows:self.known.pop(row['path'],None)
+            shutil.rmtree(folder);self.refresh()
+            return {'results':[{'tool':'undo','result':result}],'stage_only':True}
         if any(isinstance(op,dict) and op.get('tool')=='write' for op in ops):return self.create_files(ops)
         growth=0;prior_sizes={}
         for op in ops:
@@ -1781,10 +1825,11 @@ class RemoteProject:
                     if not args.get('sha256') or args['sha256']!=self.known.get(path):fail('Read the file first or use its last verified edit SHA-256')
                     target,_,updated=self.e.plan_edit(**args);remote_secret_guard(updated);prior_sizes[path]=target.stat().st_size;growth+=max(0,len(updated.encode())-prior_sizes[path])
         if self.stage_bytes+growth>self.scope_bytes or shutil.disk_usage(self.e.root).free<256*MAX_FILE:fail('Snapshot storage budget reached')
+        self.session.rolling_history=getattr(self,'compact_mobile',False)
         result=self.session.run(packet);result['stage_only']=True;result['applied_to_project']=False
         if not result.get('error'):
             self.refresh()
-            if result.get('backup'):
+            if result.get('backup') and not getattr(self,'compact_mobile',False):
                 # These backups are only for temporary staging. The original is backed up on APPLY.
                 temp_backup=self.session.backup_root/result.pop('backup');shutil.rmtree(temp_backup);self.session.last=None
             self.stage_bytes+=sum((self.e.root/label).stat().st_size-n for label,n in prior_sizes.items())

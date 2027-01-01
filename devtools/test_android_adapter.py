@@ -166,6 +166,11 @@ with tempfile.TemporaryDirectory() as d:
     assert any(r["path"]==str(nested) for r in listing["items"])
     call("delete_project",path=str(nested),mode="delete",confirm=True,picker_parent=str(nested_parent),picker_offset=0)
     assert nested_parent.is_dir() and not nested.exists()
+    item=call("status")["trash"][0]
+    call("trash_restore",id=item["id"],confirm=True)
+    assert (nested/"asset.txt").read_text()=="nested"
+    call("trash_purge",id=deleted["trash"][0]["id"],confirm=True)
+    assert (outside/"safe.txt").read_text()=="safe"
 
     # Linked phone data stays intact on unlink or SAF refusal.
     app._links[selected["path"]]["recovery"]="pending-test"
@@ -179,9 +184,14 @@ with tempfile.TemporaryDirectory() as d:
     def delete_root():
         import shutil
         shutil.rmtree(existing);return True
+    import shutil
+    FakeTree.snapshotProject=lambda self,dest:shutil.copytree(existing,dest)
     FakeTree.deleteProject=lambda self:delete_root()
     call("delete_project",path=selected["path"],mode="delete",confirm=True)
     assert not existing.exists() and selected["path"] not in app._links
+    entry=call("status")["trash"][0]
+    call("trash_restore",id=entry["id"],confirm=True)
+    assert (base/"home/Projects"/("Recovered-"+entry["id"][:12])/"index.html").exists()
     # Safe diagnostics are useful without connector keys, URLs or paths.
     report=app.diagnostics()
     assert "pending_folder_recoveries: 0" in report and str(base) not in report and "https://" not in report and "content://" not in report

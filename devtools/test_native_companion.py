@@ -68,6 +68,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert wait(slow)["status"]=="cancelled"
         local.resources=None
         print("Parallel native jobs, low memory, output reservation and cancellation: PASS",flush=True)
+        project.compact_mobile=True
+        longjob=call("runtime_run",engine="native",script="""python3 -c 'print("HEAD"+"abcd"*30000+"ERROR: sentinel")'; exit 7""")
+        report=wait(longjob)
+        assert report["exit_code"]==7 and "ERROR: sentinel" in report["output"] and len(json.dumps(report))<20480,report
+        assert report["output_chars"]==120020,report
+        cursor=0;full=[]
+        while cursor is not None:
+            page=call("runtime_poll",job=longjob["job"],offset=cursor,output_chars=12000)
+            full.append(page["output"]);cursor=page["next_offset"]
+        assert "".join(full)=="HEAD"+"abcd"*30000+"ERROR: sentinel\n"
+        print("Real Linux 120020-character failed job, tail and exact local log reconstruction: PASS",flush=True)
+        project.compact_mobile=False
         # Real provider-facing Streamable HTTP endpoint; no provider account or
         # inference is invoked. Verify actual catalog and typed image responses.
         project.runtime_bridge=bridge

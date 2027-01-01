@@ -269,6 +269,7 @@ def make_panel(runtime):
                     "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
             if self.phase=="idle":
                 from qpeo_drafts import Draft
+                d["trash"]=self.deleted()
                 drafts=Draft.list(runtime.BASE/"workspace-drafts")
                 for row in drafts:
                     row["name"]="Resume draft · "+_links.get(row["path"],{}).get("label",row["name"])
@@ -278,6 +279,33 @@ def make_panel(runtime):
                 row["linked"]=row["path"] in _links
                 row["recovery"]=bool(_links.get(row["path"],{}).get("recovery"))
             return d
+        def deleted(self):
+            trash=runtime.BASE/"project-trash"
+            rows=[]
+            for entry in sorted(trash.glob("*.json"),key=lambda x:x.stat().st_mtime_ns,reverse=True):
+                folder=entry.with_suffix("")
+                if not re.fullmatch("[0-9a-f]{32}",entry.stem) or not folder.is_dir() or folder.resolve()!=folder:continue
+                data=json.loads(entry.read_text())
+                rows.append(dict(id=entry.stem,name=data["name"]))
+            return rows[:20]
+        def trash_action(self,a):
+            key=a.get("id")
+            if self.phase!="idle" or a.get("confirm") is not True or key not in {x["id"] for x in self.deleted()}:
+                raise runtime.Fail("Select a deleted project and confirm.")
+            folder=runtime.BASE/"project-trash"/key
+            journal=folder.with_suffix(".json")
+            if a["action"]=="trash_purge":
+                shutil.rmtree(folder);self.notice="Recovery copy erased."
+            else:
+                data=json.loads(journal.read_text())
+                root=_home/"Projects";dest=root/data["relative"]
+                if not dest.is_relative_to(root) or dest.resolve()!=dest or dest==root:raise runtime.Fail("Unsafe restore path")
+                if dest.exists() or not dest.parent.is_dir() or any(dest.is_relative_to(Path(link)) for link in _links):
+                    dest=root/("Recovered-"+key[:12])
+                if dest.exists() or dest.is_symlink():raise runtime.Fail("Restore destination in use.")
+                folder.rename(dest);self.notice="Restored in Qpeo Projects: "+dest.name
+            journal.unlink();self.recent_cache=[]
+            return self.status()
         def delete_project(self,a):
             if self.phase!="idle" or a.get("confirm") is not True:
                 raise runtime.Fail("Finish the current project and confirm deletion.")
@@ -306,6 +334,11 @@ def make_panel(runtime):
             mode=a.get("mode")
             if mode not in (("unlink","delete") if link else ("delete",)):
                 raise runtime.Fail("Invalid project removal mode.")
+            trash=runtime.BASE/"project-trash";trash.mkdir(exist_ok=True,mode=0o700)
+            moved=trash/__import__("secrets").token_hex(16)
+            from qpeo_drafts import atomic_json
+            def record():
+                atomic_json(moved.with_suffix(".json"),dict(name=link["label"] if link else path.name,relative=str(path.relative_to(root)) if not link else "Recovered-"+moved.name[:12]))
             if link and mode=="delete":
                 # Never delete a different linked project nested in the selected SAF tree.
                 def tree_id(uri):return unquote(urlsplit(uri).path.split("/tree/",1)[-1]).rstrip("/")
@@ -316,12 +349,18 @@ def make_panel(runtime):
                         raise runtime.Fail("Remove overlapping phone-folder links first.")
                 try:
                     bridge=_factory(link["uri"])
+                    try:
+                        bridge.snapshotProject(str(moved))
+                        record()
+                    except Exception:
+                        shutil.rmtree(moved,ignore_errors=True)
+                        raise
                     if not bridge.deleteProject():raise OSError("Android refused folder deletion")
                 except Exception as ex:
                     raise runtime.Fail("Phone folder was not confirmed deleted: "+str(ex)[:140]) from None
             # Move out of the project catalog before cleanup; never follow symlink children.
-            trash=runtime.BASE/"project-trash";trash.mkdir(exist_ok=True)
-            moved=trash/__import__("secrets").token_hex(16)
+            if link:moved=trash/__import__("secrets").token_hex(16)
+            else:record()
             try:path.rename(moved)
             except OSError as ex:raise runtime.Fail("Could not remove local project folder: "+str(ex)[:120]) from None
             if link:
@@ -332,11 +371,12 @@ def make_panel(runtime):
                 if previous.is_relative_to(path):last.unlink()
             except (OSError,ValueError,KeyError,TypeError):pass
             self.recent_cache=[]
-            try:shutil.rmtree(moved)
+            try:
+                if link:shutil.rmtree(moved)
             except OSError:
                 self.notice="Project removed from the list, but temporary cleanup failed."
                 return self.status()
-            self.notice="Project removed; original phone files kept." if mode=="unlink" else "Project deleted."
+            self.notice="Project removed; original phone files kept." if mode=="unlink" else "Project deleted. Restore from Manage projects."
             return self.status()
         def new_workspace_temp(self):
             from qpeo_drafts import Draft
@@ -482,6 +522,7 @@ def make_panel(runtime):
                     task=a.get("task","")
                     if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Invalid task.")
                     return json.loads(project_handoff(task.strip()))
+                if name in ("trash_restore","trash_purge"):return self.trash_action(a)
                 if name=="delete_project":return self.delete_project(a)
                 if name=="folder_recover":
                     if self.phase not in ("idle","complete") or a.get("confirm") is not True:raise runtime.Fail("Finish other work and confirm the folder recovery.")

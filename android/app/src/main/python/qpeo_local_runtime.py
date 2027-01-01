@@ -1,6 +1,7 @@
 """Local-first runtime manager. Local scripts execute in a WebView Worker, not the app UID."""
 import base64,hashlib,json,re,secrets,threading,time
 from pathlib import Path
+from qpeo_joblog import capture,page,path_for
 from qpeo_drafts import atomic_json
 from qpeo_external import ExternalRuntime,valid_render_path,MAX_JOBS,MAX_SCRIPT
 from qpeo_viewport import Viewport
@@ -26,6 +27,9 @@ class LocalRuntime(ExternalRuntime):
                     self.jobs[self.current]={"status":row["state"],"cancel":threading.Event(),"result":row["result"]}
             self.recovery=next(iter(self.recoveries.values()),None)
         self.records=dict(self.recoveries)
+        # Drop orphan logs left by expired job history when reopening a draft.
+        for old in self.project.e.logs.glob("????????????????.gz"):
+            if old.stem not in self.jobs and old.stem not in self.recoveries:old.unlink(missing_ok=True)
         self.viewport=Viewport(self,viewport_request,assets)
         if native:
             from qpeo_native import NativeVisual
@@ -44,6 +48,7 @@ class LocalRuntime(ExternalRuntime):
             old=next((k for k,j in self.jobs.items() if j["status"]!="pending"),None)
             if old is None:raise ValueError("Job history full")
             self.jobs.pop(old)
+            path_for(self.project,old).unlink(missing_ok=True)
     def status(self):
         with self.lock:
             base=super().status()
@@ -135,6 +140,11 @@ class LocalRuntime(ExternalRuntime):
                     "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
                     "web_export":"Three.js import map ./_qpeo/three/build/three.module.js; stageArtifact from ./_qpeo/artifact.mjs then viewport_export and poll."}
             capabilities["parallel"]={"max":self.capacity(),"shared_python_js_slots":1,"usage":"Submit independent runtime_run calls while pending. Poll or cancel by job. Use unique outputs and runtime_preview with job and path."}
+            if getattr(self.project,"compact_mobile",False):
+                capabilities["parallel"].pop("usage",None)
+                capabilities["usage"]["batch"]="Up to 3 source ops then runtime_run. checks=[selected paths], wait_ms=0..3000. Playbook: save local run args with playbook=name, reuse via runtime_run {playbook:name}."
+                for entry in capabilities["adapters"]:
+                    for key in ("examples","description"):entry.pop(key,None)
             return self._text(capabilities)
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
@@ -218,6 +228,11 @@ class LocalRuntime(ExternalRuntime):
                     reply=request({"op":"poll","workspace":self.workspace,"job":jid})
                 if reply.get("error"):raise ValueError(str(reply["error"])[:180])
                 if type(reply.get("exit_code")) is not int:raise ValueError("Invalid local runtime result")
+                try:
+                    log=capture(self.project,request,self.workspace,jid,reply,cancel)
+                    if native_job and "log_bytes" not in reply:log["tail_only"]=True
+                except (ValueError,OSError):
+                    log={"output":str(reply.get("output",""))[-12000:],"tail_only":True}
                 frame=None;data=reply.get("frame")
                 if isinstance(data,str) and len(data)<=56000:
                     raw=base64.b64decode(data,validate=True)
@@ -239,7 +254,7 @@ class LocalRuntime(ExternalRuntime):
                     if frame:
                         job["frame"]=frame
                         self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
-                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None,"artifacts":artifact_rows},reply["exit_code"]!=0)
+                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],**log,"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None,"artifacts":artifact_rows},reply["exit_code"]!=0)
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
                     if native_job:self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
@@ -330,16 +345,12 @@ class RuntimeManager:
             args={k:v for k,v in args.items() if k!="script_path"};args["script"]=script
         if name=="runtime_poll" and compact_mobile and isinstance(args,dict):
             if set(args)-{"job","offset","output_chars"}:raise ValueError("Invalid runtime_poll options.")
-            offset=args.get("offset",0);limit=args.get("output_chars",1600)
-            if type(offset) is not int or not 0<=offset<=12000 or type(limit) is not int or not 256<=limit<=12000:raise ValueError("Invalid log range.")
             result=self.active.operation(name,{"job":args.get("job")})
             blocks=result.get("content",[])
             if len(blocks)==1 and blocks[0].get("type")=="text":
                 meta=json.loads(blocks[0]["text"])
                 if isinstance(meta.get("output"),str):
-                    output=meta["output"];end=min(len(output),offset+limit)
-                    meta.update(output=output[offset:end],output_chars=len(output),next_offset=end if end<len(output) else None)
-                    return self.active._text(meta,result.get("isError",False))
+                    return self.active._text(page(self.local.project,meta,args["job"],args),result.get("isError",False))
             return result
         # No implicit cloud fallback; user must explicitly select cloud in the app.
         return self.active.operation(name,args)

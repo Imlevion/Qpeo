@@ -129,9 +129,9 @@ class Session:
         except (ImportError,OSError,ValueError):pass
         return None
     def log_tail(self):
-        p=self.root/"run.log"
-        if not p.exists():return ""
-        with p.open("rb") as f:f.seek(max(0,p.stat().st_size-12000));return f.read(12000).decode("utf-8","replace")
+        if not self.log:return ""
+        fd=self.log.fileno()
+        return os.pread(fd,12000,max(0,os.fstat(fd).st_size-12000)).decode("utf-8","replace")
     def start(self,script,seconds,visual=False,width=720,height=480):
         if self.proc is not None or any(not r["done"] for r in self.files.values()):raise ValueError("Session not ready")
         if not isinstance(script,str) or not script.strip() or len(script.encode())>48000 or "\x00" in script:raise ValueError("Invalid script")
@@ -182,7 +182,7 @@ class Session:
                 else:self.graphics["fallback_reason"]="VirGL server unavailable"
 
             self.start_capture(env)
-        self.log=(self.root/"run.log").open("wb")
+        self.log=(self.root/"run.log").open("w+b")
         self.proc=subprocess.Popen(["bash","-c",script],cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
         self.deadline=time.monotonic()+seconds
     def start_capture(self,env):
@@ -318,13 +318,18 @@ class Runner:
                     s.frame_name=validate_path(frame.removeprefix("renders/"))
                 s.start(a.get("script"),a.get("seconds"),op=="visual_open",a.get("width",720),a.get("height",480));return {"pending":True}
             if op=="cancel":s.terminate();return {"ok":True}
+            if op=="log":
+                offset=a.get("offset")
+                if not s.result or not s.log or type(offset)!=int or not 0<=offset<s.result["log_bytes"]:raise ValueError("Invalid log cursor")
+                data=os.pread(s.log.fileno(),min(CHUNK,s.result["log_bytes"]-offset),offset)
+                return {"data":base64.b64encode(data).decode()}
             if op=="poll":
                 if not s.proc:raise ValueError("Not started")
                 if s.proc.poll() is None:
                     if time.monotonic()>s.deadline:kill(s.proc)
                     else:return {"pending":True}
                 if s.result is None:
-                    rc=s.proc.returncode;s.result={"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
+                    rc=s.proc.returncode;s.result={"log_bytes":os.fstat(s.log.fileno()).st_size if s.log else 0,"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
                     frame=s.render_frame() if rc==0 else None
                     if frame:s.result["frame"]=frame
                 return s.result

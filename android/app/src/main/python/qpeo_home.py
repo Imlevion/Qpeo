@@ -917,7 +917,7 @@ async function manageProjects(selected=null,picker=null){
   }else{
    async function remove(mode){
     closeDialog();
-    const copy=mode==='unlink'?tr('Remove this project from Qpeo? Original phone files will remain.','Lepas proyek dari Qpeo? File asli di HP tetap ada.'):tr('Permanently delete this project folder and ALL its files? This cannot be undone.','Hapus permanen folder proyek beserta SEMUA filenya? Tindakan ini tidak dapat dibatalkan.');
+    const copy=mode==='unlink'?tr('Remove this project from Qpeo? Original phone files will remain.','Lepas proyek dari Qpeo? File asli di HP tetap ada.'):tr('Delete this folder and all files? A recovery copy will stay in Qpeo until erased.','Hapus folder dan semua file? Salinan pemulihan tetap di Qpeo sampai dihapus.');
     if(!await qpeoConfirm(r.name+' — '+copy)){await manageProjects(selected,picker);return}
     const ok=await act('delete_project',{path:r.path,mode,confirm:true,...(picker?{picker_parent:picker.path,picker_offset:picker.offset}: {})});
     if(ok){
@@ -930,6 +930,21 @@ async function manageProjects(selected=null,picker=null){
    }
    if(r.linked)group.append(dialogButton(tr('Remove from Qpeo (keep files)','Lepas dari Qpeo (simpan file)'),()=>remove('unlink'),'dialogOption'));
    group.append(dialogButton(r.linked?tr('Delete phone folder & files','Hapus folder HP & file'):tr('Delete project & files','Hapus proyek & file'),()=>remove('delete'),'dialogOption'));
+  }
+  content.append(group)
+ }
+ if(!selected)for(const item of current.trash||[]){
+  const group=document.createElement('div');group.className='runtimeControls';
+  const title=document.createElement('p');title.textContent=tr('Deleted · ','Dihapus · ')+item.name;group.append(title);
+  for(const [action,label] of [['trash_restore',tr('Restore to Qpeo Projects','Pulihkan ke Projects Qpeo')],['trash_purge',tr('Erase copy permanently','Hapus salinan permanen')]]){
+   group.append(dialogButton(label,async()=>{
+    closeDialog();
+    if(await qpeoConfirm(item.name+' — '+label+'?')){
+     if(!await act(action,{id:item.id,confirm:true}))return;
+     sendMenu(false)
+    }
+    await manageProjects()
+   },'dialogOption'))
   }
   content.append(group)
  }
