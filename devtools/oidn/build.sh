@@ -13,7 +13,7 @@ cmake --build /tmp/b -j 3
 cmake --install /tmp/b --strip
 cd /opt/qpeo/oidn
 export LD_LIBRARY_PATH=$PWD/lib
-bin/oidnDenoise --help
+bin/oidnDenoise --list_devices
 python3 - <<'END'
 from random import Random
 import struct
@@ -23,8 +23,20 @@ with open('/tmp/test.pfm','wb') as f:
     for i in range(128*128):
         f.write(struct.pack('<3f',*([.5+r.uniform(-.15,.15)]*3)))
 END
-bin/oidnDenoise -d cpu -hdr /tmp/test.pfm -o /tmp/clean.pfm
+bin/oidnDenoise -d cpu --hdr /tmp/test.pfm -o /tmp/clean.pfm
 test -s /tmp/clean.pfm
-! cmp -s /tmp/test.pfm /tmp/clean.pfm
+python3 - <<'END'
+from pathlib import Path
+import struct, statistics, math
+def noise(path):
+    data=Path(path).read_bytes()
+    vals=struct.unpack('<49152f',data[-49152*4:])
+    assert all(math.isfinite(v) for v in vals)
+    assert .35 < statistics.mean(vals) < .65
+    return statistics.pstdev(vals)
+a,b=noise('/tmp/test.pfm'),noise('/tmp/clean.pfm')
+assert b < a, (a,b)
+print('OIDN CPU noise sigma',a,'->',b)
+END
 tar czf /work/oidn-arm64.tar.gz -C /opt/qpeo oidn
 sha256sum /work/oidn-arm64.tar.gz

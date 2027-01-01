@@ -72,7 +72,7 @@ final class RenderOverlay {
                     }else{pos.x+=a-x;pos.y+=b-y;}
                     pos.x=Math.min(Math.max(0,pos.x),Math.max(0,v.getResources().getDisplayMetrics().widthPixels-pos.width));
                     pos.y=Math.min(Math.max(0,pos.y),Math.max(0,v.getResources().getDisplayMetrics().heightPixels-pos.height));
-                    try{wm.updateViewLayout(panel,pos);}catch(IllegalArgumentException|SecurityException e){dismiss();}
+                    try{wm.updateViewLayout(panel,pos);}catch(IllegalArgumentException|SecurityException detached){dismiss();}
                 }
                 x=a;y=b;return true;
             }

@@ -22,7 +22,7 @@ jobs:
           gh release download v1.30.0 --repo ispc/ispc -p 'ispc-v1.30.0-linux.aarch64.tar.gz' -D inputs
           cd inputs
           echo '509399c399ec162d746889458a10cc13797a1aed1c0164b2bd3faddf7d023f13  ispc-v1.30.0-linux.aarch64.tar.gz' | sha256sum -c -
-          awk '/src.*tar.gz/ && /sha256:/ {sub("sha256:","",$2);print $2"  "$1}' assets | sha256sum -c -
+          echo '9c7c77ae0d57e004479cddb7aaafd405c2cc745153bed4805413c21be610e17b  oidn-2.4.1.src.tar.gz' | sha256sum -c -
       - name: Build and exercise real CPU inference
         run: docker run --rm -v "$PWD:/work" -w /work debian:bookworm bash devtools/oidn/build.sh
       - uses: actions/upload-artifact@v4
