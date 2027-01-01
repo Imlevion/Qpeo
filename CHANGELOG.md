@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc11 — automatic visual feedback (2027-01-01)
+
+- Mobile MCP can request a current web viewport, observe input and reopen edited HTML without manual sharing. The first observation waits up to three seconds for the compositor.
+- Added Blender timeline previews for staged Python scene builders and project or staged .blend files. Polling a successful current render can return the JPEG alongside job status. An unavailable Blender preview cannot silently reuse an old HTML view.
+- Linux diagnostics distinguish pairing, project permission, reachability and installed packages. The permission dialog explains on-demand frames.
+- Updated both package versions. Existing Debian installations remain compatible. Update in place and restart Runtime.
+
 ## 0.29.0-rc10 — guided setup (2027-01-01)
 
 - Added a first connection shortcut and plain-language Settings rows. Termux and cloud options are tucked under Other ways to run code.
