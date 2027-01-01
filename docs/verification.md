@@ -156,3 +156,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Both packages passed ZIP integrity and Android v2/v3 signature checks with the RC11 certificate. Test upgrades, OEM background limits and live provider reconnection on physical hardware.
 - Qpeo-0.29.0-rc12-release.apk (30,574,209 bytes), versionCode 29011, SHA-256 `a508ed9ce865da20e00269f9f85db7cd9ee45d1f3695e04a1b392221a4918442`.
 - Qpeo-Runtime-0.29.0-rc12-release.apk (49,803,536 bytes), versionCode 7, SHA-256 `fd2eb09833efc5a350f78d8c3289cc085a5f70242fc258cc71cfca840ba671d8`.
+
+## 0.29.0-rc13
+
+- [Exact build source](https://github.com/Imlevion/Qpeo/commit/adeecbeef52901e9c6467247d51ec10e543e45bf) passed [eight native jobs, gate and package build](https://github.com/Imlevion/Qpeo/actions/runs/53168389968) and [three viewport jobs](https://github.com/Imlevion/Qpeo/actions/runs/53168389893) including Android API 30 and 35.
+- Verified ZIP integrity, the RC12 signing certificate, Android v2/v3 signatures and increased version codes. Compared packaged PRoot and VirGL binaries byte for byte with tested binaries. Checked companion source, ARM64 OIDN, eight CC0 sample hashes and the unchanged Debian image digest.
+- The Linux guest test used optional PulseAudio packages and observed non-silent PCM for paplay, FFmpeg PulseAudio and ALSA. External speaker latency, upgrades, storage providers, mobile network changes and OEM background behavior still need physical phone tests. See [setup and output limits](rc12-followup.md).
+- Qpeo-0.29.0-rc13-release.apk (30,586,497 bytes), versionCode 29012, SHA-256 `4ba73d485dcb0a9e3f0b2cc4a4d5078713656fc7b583e6fa0da7d3320111184b`.
+- Qpeo-Runtime-0.29.0-rc13-release.apk (49,807,705 bytes), versionCode 8, SHA-256 `01307344023ade6073258a5d87ce74d43af2a9b44431e87dc08007b0bb43163f`.
