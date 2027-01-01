@@ -111,3 +111,105 @@ def run(project,args,prefix):
         return finish(result)
     except (ValueError,OSError,TypeError) as ex:
         return finish(text({"error":str(ex)[:180]},True))
+
+# Render a still in a disposable copy. No edits to the saved .blend, no display
+# server, and no renderer substitution. Only runtime_run may start a process.
+_STILL = """
+import bpy, os
+s = bpy.context.scene
+if not s.camera:
+    raise RuntimeError('Select a scene camera before previewing')
+if FRAME is not None:
+    s.frame_set(FRAME)
+r = s.render
+r.resolution_percentage = max(1, min(r.resolution_percentage, 64000 // max(r.resolution_x, r.resolution_y)))
+if r.engine == 'CYCLES':
+    s.cycles.samples = min(s.cycles.samples, 32)
+r.image_settings.file_format = 'PNG'
+r.image_settings.color_mode = 'RGB'
+r.use_multiview = False
+r.filepath = os.path.join(os.environ['QPEO_RENDER_DIR'], 'frame.png')
+print('Qpeo Blender preview', s.name, s.frame_current, r.engine, flush=True)
+bpy.ops.render.render(write_still=True)
+if not os.path.isfile(r.filepath):
+    raise RuntimeError('Blender did not write the requested still')
+"""
+
+def blender_preview(project,args):
+    import shlex
+    from qpeo_assets import valid_asset
+    bridge=project.runtime_bridge
+    if bridge.active is not bridge.local:raise ValueError("Select local Linux. Blender preview never runs in the cloud.")
+    if set(args)-{'path','frame','assets','seconds','wait_ms'}:raise ValueError("Use path, frame, assets, seconds or wait_ms")
+    path=args.get('path')
+    frame=args.get('frame')
+    assets=args.get('assets',[])
+    if frame is not None and (type(frame)!=int or not -1048574<=frame<=1048574):raise ValueError("Invalid timeline frame")
+    if not isinstance(path,str) or not isinstance(assets,list):raise ValueError("Select a staged .py or a project .blend")
+    quoted=shlex.quote('./'+path)
+    if path.lower().endswith('.blend') and valid_asset(path):
+        if path not in assets:assets=[path]+assets
+        load=quoted
+    elif path.endswith('.py') and path in project.baseline:
+        load='--python '+quoted
+    else:raise ValueError("Select a staged Blender .py or eligible .blend asset")
+    script=("command -v blender >/dev/null || { echo 'Blender missing in local Linux'; exit 127; }\n"
+            "exec blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 "+
+            load+" --python-expr "+shlex.quote("FRAME="+repr(frame)+"\n"+_STILL))
+    # A failed Blender request must never appear successful because an old
+    # HTML viewport happens to be open in this workspace.
+    bridge.local.blender_target={"path":path,"frame":frame,"job":None}
+    result=run(project,dict(engine="native",script=script,assets=assets,seconds=args.get('seconds',180),
+                            wait_ms=args.get('wait_ms',0),frame_path="renders/frame.png"),None)
+    bridge.local.blender_target["job"]=json.loads(result["content"][0]["text"]).get("job")
+    return result
+
+def auto_preview(project,shared):
+    """Resolve a provider request without opening Android Preview or capturing other apps."""
+    bridge=project.runtime_bridge
+    revision=project.preview_revision
+    manual=shared and shared['revision']==revision
+    if manual and shared.get('origin')=='imported_render':return None
+    with bridge.lock:
+        local=bridge.local
+        target=getattr(local,"blender_target",None)
+        if target:
+            if bridge.active is not local or not local.native_enabled:return project.owner_action("native_runtime")
+            jid=target["job"]
+            if not jid or jid not in local.jobs:
+                return text(dict(status="no_blender_frame",visual_verified=False,next="Check runtime_capabilities then use blender_preview."))
+            outcome=bridge.operation("runtime_poll",{"job":jid})
+            meta=json.loads(outcome["content"][0]["text"])
+            meta.update(renderer="blender",scene_path=target["path"],requested_frame=target["frame"])
+            if len(outcome["content"])<2:
+                meta.update(visual_verified=False,next="runtime_poll" if meta.get("status")=="pending" else "Check logs and render current source with blender_preview.")
+            return {**outcome,"content":[text(meta)["content"][0],*outcome["content"][1:]]}
+        viewport=local.viewport
+        if bridge.active is local and local.enabled and viewport.revision is not None:
+            if viewport.revision==revision:
+                return viewport.operation('viewport_observe',{})
+            if viewport.engine=='native':
+                return text(dict(status='stale',next='Reopen native viewport with current source or call blender_preview.',visual_verified=False))
+            if viewport.export_job:raise ValueError("Finish viewport export first")
+            return viewport.operation('viewport_open',viewport.open_args)
+        if bridge.enabled and bridge.frame:
+            meta=json.loads(bridge.frame['content'][0]['text'])
+            if meta.get('source_revision')==revision:
+                return text_with_frame(dict(meta,current_revision=revision,stale=False),bridge.frame)
+            if meta.get('engine')=='native':
+                return text(dict(status='stale',next='Render current source with blender_preview or runtime_run.',visual_verified=False))
+        if manual:return None
+        entries=sorted(p for p in project.baseline if p.lower().endswith('.html'))
+        if not entries:
+            return text(dict(status='no_visual_target',visual_verified=False,
+                next='Use blender_preview for Blender, runtime_poll for a render job or viewport_open for a live app.'))
+        if bridge.active is not local or not local.enabled:return project.owner_action('local_runtime')
+        if not viewport.web_request:raise ValueError('WebView unavailable. No visual check performed.')
+        if len(entries)>1 and 'index.html' not in entries:
+            return text(dict(status='choose_entry',next='viewport_open',entries=entries[:8],visual_verified=False))
+        return viewport.operation('viewport_open',{})
+
+def text_with_frame(meta,frame):
+    result=text(meta)
+    result["content"].append(dict(frame["content"][1]))
+    return result

@@ -55,6 +55,20 @@ The AI may also use supported visual feedback for websites, plots, data visualiz
 
 ## 5. Observe and save
 
+### Automatic project previews on the development branch
+
+These changes are pending an Android release. The existing RC10 APK still has the older controls.
+
+Grant execution only to a trusted project. After pairing, open **Review Linux access for this project** and allow Linux for Blender. If the connection has expired, turn Linux off for the project, restart and reconnect Runtime, then grant Linux access again. Check the native adapter in `runtime_capabilities` for pairing, project permission, reachability and installed tools.
+
+The AI requests images over MCP. No manual Share is needed for these paths.
+
+- For web work, `preview {}` reuses an open viewport or starts the project's staged HTML when local execution is enabled. Use `viewport_open` with an explicit entry and assets to switch targets. If still loading, call `viewport_observe`. Use `viewport_watch` for short motion checks.
+- For Blender, call `blender_preview` with a project or staged artifact path such as `artifacts/scene.blend`, or a staged Python scene builder such as `scene.py`. Supply an optional integer `frame` and any linked `assets`. Python executes inside Blender under the project's trusted Linux permission. Use a scene builder with a camera and no export or animation loop. The still uses the scene renderer, reduced resolution and up to 32 Cycles samples. Check motion at several timeline frames. This checks visuals only. Verify audio separately.
+- Poll the returned job using `runtime_poll`. A successful current render includes a JPEG image block when available. For custom native scripts write `$QPEO_RENDER_DIR/frame.png`. For log pages images are omitted by default. Use `if_frame` with the previous SHA-256 to skip repeated pixels. A missing image, pending job or stale result does not verify the current scene.
+- For an existing interactive native viewport, use `preview` or `viewport_observe`. Qpeo sends project pixels only in response to tool calls. A provider may process the image without displaying it in the chat.
+
+
 The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed. Preview opens an existing runtime view automatically when available. Use **Web ↻** to load the staged HTML or **Live viewport** to return to the runtime. The Preview screen can open the runtime viewport and enter Android Picture-in-Picture when supported; resizing and positioning are controlled by Android. Split-screen or the regular preview remains the fallback. The floating view is read-only (the AI retains input ownership); waiting frames are clearly labeled and a closed session stops the floating preview.
 
 Source changes are staged. For generated model, image, document or data outputs, check **Generated outputs** and press **Save file**. The original folder receives an approved new file under `artifacts/`; existing files are not overwritten. Source reviews are separate. An output marked staged is not yet saved. If an Android document provider interrupts a reviewed source save, the recovery button retries only files whose hashes still match the reviewed before/after states; it never overwrites an unrelated external edit. Safe diagnostics in Settings contain state flags but no secrets, connector URLs or source.
@@ -73,6 +87,6 @@ Tap the sound icon in Studio or the work sheet header to mute or unmute; Setting
 
 ## Preview requests and review in RC6
 
-Allow notifications to see requests while using your AI app. You can also open **Current project** to see the request. Use **Open preview** and share the frame, or review the requested runtime permission. Return to the same chat and say “Continue” if the provider paused. Qpeo cannot restart a provider turn automatically.
+Allow notifications to see requests while using your AI app. You can also open **Current project** to see the request. Review the requested runtime permission. Manual Share remains available for a separately imported image. Return to the same chat and say “Continue” if the provider paused. Qpeo cannot restart a provider turn automatically.
 
 After **Stop and review**, tap a changed source file to inspect additions and removals. Save or discard generated outputs before saving the source changes. You can keep the existing Runtime extension and imported Debian environment.

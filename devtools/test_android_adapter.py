@@ -233,8 +233,8 @@ with tempfile.TemporaryDirectory() as d:
         def frame():
             return server.message({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qpeo","arguments":{"ops":[{"tool":"preview","args":{}}]}}})["result"]
         request=frame()
-        assert not request["isError"] and json.loads(request["content"][0]["text"])["status"]=="owner_action"
-        assert app._panel.status()["visual_request"]=="preview"
+        assert not request["isError"] and json.loads(request["content"][0]["text"])["status"]=="no_visual_target"
+        assert app._panel.status()["visual_request"] is None
         # Stable, compact discovery; no duplicate runtime manual in the prompt.
         catalog=server.message({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})["result"]
         original_viewport=project.runtime_bridge.viewport_capable
@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as d:
         gated=server.message({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"qpeo","arguments":{"ops":[{"tool":"viewport_open","args":{}}]}}})["result"]
         assert not gated["isError"] and json.loads(gated["content"][0]["text"])["action"]=="local_runtime"
         assert app._panel.status()["visual_request"]=="local_runtime"
-        frame() # new visual request, still no frame
+        frame() # No manual sharing request when there is no visual target.
 
         project.run({"ops":[{"tool":"write","args":{"path":"index.html","text":"<h1>Preview</h1>"}}]})
         state=json.loads(app.visual_state(w["id"]))
@@ -267,7 +267,7 @@ with tempfile.TemporaryDirectory() as d:
         result=frame()
         assert not result["isError"] and result["content"][1]=={"type":"image","mimeType":"image/jpeg","data":jpg}
         assert not json.loads(result["content"][0]["text"])["stale"]
-        assert app._panel.status()["visual_request"] is None
+        assert app._panel.status()["visual_request"] =="local_runtime"  # A shared image never grants execution permission.
         project.run({"ops":[{"tool":"write","args":{"path":"style.css","text":"h1{color:red}\n"}}]})
         assert json.loads(frame()["content"][0]["text"])["status"]=="owner_action" and len(frame()["content"])==1
         switched=call("hub_select",provider="gemini",confirm=True)

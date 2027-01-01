@@ -1543,11 +1543,12 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('Selected project. Batch 1-4 source ops, runtime_run last. Read before SHA edit; write new separately. Staged until owner saves. '
-                      'runtime_run: script or script_path or playbook; checks=required paths, wait_ms<=3000. Parallel per slots. '
-                      'runtime_poll: job, offset + output_chars for exact log. Other runtime/viewport ops alone. '
-                      'playbook: {} lists, playbook+script saves, playbook alone removes. undo: backup. Respect owner_action. Check runtime_capabilities. Keep requested engine for main effect and scene; no sandbox/HTML substitution. Visual work: viewport_open then viewport_observe if needed; runtime_preview for renders; preview {} for shared frames.')
-                names.append('playbook')
+                desc=('Batch 1-4 source ops, runtime_run last; other ops alone. Read before SHA edit. Owner saves. '
+                      'runtime_run: script/script_path/playbook, wait_ms<=3000. runtime_poll job returns image; offset for logs. Native Bash writes $QPEO_RENDER_DIR/frame.png. '
+                      'Check runtime_capabilities; respect owner_action. Keep requested engine for all effects; no sandbox/HTML fallback. '
+                      'Inspect visuals yourself: preview {} for web/live, viewport_watch for motion, blender_preview {path:.blend or staged .py,frame?} runs local Blender then runtime_poll. Verify actual images.')
+                names.extend(['playbook','blender_preview'])
+                props['frame']={'type':'integer'}
                 if 'edit' in names:names.append('undo')
                 props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})
                 props['image']={'type':'boolean','default':True}
@@ -1573,6 +1574,10 @@ class RemoteTrialServer(Server):
                     if not isinstance(ops,list) or not 1<=len(ops)<=4 or any(not isinstance(o,dict) or set(o)!={'tool','args'} or not isinstance(o['args'],dict) or not isinstance(o['tool'],str) for o in ops):fail('Invalid operations')
                     name,args=ops[-1]['tool'],ops[-1]['args']
                     if name=='playbook' and len(ops)==1:return respond(mobile.book(self.trial,args))
+                    if name=='blender_preview' and len(ops)==1:
+                        result=mobile.blender_preview(self.trial,args)
+                        if self.trial.session.armed_until>time.monotonic():self.trial.refresh()
+                        return respond(result)
                     if name=='runtime_run':
                         if any(o['tool'] not in ('edit','write','tree','read','search','context') for o in ops[:-1]):fail('Only source ops may precede runtime_run')
                         r=mobile.run(self.trial,args,dict(packet,ops=ops[:-1]) if len(ops)>1 else None)
@@ -1735,27 +1740,13 @@ class RemoteProject:
     def preview_content(self):
         if self.session.armed_until<=time.monotonic():fail('Access expired or stopped')
         frame=self.preview_frame
-        if getattr(self,'compact_mobile',False) and (not frame or frame['revision']!=self.preview_revision):
-            # Existing owner-authorized live/render session is already shareable
-            # via its own runtime tools: don't ask the owner to share it twice.
-            bridge=getattr(self,'runtime_bridge',None)
-            if bridge and bridge.enabled:
-                with bridge.lock:
-                    viewport=bridge.local.viewport if bridge.active is bridge.local else None
-                    if viewport and viewport.revision==self.preview_revision:
-                        result=viewport.operation('viewport_observe',{})
-                        self.refresh()
-                        return result
-                    rendered=bridge.frame
-                    if rendered:
-                        meta=json.loads(rendered['content'][0]['text'])
-                        if meta.get('source_revision')==self.preview_revision:
-                            meta.update(current_revision=self.preview_revision,stale=False)
-                            self.refresh()
-                            return {**rendered,'content':[{'type':'text','text':compact(meta)},rendered['content'][1]]}
-            # Missing/stale optional feedback is a state, not a failed task.
-            self.refresh()
-            return self.owner_action('preview')
+        if getattr(self,'compact_mobile',False):
+            import qpeo_mobile as mobile
+            result=mobile.auto_preview(self,frame)
+            if result is not None:
+                if self.session.armed_until<=time.monotonic():fail('Access expired or stopped')
+                self.refresh()
+                return result
         if not frame:
             return {'content':[{'type':'text','text':'No frame shared. Ask the user to open Preview in Qpeo, render and tap Share frame. No visual test performed.'}],'isError':True}
         info={k:v for k,v in frame.items() if k!='data'}

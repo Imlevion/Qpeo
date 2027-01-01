@@ -83,6 +83,7 @@ class LocalRuntime(ExternalRuntime):
         with self.lock:
             for job in self.pending().values():job["cancel"].set()
         self.viewport.close()
+        self.blender_target=None
         super().close()
         if self.native_enabled:
             self.native_enabled=False
@@ -123,8 +124,8 @@ class LocalRuntime(ExternalRuntime):
                 paired=bool(self.native and self.native.config())
                 state=("ready" if native_caps["available"] else "reconnect" if native_caps.get("offline") else "project_permission_required" if paired else "not_linked")
                 native_caps.update(state=state,next={
-                    "ready":"Check requested package before use (Blender: command -v blender).",
-                    "reconnect":"Start Linux and reconnect in Qpeo Runtime, then enable Linux in this project.",
+                    "ready":"Check installed.blender before blender_preview. No separate desktop display needed for Cycles CPU.",
+                    "reconnect":"Turn off Linux only, start and reconnect Qpeo Runtime, then re-enable Linux in this project.",
                     "project_permission_required":"Pairing saved. Enable Linux in this project, then retry runtime_capabilities.",
                     "not_linked":"Check Qpeo Runtime > Start Linux > Connect to Qpeo, then grant project access. Installation unknown."
                 }[state])
@@ -145,7 +146,8 @@ class LocalRuntime(ExternalRuntime):
                 for route in capabilities["routing"].values():
                     if isinstance(route,dict):route.pop("examples",None)
                 capabilities["usage"]={"artifacts":"runtime_run accepts script or script_path (staged source); assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Owner saves. Native Bash; no cloud fallback.",
-                    "renders":"Python/native write under renders/ (native $QPEO_RENDER_DIR); JS writeFrame(path,bytes). runtime_preview then poll.",
+                    "renders":"Poll for automatic image. Native: $QPEO_RENDER_DIR/frame.png, JS/Python: renders/frame.png. For Blender use blender_preview with a project .blend or staged scene .py and optional timeline frame; poll job. For animation inspect multiple frames.",
+                    "blender":"Requires trusted Linux. Staged .py executes as Blender Python. Supply assets for linked files. Uses scene camera and renderer. No external sandbox.",
                     "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
                     "web_export":"Three.js import map ./_qpeo/three/build/three.module.js; stageArtifact from ./_qpeo/artifact.mjs then viewport_export and poll."}
             capabilities["parallel"]={"max":self.capacity(),"shared_python_js_slots":1,"usage":"Submit independent runtime_run calls while pending. Poll or cancel by job. Use unique outputs and runtime_preview with job and path."}
@@ -246,7 +248,7 @@ class LocalRuntime(ExternalRuntime):
                 if isinstance(data,str) and len(data)<=56000:
                     raw=base64.b64decode(data,validate=True)
                     if 4<=len(raw)<=42000 and raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
-                        frame={"content":[{"type":"text","text":json.dumps({"origin":"local_runtime","path":frame_path,"source_revision":revision,"render_job":jid,"frame_sha256":hashlib.sha256(raw).hexdigest()},separators=(",",":"))},{"type":"image","mimeType":"image/jpeg","data":data}],"isError":False}
+                        frame={"content":[{"type":"text","text":json.dumps({"origin":"local_runtime","engine":engine,"path":frame_path,"source_revision":revision,"render_job":jid,"frame_sha256":hashlib.sha256(raw).hexdigest()},separators=(",",":"))},{"type":"image","mimeType":"image/jpeg","data":data}],"isError":False}
                 with self.lock:
                     if cancel.is_set() or not self.enabled:raise ValueError("Runtime output cancelled.")
                     artifact_rows=[]
@@ -260,10 +262,10 @@ class LocalRuntime(ExternalRuntime):
                                 if r["sha256"]!=manifest[n]["sha256"] or r["revision"]!=revision:raise ValueError("Recovered artifact conflicts with staged output.")
                                 artifact_rows.append(r)
                         else:artifact_rows=self.vault.ingest(reply.get("artifacts"),outputs,engine,revision)
-                    if frame:
+                    if frame and reply["exit_code"]==0:
                         job["frame"]=frame
                         self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
-                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],**log,"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None,"artifacts":artifact_rows},reply["exit_code"]!=0)
+                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],**log,"source_revision":revision,"runtime":"local","engine":engine,"frame_available":"frame" in job,"artifacts":artifact_rows},reply["exit_code"]!=0)
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
                     if native_job:self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
@@ -305,6 +307,13 @@ class RuntimeManager:
                         raise ValueError("Wait for or cancel the active runtime job before disabling native Linux.")
                     if self.local.viewport.engine=="native":self.local.viewport.close()
                     self.local.native_enabled=False
+                    if self.local.frame and json.loads(self.local.frame["content"][0]["text"]).get("engine")=="native":
+                        self.local.frame=None;self.local.last_render_job=None
+                    for job in self.local.jobs.values():
+                        cached=job.get("frame") or job.get("result")
+                        if cached and len(cached["content"])==2 and json.loads(cached["content"][0]["text"]).get("engine")=="native":
+                            job.pop("frame",None)
+                            if cached is job.get("result"):job["result"]=self.local._text({"status":"expired"},True)
                     try:self.local.native.request({"op":"close","workspace":self.local.workspace})
                     except Exception:pass
                 return
@@ -354,13 +363,32 @@ class RuntimeManager:
             if not script.strip() or len(script.encode())>MAX_SCRIPT:raise ValueError("Staged script exceeds runtime script budget.")
             args={k:v for k,v in args.items() if k!="script_path"};args["script"]=script
         if name=="runtime_poll" and compact_mobile and isinstance(args,dict):
-            if set(args)-{"job","offset","output_chars"}:raise ValueError("Invalid runtime_poll options.")
+            if "if_frame" in args and (not isinstance(args["if_frame"],str) or not re.fullmatch("[0-9a-f]{64}",args["if_frame"])):raise ValueError("Invalid frame hash")
+            if type(args.get("image",True))!=bool:raise ValueError("image must be boolean")
+            if set(args)-{"job","offset","output_chars","image","if_frame"}:raise ValueError("Invalid runtime_poll options.")
             result=self.active.operation(name,{"job":args.get("job")})
             blocks=result.get("content",[])
             if len(blocks)==1 and blocks[0].get("type")=="text":
                 meta=json.loads(blocks[0]["text"])
                 if isinstance(meta.get("output"),str):
-                    return self.active._text(page(self.local.project,meta,args["job"],args),result.get("isError",False))
+                    data=page(self.local.project,meta,args["job"],args)
+                    response=self.active._text(data,result.get("isError",False))
+                    if self.active is not self.local or not data.get("frame_available") or response["isError"]:return response
+                    with self.local.lock:
+                        frame=self.local.jobs.get(args["job"],{}).get("frame")
+                        if not frame or not self.local.enabled:
+                            return self.local._text(dict(data,frame_available=False,image_omitted="expired"))
+                        info=json.loads(frame["content"][0]["text"])
+                        current=self.local.project.preview_revision
+                        data.update(info,current_revision=current,stale=current!=info["source_revision"])
+                        if data["stale"]:data["image_omitted"]="stale"
+                        elif not args.get("image",not ("offset" in args or "output_chars" in args)):data["image_omitted"]="metadata_only"
+                        elif args.get("if_frame")==info["frame_sha256"]:data["image_omitted"]="unchanged"
+                        else:
+                            response=self.local._text(data)
+                            response["content"].append(dict(frame["content"][1]))
+                            return response
+                        return self.local._text(data)
             return result
         # No implicit cloud fallback; user must explicitly select cloud in the app.
         return self.active.operation(name,args)

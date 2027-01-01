@@ -130,5 +130,10 @@ with tempfile.TemporaryDirectory() as directory:
     local.viewport.web_request=lambda req:{"phase":"loading"}
     waiting=manager.operation("viewport_open",{})
     assert len(waiting["content"])==1 and "viewport_observe" in waiting["content"][0]["text"]
+    local.native=Native()
+    manager.enable(True,"native")
+    local.viewport.native_request=lambda req:{"frame":"/9j/2Q==","phase":"running"} if req["op"]=="peek" else {}
+    live=manager.operation("viewport_open",{"engine":"native","script":"test"})
+    assert live["content"][1]["type"]=="image" and json.loads(live["content"][0]["text"])["engine"]=="native"
     manager.close()
     print("Pairing, consent, reachability and on-demand preview: PASS")

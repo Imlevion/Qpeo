@@ -111,6 +111,58 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not capabilities["cloud_fallback"]
         print("Provider-facing HTTP tool schema and native capability: PASS",flush=True)
         assert call("runtime_capabilities")["adapters"][-1]["available"]
+        if caps["installed"].get("blender"):
+            import base64,io
+            from PIL import Image
+            project.compact_mobile=True
+            project.preview_capable=True
+            scene="""import bpy
+s=bpy.context.scene
+s.render.engine='CYCLES'
+s.cycles.samples=2
+s.cycles.use_denoising=False
+s.render.resolution_x=128
+s.render.resolution_y=96
+s.render.resolution_percentage=100
+s.world.use_nodes=True
+c=s.world.node_tree.nodes.get('Background').inputs[0]
+for f,color in [(1,(1,0,0,1)),(7,(0,0,1,1))]:
+    c.default_value=color
+    c.keyframe_insert(data_path='default_value',frame=f)
+"""
+            # Exercise the real HTTP schema, Linux runner, encoder and job poll.
+            project.run({"ops":[{"tool":"write","args":{"path":"scene.py","text":scene}}]})
+            assert "scene.py" in project.baseline
+            made=wait(call("runtime_run",engine="native",script="""blender -b --factory-startup --python-exit-code 1 -P scene.py --python-expr 'import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["QPEO_OUTPUT_DIR"],"test.blend"))'""",outputs=["test.blend"]))
+            assert made.get("exit_code")==0,made
+            for num,path,dominant in [(1,"scene.py",0),(7,"artifacts/test.blend",2)]:
+                jid=remote_text("blender_preview",path=path,frame=num)["job"]
+                for _ in range(600):
+                    res=remote("runtime_poll",job=jid)
+                    info=json.loads(res["content"][0]["text"])
+                    if info["status"]!="pending":break
+                    time.sleep(.15)
+                assert info.get("frame_available") and not info["stale"] and info["render_job"]==jid,info
+                selected=remote("preview")
+                assert selected["content"][1]==res["content"][1]
+                assert json.loads(selected["content"][0]["text"])["requested_frame"]==num
+                block=res["content"][1]
+                assert block["type"]=="image" and block["mimeType"]=="image/jpeg"
+                data=base64.b64decode(block["data"],validate=True)
+                assert hashlib.sha256(data).hexdigest()==info["frame_sha256"]
+                img=Image.open(io.BytesIO(data)).convert("RGB")
+                color=img.getpixel((3,3))
+                assert img.size==(128,96) and color[dominant]>color[2-dominant]+80,color
+                assert len(remote("runtime_poll",job=jid,if_frame=info["frame_sha256"])["content"])==1
+                assert len(remote("runtime_poll",job=jid,offset=0)["content"])==1
+                print("MCP Blender image:",path,num,img.size,color,flush=True)
+            project.preview_revision+=1
+            stale=remote("runtime_poll",job=jid)
+            assert len(stale["content"])==1 and json.loads(stale["content"][0]["text"])["stale"]
+            bridge.enable(False,"native")
+            assert not bridge.frame and len(remote("runtime_poll",job=jid)["content"])==1
+            bridge.enable(True,"native")
+            project.compact_mobile=False
         assert call("runtime_packages",engine="native",query="python")["registry"]=="installed native distro packages"
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
         assert r.get("exit_code")==0,r

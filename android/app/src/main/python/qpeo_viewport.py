@@ -1,5 +1,5 @@
 """On-demand, persistent viewport contract. Transport adapters are not provider MCP servers."""
-import base64,hashlib,json,math,re,secrets
+import base64,hashlib,json,math,re,secrets,time
 
 OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_watch","viewport_input","viewport_export","viewport_export_poll","viewport_close")
 class Viewport:
@@ -62,12 +62,30 @@ class Viewport:
                 result=self._call("open",entry=entry,files=files,revision=rev,width=w,height=h,**extra)
             except Exception as exc:
                 self.close();raise ValueError("Viewport could not open: "+str(exc)[:120]) from None
-            self.revision=rev;self.entry=entry
+            self.revision=rev;self.entry=entry;self.open_args=dict(args)
+            self.runtime.blender_target=None
+            # The native adapter may still be launching. Peek once without
+            # consuming the first observation or blocking on the display.
+            if engine=="native" and getattr(self.runtime.project,"compact_mobile",False):
+                try:
+                    view=self.operation("viewport_observe",{},local_viewer=True)
+                    if len(view["content"])>1 or self.revision is None:return view
+                except ValueError:
+                    pass
+                return text({**result,"next":"viewport_observe","visual_verified":False,"on_demand":True})
             # Only for an explicit, authorized mobile web viewport request.
             # Never start a second engine or capture the phone screen.
             if engine=="webview" and getattr(self.runtime.project,"compact_mobile",False):
                 try:
-                    view=self.operation("viewport_observe",{})
+                    # WebView drawing and composition are asynchronous.
+                    # Bound the first wait and never repeat a launch.
+                    deadline=time.monotonic()+0.85
+                    while True:
+                        view=self.operation("viewport_observe",{})
+                        if len(view["content"])>1 or self.revision is None:break
+                        if json.loads(view["content"][0]["text"]).get("phase")=="error":return view
+                        if time.monotonic()>=deadline:break
+                        time.sleep(.085)
                 except ValueError:
                     pass  # WebView may still be loading. Preserve the normal retry.
                 else:
@@ -122,7 +140,6 @@ class Viewport:
                 if not isinstance(k,str) or not re.fullmatch(r"[a-z]|Arrow(?:Left|Right|Up|Down)|Enter|Space|Escape|Tab",k) or type(hold) is not int or not 20<=hold<=1000:raise ValueError("Unsupported key or hold duration.")
             return text(self._call("input",revision=self.revision,**args))
         if name=="viewport_watch":
-            import time
             count=args.get("count",3);interval=args.get("interval_ms",500)
             if set(args)-{"count","interval_ms"} or type(count) is not int or not 2<=count<=4 or type(interval) is not int or not 250<=interval<=1500:raise ValueError("Watch: 2–4 frames, interval 250–1500 ms.")
             blocks=[]
@@ -140,7 +157,10 @@ class Viewport:
         raw_data=reply.pop("frame",None)
         if reply.get("phase")=="closed":self.close();return text(reply)
         reply.update(entry=self.entry,source_revision=self.revision,origin="live_viewport",engine=self.engine,on_demand=True)
-        if raw_data is None:return text(reply)
+        if raw_data is None:
+            if name=="viewport_observe" and reply.get("phase")!="error":
+                reply.update(next="viewport_observe",retry_after_ms=350,visual_verified=False)
+            return text(reply)
         if not isinstance(raw_data,str) or len(raw_data)>56000:raise ValueError("Viewport image exceeds budget.")
         try:raw=base64.b64decode(raw_data,validate=True)
         except Exception:raise ValueError("Invalid viewport image.") from None

@@ -529,7 +529,7 @@ function runtimeControl(id){
    const rt=current.runtime,workspace=current.workspace?.id;
    openDialog(tr('Local execution','Eksekusi lokal'),'confirm');
    const info=document.createElement('p');
-   info.textContent=tr('Allow AI to run project code, use assets and inspect the project viewport. Trusted Linux also grants access to the companion filesystem and network.','Izinkan AI menjalankan kode proyek, memakai aset, dan melihat viewport proyek. Linux tepercaya juga memberi akses ke file dan jaringan companion.');
+   info.textContent=tr('Allow AI to run project code, use assets and receive project frames on request without tapping Share. Trusted Linux also grants access to the companion filesystem and network.','Izinkan AI menjalankan kode proyek, memakai aset, dan menerima gambar proyek saat diminta tanpa tombol Bagikan. Linux tepercaya juga memberi akses ke file dan jaringan companion.');
    const group=document.createElement('div');group.className='runtimeControls';
    function choice(title,mode,enable){
     group.append(dialogButton(title,async()=>{
@@ -635,7 +635,7 @@ const workflowRequest=document.createElement('div');
 workflowRequest.id='workflowRequest';workflowRequest.className='workflowRequest';workflowRequest.hidden=true;
 const requestTitle=document.createElement('strong'),requestBody=document.createElement('p');
 const requestAction=document.createElement('button');requestAction.className='primary wide';requestAction.type='button';
-requestAction.onclick=()=>{if(current?.visual_request==='preview')location.href='qpeo://visual-preview';else runtimeActive.scrollIntoView({block:'center',behavior:'smooth'})};
+requestAction.onclick=()=>{if(current?.visual_request==='preview')location.href='qpeo://visual-preview';else if(!locked)$('runtimeActiveButton').click()};
 workflowRequest.append(requestTitle,requestBody,requestAction);
 $('openNow').before(workflowRequest);
 const reviewTitle=document.createElement('h2');reviewTitle.id='reviewFilesTitle';reviewTitle.textContent=tr('Source changes','Perubahan source');$('changes').before(reviewTitle);
@@ -731,6 +731,7 @@ function drawHome(d){
    const b=$(id),cloud=$(id+'Cloud'),repair=$(id+'Repair');
    b.disabled=locked||!rt.local_available;
    b.textContent=rt.local_enabled?tr('Manage local execution','Kelola eksekusi lokal'):tr('Enable local execution','Aktifkan eksekusi lokal');
+   if(rt.native_configured&&!rt.native_enabled&&!rt.cloud_enabled)b.textContent=tr('Review Linux access for this project','Tinjau izin Linux untuk proyek ini');
    b.setAttribute('aria-pressed',String(!!rt.local_enabled));
    if(rt.native_enabled||repair.dataset.workspace!==(d.workspace?.id||'')){repair.hidden=true;repair.previousElementSibling.hidden=true;repair.dataset.workspace=(d.workspace?.id||'')}
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.cloud_enabled?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');

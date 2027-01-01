@@ -430,7 +430,7 @@ def make_panel(runtime):
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             if _context is not None:self.project.runtime_bridge.local.resources=device
             self.project.compact_mobile=True
-            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Do not use a different workspace."
+            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Stay in this workspace. For visual work inspect actual frames via preview, blender_preview or runtime_poll. If blocked, report the missing permission or tool. Do not switch to another sandbox or replace the requested renderer."
             project=self.project
             project.visual_request=None
             def notify(kind):
@@ -442,7 +442,12 @@ def make_panel(runtime):
                             from java import jclass
                             jclass("id.qpeo.local.Device").workflowNotice(_context,kind)
                         except Exception:pass
-                return {"content":[{"type":"text","text":json.dumps({"status":"owner_action","action":kind,"visual_verified":False,"next":"Continue independent work; retry after owner confirms in Qpeo."},separators=(",",":"))}],"isError":False}
+                hint="Retry after project permission is granted. Stay in Qpeo."
+                if kind=="native_runtime":
+                    hint=("Pairing saved. Review Linux access in this project." if native_config() else
+                          "Open Qpeo Runtime, start Linux, connect and grant access in this project. Installation unknown.")
+                    hint+=" Retry runtime_capabilities. Do not substitute another renderer or sandbox."
+                return {"content":[{"type":"text","text":json.dumps({"status":"owner_action","action":kind,"visual_verified":False,"next":hint},separators=(",",":"))}],"isError":False}
             project.owner_action=notify
             def clear_request():
                 project.visual_request=None
