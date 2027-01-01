@@ -197,10 +197,15 @@ def native_config():
         return valid_pairing(str(jclass("id.qpeo.local.Device").readNative(_context)))
     except Exception:return None
 
-def save_native_config(key):
+def save_native_config(key,managed=False):
     if not _context or not _panel:raise RuntimeError("Qpeo is not ready.")
     with _panel.lock:
-        if _panel.phase!="idle":raise RuntimeError("Finish active project before changing companion.")
+        if _panel.phase!="idle":
+            if not managed or not key or _panel.phase not in ("prepared","active") or not _panel.project:
+                raise RuntimeError("Cannot change companion in this phase.")
+            bridge=_panel.project.runtime_bridge
+            if bridge.local.native_enabled or bridge.status()["state"]=="pending":
+                raise RuntimeError("Finish running work and disable Linux before reconnecting.")
         from java import jclass
         from qpeo_native import valid_pairing
         jclass("id.qpeo.local.Device").saveNative(_context,valid_pairing(key) if key else "")
@@ -470,6 +475,12 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="draft_prompt":
+                    if self.phase!="prepared" or not self.project or a.get("workspace")!=self.project.workspace_id:
+                        raise runtime.Fail("Select the project again.")
+                    task=a.get("task","")
+                    if not isinstance(task,str) or len(task)>2400:raise runtime.Fail("Invalid task.")
+                    return json.loads(project_handoff(task.strip()))
                 if name=="delete_project":return self.delete_project(a)
                 if name=="folder_recover":
                     if self.phase not in ("idle","complete") or a.get("confirm") is not True:raise runtime.Fail("Finish other work and confirm the folder recovery.")
@@ -583,9 +594,10 @@ def make_panel(runtime):
                 if name=="runtime_enable":
                     if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
                     if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
-                    try:self.project.runtime_bridge.enable(a["enable"],a.get("mode","local"))
+                    try:
+                        with self.hub.lock:self.project.runtime_bridge.enable(a["enable"],a.get("mode","local"))
                     except ValueError as ex:raise runtime.Fail(str(ex)) from None
-                    if a["enable"] and self.project.visual_request==a.get("mode","local")+"_runtime":self.project.clear_visual_request()
+                    if a["enable"] and (self.project.visual_request==a.get("mode","local")+"_runtime" or (a.get("mode")=="native" and self.project.visual_request=="local_runtime")):self.project.clear_visual_request()
                     return self.status()
                 if name=="settings":
                     lang=a.get("language")
@@ -735,12 +747,12 @@ def connection_value(kind):
         if kind not in ("url","key") or not status.get("ready"):raise RuntimeError("Koneksi belum siap")
         return status[kind]
 
-def project_handoff():
+def project_handoff(draft_task=None):
     """Only the Android UI can ask for this; never a remote MCP tool."""
     if not _panel:raise RuntimeError("Activate a project first")
     with _panel.lock:
         d=_panel.status();w=d.get("workspace",{})
-        if not w.get("access"):raise RuntimeError("Activate a project first")
+        if not w.get("access") and not (draft_task is not None and d["phase"]=="prepared" and w):raise RuntimeError("Activate a project first")
         name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
         prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Use the connector; verify this workspace."
         if w["readonly"]:prompt+=" Read only."
@@ -749,7 +761,7 @@ def project_handoff():
             prompt+=" Resume after switching from "+PROVIDERS[_panel.previous_provider]+"."
         rt=d.get("runtime",{})
         if rt.get("job") and rt.get("state")=="pending":prompt+=" Poll existing job "+rt["job"]+"."
-        prompt+="\n\n"+(_panel.task or "Ask what I want to do.")
+        prompt+="\n\n"+((draft_task if draft_task is not None else _panel.task) or "Ask what I want to do.")
         return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
 
 
@@ -774,7 +786,7 @@ def visual_state(expected=None):
         p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
         entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame)),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")

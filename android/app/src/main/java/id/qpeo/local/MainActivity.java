@@ -211,18 +211,41 @@ public class MainActivity extends Activity {
             input.setHint("ngrok authtoken");
             input.setInputType(129);input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             input.setSaveEnabled(false);
-            AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("ngrok account")
-                .setMessage("Paste your ngrok authtoken here. It stays encrypted on this device. Close your tunnel before changing accounts.")
-                .setView(input).setPositiveButton("Save",null).setNegativeButton("Cancel",null)
-                .setNeutralButton("Forget",null).create();
-            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-            dialog.show();
-            dialog.getButton(-1).setOnClickListener(v->{
+            android.app.Dialog dialog=new android.app.Dialog(this);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            android.view.Window window=dialog.getWindow();
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            ScrollView scroll=new ScrollView(this);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+            int pad=StudioStyle.dp(card,20);card.setPadding(pad,pad,pad,pad);
+            card.setBackground(StudioStyle.paper(card,StudioStyle.CREAM,0,24));scroll.addView(card);
+            TextView title=new TextView(this);title.setText("ngrok token");title.setTextColor(StudioStyle.INK);
+            title.setTextSize(24);title.setTypeface(null,android.graphics.Typeface.BOLD);card.addView(title);
+            TextView note=new TextView(this);note.setText("Encrypted on this device. Stop the tunnel before changing accounts.");
+            note.setTextColor(0xff486263);note.setTextSize(15);note.setPadding(0,pad/2,0,pad);card.addView(note);
+            input.setTextColor(StudioStyle.INK);input.setHintTextColor(0xff627574);input.setTextSize(16);input.setSingleLine(true);
+            input.setBackground(StudioStyle.paper(input,Color.WHITE,0xff96bcaf,14));input.setPadding(pad,pad*3/4,pad,pad*3/4);card.addView(input);
+            LinearLayout row=new LinearLayout(this);row.setPadding(0,pad,0,pad);
+            Button cancel=new Button(this),save=new Button(this),forget=new Button(this);
+            cancel.setText("Cancel");save.setText("Save token");forget.setText("Forget saved token");
+            StudioStyle.action(cancel,StudioStyle.MINT);StudioStyle.action(save,StudioStyle.GOLD);StudioStyle.action(forget,StudioStyle.CREAM);
+            forget.setTextColor(0xff9e402f);
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=StudioStyle.dp(card,12);
+            row.addView(cancel,left);row.addView(save,new LinearLayout.LayoutParams(0,-2,1.3f));card.addView(row);card.addView(forget);
+            dialog.setContentView(scroll);dialog.show();
+            window.setLayout(Math.min(StudioStyle.dp(card,440),getResources().getDisplayMetrics().widthPixels-2*pad),-2);
+            cancel.setOnClickListener(v->dialog.dismiss());
+            save.setOnClickListener(v->{
                 String value=input.getText().toString().trim();
                 if(!value.matches("[A-Za-z0-9._~-]{20,512}")){input.setError("Paste only the authtoken");return;}
                 saveToken(value,dialog);
             });
-            dialog.getButton(-3).setOnClickListener(v->saveToken("",dialog));
+            forget.setOnClickListener(v->{
+                if(!Boolean.TRUE.equals(forget.getTag())){forget.setTag(true);forget.setText("Tap again to forget");return;}
+                saveToken("",dialog);
+            });
             return true;
         }
         if (loaded!=null && ("qpeo://sound-off".equals(u.toString()) || "qpeo://sound-on".equals(u.toString()))){
@@ -318,7 +341,7 @@ public class MainActivity extends Activity {
             dialog.dismiss();view.evaluateJavascript("refresh()",null);
         }catch(Exception e){Toast.makeText(this,"Check runner URL/key and finish any active project first.",Toast.LENGTH_LONG).show();}
     }
-    private void saveToken(String value,AlertDialog dialog){
+    private void saveToken(String value,android.app.Dialog dialog){
         try{
             Device.save(this,value);dialog.dismiss();
             view.evaluateJavascript("accountSaved(" + (!value.isEmpty()) + ")",null);
@@ -340,9 +363,10 @@ public class MainActivity extends Activity {
                 try{
                     String key=data.getStringExtra("pairing");
                     if(key==null||!key.matches("[A-Za-z0-9_-]{43}"))throw new SecurityException();
-                    Python.getInstance().getModule("qpeo_android").callAttr("save_native_config",key);
+                    Python.getInstance().getModule("qpeo_android").callAttr("save_native_config",key,true);
+                    Toast.makeText(this,"Runtime connected. Enable Linux in the project.",Toast.LENGTH_LONG).show();
                     view.evaluateJavascript("refresh()",null);
-                }catch(Exception e){Toast.makeText(this,"Finish active project or restart runtime pairing.",Toast.LENGTH_LONG).show();}
+                }catch(Exception e){Toast.makeText(this,"Finish pending jobs and turn off Linux before reconnecting.",Toast.LENGTH_LONG).show();}
             }
             return;
         }

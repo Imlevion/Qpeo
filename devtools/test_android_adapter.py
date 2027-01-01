@@ -199,6 +199,10 @@ with tempfile.TemporaryDirectory() as d:
     session_ids=set()
     for name in ("Hub First","Hub Second"):
         call("prepare",mode="new",name=name,parent="~/Projects")
+        prepared=call("status")
+        draft=call("draft_prompt",workspace=prepared["workspace"]["id"],task="Test draft")
+        assert "Test draft" in draft["prompt"] and prepared["workspace"]["id"] in draft["prompt"]
+        assert not call("status")["workspace"]["access"] and app._panel.hub.project is None
         try:app.project_handoff();raise AssertionError("Prompt before activation")
         except RuntimeError:pass
         call("start",task="Implement touch controls")

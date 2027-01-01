@@ -167,7 +167,7 @@ def check(size=None):
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
         hit('#projectTask');hit('#start');auditStack();
-        const after=document.getElementById('start').parentElement.nextElementSibling;
+        let after=document.getElementById('start').parentElement.nextElementSibling;while(after&&!after.getBoundingClientRect().height)after=after.nextElementSibling;
         const gap=after.getBoundingClientRect().top-document.getElementById('start').parentElement.getBoundingClientRect().bottom;
         if(gap<12)throw Error('Prepared controls touch: '+gap);
         hit('#quickSound').click();await sleep(220);
@@ -203,6 +203,8 @@ def check(size=None):
         if($('workflowRequest').hidden||!$('workflowRequest').textContent.includes('AI needs your approval'))throw Error('Preview request not actionable');
         auditStack();render(active);
         await sleep(320);hit('#hubProviderPicker');auditStack();
+        if(!$('handoffOptions').open)hit('#handoffOptions summary').click();
+        await sleep(340);auditStack();
         checkRoute('#copyPrompt','qpeo://copy-project');
         checkRoute('#openWeb','qpeo://open-project-web');
         gotoSection('setup');await sleep(400);

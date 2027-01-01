@@ -31,6 +31,13 @@ with tempfile.TemporaryDirectory() as directory:
     cloud=ExternalRuntime(project,lambda body: (_ for _ in ()).throw(AssertionError("cloud invoked")),lambda:True,q.remote_secret_guard)
     manager=RuntimeManager(local,cloud);project.runtime_bridge=manager
     manager.enable(True,"local")
+    good=local.native.capabilities
+    def offline():raise ValueError("Companion pairing failed.")
+    local.native.capabilities=offline
+    try:manager.enable(True,"native");raise AssertionError("Offline Linux accepted")
+    except ValueError:pass
+    assert manager.status()["local_enabled"] and not manager.status()["native_enabled"]
+    local.native.capabilities=good
     manager.enable(True,"native")
     assert manager.status()["local_enabled"] and manager.status()["native_enabled"]
     manager.enable(True,"local")

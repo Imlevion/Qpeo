@@ -21,7 +21,7 @@ import java.util.concurrent.*;
 /** Real local rendering, with explicit user consent before a frame is sent to MCP. */
 public final class PreviewActivity extends Activity {
     private static final String HOST="qpeo-preview.invalid";
-    private static final int PICK_RENDER=41, INK=0xff24202a, PAPER=0xfffff5df;
+    private static final int PICK_RENDER=41, INK=StudioStyle.INK, PAPER=StudioStyle.CREAM;
     private static final String CSP="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -49,7 +49,7 @@ public final class PreviewActivity extends Activity {
     private Button button(String text,Runnable action){
         Button b=new Button(this);
         b.setText(text);b.setTextColor(INK);b.setAllCaps(false);b.setTextSize(14);b.setMinHeight(dp(48));b.setSingleLine(false);
-        b.setOnClickListener(v->action.run());return b;
+        StudioStyle.action(b,StudioStyle.CREAM);b.setOnClickListener(v->action.run());return b;
     }
 
     private LinearLayout.LayoutParams spaced(int width,int height,float weight,int left,int top,int right,int bottom){
@@ -75,18 +75,21 @@ public final class PreviewActivity extends Activity {
         topScroll.addView(topControls);bottomScroll.addView(bottomControls);
         root.addView(topScroll,new LinearLayout.LayoutParams(-1,-2));
         top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(4),dp(8),0);
-        top.addView(button("‹  Qpeo",this::finish),spaced(-2,-2,0,0,0,8,0));
-        TextView title=new TextView(this);title.setText("Visual preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        Button back=button("‹",this::finish);back.setTextSize(23);back.setContentDescription("Back to Qpeo");StudioStyle.action(back,StudioStyle.GOLD);back.setTextSize(22);back.setMinimumWidth(dp(48));top.addView(back,spaced(-2,-2,0,0,0,8,0));
+        TextView title=new TextView(this);title.setText("Preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refresh=button("Refresh",()->{importMode=false;runtimeMode=false;releaseImport();loadEntry();});top.addView(refresh,spaced(-2,-2,0,8,0,0,0));
+        refresh=button("Web ↻",()->{importMode=false;runtimeMode=false;liveMode=false;freshLive=false;releaseImport();loadEntry();});top.addView(refresh,spaced(-2,-2,0,8,0,0,0));
         topControls.addView(top);
-        runtimeFrame=button("Runtime / interactive viewport",this::showRuntimeFrame);
-        topControls.addView(runtimeFrame,spaced(-1,-2,0,8,8,8,0));
-        floating=button("Floating viewport",this::floatViewport);
+        LinearLayout modes=new LinearLayout(this);
+        runtimeFrame=button("Live viewport",this::showRuntimeFrame);
+        StudioStyle.action(runtimeFrame,StudioStyle.INK);
+        modes.addView(runtimeFrame,spaced(0,-2,1,0,0,6,0));
+        floating=button("Float ↗",this::floatViewport);StudioStyle.action(floating,StudioStyle.MINT);
         floating.setVisibility(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
-        topControls.addView(floating,spaced(-1,-2,0,8,10,8,0));
+        modes.addView(floating,spaced(0,-2,1,6,0,0,0));
+        topControls.addView(modes,spaced(-1,-2,0,12,10,12,0));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");topControls.addView(status);
-        stage=new FrameLayout(this);stage.setBackgroundColor(0xff15151a);
+        stage=new FrameLayout(this);stage.setBackground(StudioStyle.paper(stage,0xff102738,0,18));stage.setClipToOutline(true);
         web=new WebView(this);web.setBackgroundColor(0xffffffff);
         WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
@@ -131,17 +134,17 @@ public final class PreviewActivity extends Activity {
         frameNotice=new TextView(this);frameNotice.setTextColor(0xfff8f8f8);frameNotice.setTextSize(12);
         frameNotice.setBackgroundColor(0xd9202020);frameNotice.setPadding(dp(8),dp(5),dp(8),dp(5));
         frameNotice.setVisibility(View.GONE);stage.addView(frameNotice,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(stage,spaced(-1,0,1,10,0,10,4));
         bottom=new LinearLayout(this);bottom.setPadding(dp(8),dp(6),dp(8),dp(6));
         importImage=button("Import render",()->{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
             try{importedRevision=revision;startActivityForResult(i,PICK_RENDER);}catch(Exception ex){status.setText("No image picker available.");}
         });
-        share=button("Share frame with AI",this::capture);
+        share=button("Share with AI",this::capture);StudioStyle.action(share,StudioStyle.GOLD);StudioStyle.action(importImage,StudioStyle.MINT);
         bottom.addView(importImage,spaced(0,-2,1,0,0,6,0));
         bottom.addView(share,spaced(0,-2,1.4f,6,0,0,0));bottomControls.addView(bottom);root.addView(bottomScroll,new LinearLayout.LayoutParams(-1,-2));
         autoShare=new CheckBox(this);
-        autoShare.setText("Auto-share latest preview while open");autoShare.setTextColor(INK);
+        autoShare.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff126963));autoShare.setText("Auto-share web preview");autoShare.setTextColor(INK);
         autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare,spaced(-1,-2,0,0,6,0,0));
         autoShare.setOnClickListener(v->{
             if(!autoShare.isChecked())return;
@@ -179,6 +182,7 @@ public final class PreviewActivity extends Activity {
         if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
         if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&liveMode&&freshLive&&!busy);
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
+        if(autoShare!=null)autoShare.setVisibility(runtimeMode||importMode?View.GONE:View.VISIBLE);
         if(autoShare!=null)autoShare.setEnabled(connected&&workspace!=null&&!importMode&&entry!=null);
     }
     private void updateStatus(){
@@ -208,10 +212,10 @@ public final class PreviewActivity extends Activity {
                     String nextProvider=d.optString("provider");
                     connected=d.optBoolean("connected",true);
                     if(!connected)autoShare.setChecked(false);
-                    boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
+                    boolean first=workspace==null;boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
                     if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
                     workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
-                    if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
+                    if(first&&d.optBoolean("has_runtime_view")&&!importMode)showRuntimeFrame();else if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }

@@ -431,7 +431,7 @@ const en=document.documentElement.lang==='en', tr=(a,b)=>en?a:b;
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 try{const font=new FontFace('DM',bytes(FONTDATA),{weight:'100 1000'});font.load().then(f=>document.fonts.add(f)).catch(()=>{})}catch{}
 const settings=$('settings'),hub=$('connectionHub');
-let launchProject=false, providerLaunch=null;
+let launchProject=false, providerLaunch=null, launchWorkspace=null;
 function cancelProviderLaunch(){
  if(!providerLaunch)return false;
  clearTimeout(providerLaunch.timer);providerLaunch=null;
@@ -462,6 +462,10 @@ const promptActions=document.createElement('div');promptActions.className='runti
 const copyPrompt=localAction('copyPrompt',tr('Copy project prompt only','Salin prompt proyek saja'),'qpeo://copy-project');
 const openWeb=localAction('openWeb',tr('Copy prompt & open web chat','Salin prompt & buka chat web'),'qpeo://open-project-web');
 promptActions.append(copyPrompt,openWeb);
+const handoffOptions=document.createElement('details');handoffOptions.id='handoffOptions';
+const handoffSummary=document.createElement('summary');handoffSummary.textContent=tr('Other ways to open','Opsi lain');
+handoffOptions.append(handoffSummary,promptActions);
+
 const setupActions=document.createElement('div');setupActions.className='runtimeControls';
 const setupApp=localAction('setupApp',tr('Open AI app','Buka aplikasi AI'),'qpeo://open-provider-app');
 const setupCopy=localAction('setupCopyPrompt',tr('Copy active project prompt','Salin prompt proyek aktif'),'qpeo://copy-project');
@@ -523,6 +527,7 @@ function runtimeControl(id){
  btn.onclick=async()=>{
    if(!current?.runtime)return;
    const enable=!current.runtime.local_enabled;
+   if(!enable&&current.runtime.native_enabled&&!await qpeoConfirm(tr('Turn off Linux and all local engines?','Matikan Linux dan semua mesin lokal?')))return;
    if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally, use eligible local project assets, and open, observe and test an isolated project viewport on demand? It cannot view other apps. Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal, menggunakan aset proyek lokal yang memenuhi syarat, dan membuka, melihat, serta menguji viewport proyek saat dibutuhkan? AI tidak dapat melihat aplikasi lain. Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
    await act('runtime_enable',{enable,mode:'local',confirm:enable});
  };
@@ -536,9 +541,14 @@ function runtimeControl(id){
  native.onclick=async()=>{
    const enable=!current?.runtime?.native_enabled;
    if(enable&&!await qpeoConfirm(tr('Enable native Linux alongside local Python, JavaScript and WebView? Trust AI to execute native code in your dedicated companion environment? It has the companion user permissions, including its filesystem and network. Only use a dedicated non-sensitive Linux environment. No cloud compute.','Aktifkan Linux bersama Python, JavaScript, dan WebView lokal? Percayakan AI menjalankan kode native di lingkungan companion khusus? Akses mengikuti izin pengguna companion, termasuk file dan jaringan. Gunakan hanya lingkungan Linux tanpa data sensitif. Tanpa komputasi cloud.')))return;
-   await act('runtime_enable',{enable,mode:'native',confirm:enable});
+   const ok=await act('runtime_enable',{enable,mode:'native',confirm:enable});
+   if(!ok&&enable){repair.hidden=false;failure.hidden=false;failure.textContent=$('error').textContent;repair.scrollIntoView({block:'center'})}
+   else failure.hidden=true;
  };
- wrap.append(label,btn,native,cloud);return wrap;
+ const failure=document.createElement('p');failure.hidden=true;failure.setAttribute('role','alert');failure.className='runtimeFailure';
+ const repair=localAction(id+'Repair',tr('Reconnect Qpeo Runtime','Sambungkan ulang Qpeo Runtime'),'qpeo://native-managed');
+ repair.hidden=true;
+ wrap.append(label,btn,native,failure,repair,cloud);return wrap;
 }
 function artifactPanel(id){
  const box=document.createElement('div');box.className='panel';box.id=id;box.hidden=true;
@@ -641,7 +651,31 @@ showDiff=async function(path,offset){
 
 $('start').parentElement.before(intro,taskLabel,taskField,runtimePrepared);
 $('activePath').after(access);
-$('openNow').after(promptActions,handoffNote,visualPreview,runtimeActive);
+handoffOptions.append(handoffNote);
+$('openNow').after(handoffOptions,visualPreview,runtimeActive);
+const startCopy=document.createElement('button');startCopy.type='button';startCopy.id='startCopy';startCopy.className='wide';
+startCopy.textContent=tr('Copy prompt without starting','Salin prompt tanpa mulai');
+startCopy.onclick=async()=>{
+ if(locked||current.phase!=='prepared')return;
+ const id=current.workspace.id;
+ try{
+  const draft=await api('draft_prompt',{workspace:id,task:taskField.value});
+  if(current.phase!=='prepared'||current.workspace.id!==id)return;
+  let copied=false;
+  try{await navigator.clipboard.writeText(draft.prompt);copied=true}catch{}
+  if(!copied){
+   const area=document.createElement('textarea');area.value=draft.prompt;area.readOnly=true;
+   $('prepared').append(area);area.select();try{copied=document.execCommand('copy')}finally{area.remove()}
+  }
+  if(!copied)throw Error(tr('Clipboard unavailable','Tidak bisa menyalin'));
+  startCopy.textContent=tr('Copied · Access still off','Tersalin · Akses masih mati');
+  setTimeout(()=>startCopy.textContent=tr('Copy prompt without starting','Salin prompt tanpa mulai'),2400)
+ }catch(e){message(e.message)}
+};
+const startRow=$('start').parentElement;
+$('selectedPath').after(startRow,startCopy);
+startRow.id='startRow';
+
 const setupHint=document.createElement('p');
 setupHint.id='setupHint';$('start').parentElement.before(setupHint);
 let taskViewKey='';
@@ -683,8 +717,14 @@ function drawHome(d){
  runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';managedConfig.hidden=d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
    const b=$(id),cloud=$(id+'Cloud'),native=$(id+'Native');b.disabled=!rt.local_available;
-   b.textContent=rt.local_enabled?tr('Disable all local execution','Nonaktifkan semua eksekusi lokal'):tr('Enable local runtime','Aktifkan runtime lokal');
-   native.hidden=!rt.native_configured;native.textContent=rt.native_enabled?tr('Disable Linux only','Nonaktifkan Linux saja'):tr('Enable trusted local companion','Aktifkan companion lokal');
+   b.textContent=rt.local_enabled?(rt.native_enabled?tr('All local engines on · Turn off all','Semua mesin lokal aktif · Matikan semua'):tr('Python / JS / WebView on · Turn off','Python / JS / WebView aktif · Matikan')):tr('Enable local runtime','Aktifkan runtime lokal');
+   native.hidden=!rt.native_configured;
+   const repair=$(id+'Repair');
+   if(rt.native_enabled||!rt.native_configured){repair.hidden=!!rt.native_enabled;repair.previousElementSibling.hidden=true}
+   if(!rt.native_configured)repair.textContent=tr('Connect Qpeo Runtime for Linux','Hubungkan Qpeo Runtime untuk Linux');
+   else repair.textContent=tr('Reconnect Qpeo Runtime','Sambungkan ulang Qpeo Runtime');
+   native.textContent=rt.native_enabled?tr('Linux on · Turn off Linux only','Linux aktif · Matikan Linux saja'):tr('Enable Linux + local runtime','Aktifkan Linux + runtime lokal');
+   native.setAttribute('aria-pressed',String(!!rt.native_enabled));b.setAttribute('aria-pressed',String(!!rt.local_enabled));
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.cloud_enabled?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
    text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):rt.mode==='native'?tr('Local Python / JS / WebView + Linux · ','Python / JS / WebView + Linux lokal · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.')+(rt.recoverable_native_job?tr(' · Enable Linux to check pending job ',' · Aktifkan Linux untuk memeriksa pekerjaan ')+rt.recoverable_native_job:''));
  }
@@ -715,8 +755,8 @@ function drawHome(d){
  }
  text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
  const custom=h.provider==='custom';
- text('openNow',custom?tr('Copy project prompt','Salin prompt proyek'):tr('Copy prompt & open app · ','Salin prompt & buka aplikasi · ')+h.label);
- promptActions.hidden=custom||!w?.access;
+ text('openNow',custom?tr('Copy project prompt','Salin prompt proyek'):tr('Continue in ','Lanjut di ')+h.label);
+ handoffOptions.hidden=custom||!w?.access;startCopy.hidden=false;
  setupApp.hidden=custom;setupCopy.hidden=!w?.access;
  setupActions.hidden=custom&&!w?.access;
  text('setupApp',tr('Open app · ','Buka aplikasi · ')+h.label);
@@ -727,13 +767,16 @@ function drawHome(d){
  text('handoffNote',h.provider==='gemini'?tr('Paste into your existing chat to resume work, or start a new chat. Select Qpeo with @ in Gemini.','Tempel ke chat sebelumnya untuk melanjutkan, atau mulai chat baru. Pilih Qpeo dengan @ di Gemini.'):h.provider==='custom'?tr('Paste into your MCP client.','Tempel ke klien MCP.'):tr('Paste into the existing or a new chat and enable the Qpeo connector.','Tempel ke chat sebelumnya atau baru dan aktifkan konektor Qpeo.'));
  text('workHint',tr('Other chats using this connector can also reach this active folder. Return here to stop access and review changes.','Chat lain yang memakai konektor ini juga dapat mengakses folder aktif. Kembali ke sini untuk menghentikan akses dan meninjau perubahan.'));
 
- if(d.phase==='active'&&launchProject){
-  launchProject=false;
-  if(d.prefs.auto&&h.provider!=='custom'&&!document.hidden&&!['settings','setup'].includes(sectionName)&&!h.pending?.length)beginProviderLaunch()
+ if(d.phase==='active'&&launchProject&&w?.access&&!document.hidden&&!h.pending?.length){
+  const pending=launchProject;launchProject=false;
+  if(w.id===launchWorkspace?.id&&h.provider===launchWorkspace.provider&&!['settings','setup'].includes(sectionName)){
+   if(!d.prefs.auto||custom){if(secret==='test')copyPrompt.click();else location.href='qpeo://copy-project'}
+   else beginProviderLaunch()
+  }
  }
  if(['review','complete','idle'].includes(d.phase))launchProject=false;
 
- if(d.phase==='prepared')text('start',tr('Start with ','Mulai dengan ')+h.label);
+ if(d.phase==='prepared')text('start',custom||!d.prefs.auto?tr('Start & copy','Mulai & salin'):tr('Start & open ','Mulai & buka ')+h.label);
 }
 $('prepareForm').onsubmit=async e=>{
  e.preventDefault();if(!current||locked)return;
@@ -745,8 +788,12 @@ $('prepareForm').onsubmit=async e=>{
  else Object.assign(args,{path:$('folder').value,share:$('share').value.split('\n').map(s=>s.trim()).filter(Boolean)});
  if(await act('prepare',args))taskField.value=''
 };
-async function runProject(){launchProject=true;if(!await act('start',{task:taskField.value}))launchProject=false}
-$('start').onclick=runProject;
+async function runProject(dest='app'){
+ if(locked||current?.phase!=='prepared')return;
+ launchWorkspace={id:current.workspace.id,provider:current.hub.provider};launchProject=dest;
+ if(!await act('start',{task:taskField.value}))launchProject=false
+}
+$('start').onclick=()=>runProject();
 
 """
 
@@ -1111,4 +1158,14 @@ main[data-screen=review]{inset:3% 3.4% 2%;max-width:850px;margin-inline:auto}
 #diff .diffHeader{background:#e4edf1;color:#31566b}
 .workflowRequest{background:#fff1cf;border:1px solid #b8873c;border-radius:12px;padding:13px;margin:14px 0;color:#53401d}
 .workflowRequest p{margin:6px 0 12px;font-size:14px}.workflowRequest button{margin-bottom:0!important}
+"""
+
+STYLE += r"""
+main[data-screen=prepared]{top:9%}
+main #startRow{display:grid;grid-template-columns:minmax(72px,1fr) minmax(125px,2fr);margin-top:12px}
+main #startRow button{padding-inline:8px}
+main #handoffOptions summary{color:#12585d;font-weight:750;min-height:44px;padding:12px 0}
+main .runtimeControls button[aria-pressed=true]{background:#d6f4e8;color:#105553;border-color:#88c6ad}
+main .runtimeFailure{color:#9a3928;font-size:14px}
+main #startCopy{margin-top:2px}
 """
