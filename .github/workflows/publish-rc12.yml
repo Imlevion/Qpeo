@@ -1,0 +1,46 @@
+name: Publish signed RC12
+on:
+  push:
+    branches: [publish-apk-rc12]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53133527354
+          name: Qpeo-runtime-candidate-signing-input
+          path: build
+      - name: Restore the privately signed packages and match exact SHA-256 digests
+        run: |
+          python3 delivery.py
+          echo 'a508ed9ce865da20e00269f9f85db7cd9ee45d1f3695e04a1b392221a4918442  Qpeo-0.29.0-rc12-release.apk' > SHA256SUMS
+          echo 'fd2eb09833efc5a350f78d8c3289cc085a5f70242fc258cc71cfca840ba671d8  Qpeo-Runtime-0.29.0-rc12-release.apk' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for file in Qpeo*.apk; do
+            unzip -tq "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -F "certificate SHA-256 digest: ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29" "$file.verify"
+            grep -q 'Verified using v2 scheme.*true' "$file.verify"
+            grep -q 'Verified using v3 scheme.*true' "$file.verify"
+          done
+      - name: Publish RC12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.29.0-rc12 --prerelease --target ad8122bc98ae2cfe7e27bd79c7bcdb8ef3561f37 --title "Qpeo 0.29.0 RC12" --notes "Update both apps in place after finishing any running jobs. Restart Qpeo Runtime, check Linux access for the project and refresh your AI tools. Keep your existing Debian installation. Includes long native jobs, dependency queues, recovery receipts, headless floating previews, thermal and memory checks, a native ARM64 OIDN CPU denoiser, Blender VFX tools and eight CC0 effects. Install Blender and FFmpeg in Linux if missing. See [native rendering](https://github.com/Imlevion/Qpeo/blob/v0.29.0-rc12/docs/native-stress.md) and [effects library](https://github.com/Imlevion/Qpeo/blob/v0.29.0-rc12/docs/native-effects.md)." Qpeo*.apk SHA256SUMS
+      - name: Compare anonymous downloads byte for byte
+        run: |
+          for file in Qpeo*.apk SHA256SUMS; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc12/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
