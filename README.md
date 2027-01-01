@@ -12,13 +12,15 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc9 (29008) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc9 (4) | Signed release candidate |
+| Android app | 0.29.0-rc10 (29009) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc10 (5) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53076242035) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53076685889) | Both APKs assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53081146643) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53081552074) | Both APKs assembled after the complete gate |
 
-**0.29.0-rc9 — 1 January 2027.** Run a short multi-step task in one MCP call, reuse named scripts, and request specific log ranges by job ID. Long local logs stay compressed on the phone. Undo staged edits by backup ID or restore a deleted folder from Manage projects. Repeated calls receive an advisory warning. Native commands still run under the existing trust grant without a command allowlist.
+**0.29.0-rc10 — 1 January 2027.** New users can start with **Connect your AI first** in Settings. If Linux is already linked, choose **Open Qpeo Runtime** to start or reconnect it. Runtime skips the archive picker when Linux is installed. Expand **Other ways to run code** for Termux and cloud options.
+
+**Mobile workflow.** Run a short multi-step task in one MCP call, reuse named scripts, and request specific log ranges by job ID. Long local logs stay compressed on the phone. Undo staged edits by backup ID or restore a deleted folder from Manage projects. Repeated calls receive an advisory warning. Native commands still run under the existing trust grant without a command allowlist.
 
 [Mobile MCP measurements and examples](docs/mobile-efficiency.md) show a catalog reduction from 3,706 to 2,978 bytes. One failed job with repeated progress lines went from 2,135 to 280 bytes while keeping the error visible.
 
@@ -87,7 +89,7 @@ This is field feedback, not a reproducible model benchmark. The exported model w
 ## Start on Android
 
 1. Install Qpeo and, for native Linux tasks, the separately signed Qpeo Runtime extension.
-2. In Qpeo Settings, choose **Set up Qpeo local Linux runtime**. Import the verified Debian ARM64 rootfs, start the local runtime, then connect it to Qpeo.
+2. In Qpeo Settings, choose **Add Linux tools** for a first installation or **Open Qpeo Runtime** for a saved connection. Import the verified Debian ARM64 rootfs once, then start Linux and connect to Qpeo.
 3. Create a project or select an existing folder and the files to share. Enable writing only if you want edits.
 4. Enable **trusted local companion** for native tasks, or **local runtime** for WASM/JavaScript and WebView workflows.
 5. Select your AI provider, complete connector pairing, start the project, and use the automatically prepared handoff prompt in the AI chat.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.29.0-rc10 — guided setup (2027-01-01)
+
+- Added a first connection shortcut and plain-language Settings rows. Termux and cloud options are tucked under Other ways to run code.
+- Saved Linux connections open Qpeo Runtime directly. Existing installations skip archive selection and verification fields.
+
 ## 0.29.0-rc9 — compact mobile MCP and local recovery (2027-01-01)
 
 - Updated both APKs. The Linux companion exposes authenticated log chunks for the matching workspace and job. Local workers stream long output for private compressed storage.

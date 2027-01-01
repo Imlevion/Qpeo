@@ -1,12 +1,18 @@
 # Quickstart — from folder to completed artifact
 
-For RC9, finish running jobs and update Qpeo and Qpeo Runtime in place. Restart the Runtime service so it loads the new companion. Existing imported Debian installations can stay in place. Users of built-in Python, JS and WebView alone only need the main app.
+For RC10, finish running jobs and update Qpeo and Qpeo Runtime in place. Restart the Runtime service so it loads the new companion. Existing imported Debian installations can stay in place. Users of built-in Python, JS and WebView alone only need the main app.
 
 See [log pages, batch examples, playbooks and undo](mobile-efficiency.md).
 
-## 1. Connect your local Linux environment
+## 1. Connect your AI and choose tools
 
-Install both signed APKs using the same release certificate. Do not uninstall an existing Qpeo installation merely to update it; Android private app storage can be lost. In Settings, select **Set up Qpeo local Linux runtime**. Import the provided `qpeo-debian-arm64.tar.gz` without extracting it. This is an operating-system filesystem archive, not a picture. The candidate pins the verified archive SHA-256 automatically. Start the local runtime and press **Connect to Qpeo**. Keep the runtime service running.
+On a new installation, open Settings and choose **Connect your AI first**. Choose the chat app you use and follow its connection instructions. For built-in tools, continue to step 2.
+
+If you have already linked Linux, choose **Open Qpeo Runtime** in Settings. Start Linux if needed and tap **Connect to Qpeo**. Runtime recognizes an existing installation and skips the import screen.
+
+### First Linux installation (optional)
+
+Install both signed APKs using the same release certificate. Do not uninstall an existing Qpeo installation merely to update it; Android private app storage can be lost. In Settings, select **Add Linux tools**. Import the provided `qpeo-debian-arm64.tar.gz` without extracting it. This is an operating-system filesystem archive, not a picture. The candidate pins the verified archive SHA-256 automatically. Start the local runtime and press **Connect to Qpeo**. Keep the runtime service running.
 
 The original rootfs used by rc1 is still accepted by rc2. The rc2 importer translates 45 hardlink records to checked relative symlinks in the installed tree because Android disallows native hardlinks for ordinary apps. If import fails, **Copy import diagnostic** copies the full error without needing a screenshot. Rootfs creation is described in [managed Linux](managed-linux-runtime.md).
 

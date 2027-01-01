@@ -132,3 +132,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Both signed APKs passed ZIP and APK v2/v3 signature checks. Their certificate SHA-256 matches the previous main app and Runtime extension. The packaged worker and companion matched the tested source byte for byte.
 - Qpeo-0.29.0-rc9-release.apk (30,549,633 bytes), SHA-256 `b0991861d362ad6a22273d5955ce5bfe24221557a03d7c179d24d5fa0b3f633a`.
 - Qpeo-Runtime-0.29.0-rc9-release.apk (2,586,904 bytes), SHA-256 `98fd9fb46bc9aa663a3cfa9e2481d96d2b4dd5ba424aac31609f1f037e1e6c28`.
+
+## 0.29.0-rc10
+
+- [All seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53081146643) before [both APKs were assembled](https://github.com/Imlevion/Qpeo/actions/runs/53081552074) from [the tested source](https://github.com/Imlevion/Qpeo/commit/2e88a487d522c90248f91efe4abbd4e7207a8e25).
+- Chrome tested Settings at 320×640, 360×720, 420×900, 800×1200 and 1200×800, including collapsed manual options and the saved Linux shortcut.
+- Both APKs passed archive integrity and v2/v3 signature checks with the RC9 certificate. The in-place upgrade and Linux reconnection still need physical device verification.
+- Qpeo-0.29.0-rc10-release.apk (30,549,633 bytes), SHA-256 `1c994e699872c8a286dc66e2dabcfad6ffac25f703bc5bc1a8a39ae57b16e3ae`.
+- Qpeo-Runtime-0.29.0-rc10-release.apk (2,591,000 bytes), SHA-256 `3a0206bcfe6c3aaef271d6602e93d0eb8c78abd8427e7d7be8a0dc5f03e12258`.
