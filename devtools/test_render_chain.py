@@ -52,6 +52,50 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
                 r=op("runtime_poll",job=j,wait_ms=8000)
                 if r["status"]!="pending":return r
             raise AssertionError("Stalled pipeline")
+        # Monitor a real native task across a loopback listener and backend restart.
+        from qpeo_hub import Hub, ROUTES
+        import http.client
+        hub=Hub(q,local_only=True)
+        hub.event_path=stage/"transport.log"
+        hub.start()
+        try:
+            until=time.monotonic()+8
+            while not hub.ready and time.monotonic()<until:time.sleep(.05)
+            hub.attach("claude",project)
+            headers={"Authorization":"Bearer "+hub.keys["claude"],"Content-Type":"application/json","Accept":"application/json"}
+            def rpc(method,params):
+                c=http.client.HTTPConnection("127.0.0.1",hub.http.server_port,timeout=15)
+                try:
+                    c.request("POST",ROUTES["claude"],json.dumps(dict(jsonrpc="2.0",id=1,method=method,params=params)),headers)
+                    r=c.getresponse();body=json.loads(r.read())
+                    assert r.status==200 and "result" in body,body
+                    if method=="initialize":
+                        headers.update({"Mcp-Session-Id":r.getheader("Mcp-Session-Id"),"MCP-Protocol-Version":"2025-06-18"})
+                    return body["result"]
+                finally:c.close()
+            def remote(name,**args):
+                response=rpc("tools/call",dict(name="qpeo",arguments=dict(ops=[dict(tool=name,args=args)])))
+                assert not response["isError"],response
+                return json.loads(response["content"][0]["text"])
+            rpc("initialize",dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="chain",version="1")))
+            snap=remote("env_snapshot")
+            assert snap["blender_build"] and "cycles" in snap["blender_build"]["true"]
+            assert snap["filters"]["amix"] and snap["encoders"]["aac"]
+            rid=remote("runtime_run",engine="native",script='sleep 1; echo once >> "$QPEO_PACKAGE_DIR/starts"; echo yes > "$QPEO_OUTPUT_DIR/marker.txt"',outputs=["marker.txt"])["job"]
+            old=(hub.http_thread,hub.backend.thread)
+            hub.http.shutdown();hub.backend.http.shutdown()
+            until=time.monotonic()+8
+            while (hub.http_thread is old[0] or hub.backend.thread is old[1]) and time.monotonic()<until:time.sleep(.05)
+            assert hub.http_thread is not old[0] and hub.backend.thread is not old[1]
+            receipt=remote("runtime_poll",job=rid,wait_ms=8000)
+            assert receipt["exit_code"]==0 and receipt["artifacts"][0]["bytes"]==4,receipt
+            assert remote("runtime_poll",job=rid)["completed_at"]==receipt["completed_at"]
+            assert (root/"runner/packages/starts").read_text().splitlines()==["once"]
+            assert "listener stopped" in hub.event_path.read_text()
+            print("MCP listener and backend restart, original session, durable receipt, no replay: PASS")
+        finally:
+            hub.detach(preserve_runtime=True)
+            hub.close()
         stats=dict(available=500,low=True,cores=8,thermal_status=1)
         local.resources=lambda:stats
         render=start('blender -b -t 2 --factory-startup --python-exit-code 1 -P scene.py && sleep 3',outputs=["sample.png"],frame_total=1)

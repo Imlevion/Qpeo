@@ -1543,12 +1543,12 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('env_snapshot alone batches probes. 1-4 source ops incl writes/checks, runtime_run last; rest alone. '
+                desc=('env_snapshot alone. 1-4 source ops incl writes/checks, runtime_run last; rest alone. '
                       'Native first for 3D/VFX/video; web only if requested or native unavailable. '
                       'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on job imports artifacts/ into native; wait_ms<=3000. '
                       'runtime_poll job wait_ms<=8000; offset logs. Verify preview/blender_preview images.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
-                props.update(depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
+                props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
                 props['frame']={'type':'integer'}
                 if 'edit' in names:names.append('undo')
                 props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})

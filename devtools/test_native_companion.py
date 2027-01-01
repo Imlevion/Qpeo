@@ -88,6 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
             return json.loads(result["content"][0]["text"])
         snap=call("env_snapshot")
         print("Native snapshot",snap,flush=True)
+        if os.environ.get("QPEO_EXPECT_OIDN"):assert snap["oidn_cpu_cli"],snap
         assert snap["arch"] and snap["disk_free_bytes"] and "oidn_native" in snap
         assert call("env_snapshot")["python"]==snap["python"]
         a=launch('echo "Fra:1"; sleep 2; echo ok > "$QPEO_OUTPUT_DIR/r.txt"',seconds=0,workload="heavy",outputs=["r.txt"],frame_total=150)

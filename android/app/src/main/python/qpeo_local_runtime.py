@@ -124,9 +124,9 @@ class LocalRuntime(ExternalRuntime):
     def operation(self,name,args):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
         if name=="env_snapshot":
-            if args:raise ValueError("env_snapshot takes no arguments")
+            if set(args)-{"refresh"} or type(args.get("refresh",False))!=bool:raise ValueError("env_snapshot accepts refresh boolean")
             if not self.enabled or not self.native_enabled:raise ValueError("Enable native Linux for this project first.")
-            info=self.native.send("env_snapshot")
+            info=self.native.send("env_snapshot",**args)
             if self.resources:
                 d=self.resources()
                 info["device"]={k:d[k] for k in ("available","total","free","low","thermal_status","cores") if k in d}

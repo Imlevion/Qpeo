@@ -155,8 +155,10 @@ jobs:
           name: android-arm64-virgl-corresponding-source
           path: android/native-source-bundle/virgl
           if-no-files-found: error
+  oidn:
+    uses: ./.github/workflows/oidn-arm.yml
   native-rootfs:
-    needs: native-host-source
+    needs: [native-host-source, oidn]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
@@ -183,6 +185,10 @@ jobs:
         with:
           name: android-arm64-native-host-test-binaries
           path: ${{ runner.temp }}/qpeo-host
+      - uses: actions/download-artifact@v4
+        with:
+          name: qpeo-oidn-debian-arm64
+          path: ${{ runner.temp }}/qpeo-oidn
       - name: Exercise Bionic PRoot plus actual ARM64 rootfs and viewport
         run: QPEO_TEST_VIRGL=1 bash android/test-native-rootfs.sh "$RUNNER_TEMP/qpeo-rootfs/qpeo-debian-arm64.tar.gz" "$RUNNER_TEMP/qpeo-host"
       - uses: actions/upload-artifact@v4

@@ -79,23 +79,50 @@ def graphics_probe(env,profile="software"):
         result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
     return result
 
+TOOLS=Path(__file__).resolve().parent
+if (TOOLS/"tools").is_dir():TOOLS=TOOLS/"tools"
+def tools_env(env):
+    env["QPEO_TOOLS"]=str(TOOLS)
+    env["PATH"]=str(TOOLS/"oidn/bin")+":"+env["PATH"]
+    return env
+
 def probe_environment(packages):
-    env=dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"])
-    def probe(cmd):
+    env=tools_env(dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"]))
+    deadline=time.monotonic()+23
+    def probe(*cmd):
         try:
-            return subprocess.run(cmd,env=env,timeout=12,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+            r=subprocess.run(cmd,env=env,timeout=max(.1,min(13,deadline-time.monotonic())),
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors="replace")
+            return r.stdout
         except (OSError,subprocess.TimeoutExpired):return ""
     modules=("numpy","PIL","cv2","scipy")
-    found=probe(["python3","-c","import importlib.util as u,json;print(json.dumps({m:bool(u.find_spec(m)) for m in "+repr(modules)+"}))"])
-    blender=probe(["blender","-b","-t","1","--factory-startup","--disable-autoexec","--python-expr",
-        "import bpy,_cycles;print('QPEO_VERSION',bpy.app.version_string);print('QPEO_OIDN',getattr(_cycles,'with_openimagedenoise',None))"])
+    found=probe("python3","-c","import importlib.util as u,json;print(json.dumps({m:bool(u.find_spec(m)) for m in "+repr(modules)+"}))")
+    try:python=json.loads(found)
+    except ValueError:python=None
+    blender=probe("blender","-b","-t","1","--factory-startup","--disable-autoexec","--python-expr",
+        "import bpy,json;print('QPEO_VERSION',bpy.app.version_string);"
+        "o=bpy.app.build_options;print('QPEO_FEATURES',json.dumps({k:getattr(o,k) for k in dir(o) if not k.startswith('_') and type(getattr(o,k))==bool}));"
+        "import _cycles;print('QPEO_OIDN',getattr(_cycles,'with_openimagedenoise',None))")
     oidn=re.search(r"QPEO_OIDN (True|False)",blender)
     version=re.search(r"QPEO_VERSION (.*)",blender)
-    ff=probe(["ffmpeg","-version"]).split()
-    return dict(arch=platform.machine(),cores=os.cpu_count(),python=json.loads(found) if found else None,
+    opts=re.search(r"QPEO_FEATURES (\{.*\})",blender)
+    features=json.loads(opts[1]) if opts else {}
+    ff=probe("ffmpeg","-version").split()
+    enc=probe("ffmpeg","-hide_banner","-encoders") if ff else ""
+    filters=probe("ffmpeg","-hide_banner","-filters") if ff else ""
+    def support(raw,names):
+        if not raw:return None
+        return {k:bool(re.search(r"(?m)^\s*\S+\s+"+k+r"\s",raw)) for k in names.split()}
+    devices=probe("oidnDenoise","--list_devices")
+    paths={k:shutil.which(k,path=env["PATH"]) for k in ("godot","godot4","godot3","godot3-server","magick","convert","ffprobe","gcc","node","python3","libreoffice")}
+    return dict(arch=platform.machine(),cores=os.cpu_count(),python=python,commands={k:v for k,v in paths.items() if v},
         blender=version[1] if version else None,oidn_native=oidn[1]=="True" if oidn else None,
-        ffmpeg=ff[2] if len(ff)>2 else None,apt="apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select needed packages, use /usr/bin/python3)",
-        denoise="Use native OIDN when supported. If unknown test Cycles first. Only if unavailable use indirect clamp, area lights, Despeckle + Glare or FFmpeg hqdn3d/nlmeans.")
+        blender_build={str(flag).lower():[k for k,v in features.items() if v==flag] for flag in (True,False)} if opts else None,
+        oidn_cpu_cli=bool(re.search(r"CPU",devices,re.I)) if devices else (False if not shutil.which("oidnDenoise",path=env["PATH"]) else None),
+        ffmpeg=ff[2] if len(ff)>2 else None,encoders=support(enc,"libx264 libx265 libvpx-vp9 libaom-av1 aac libopus"),
+        filters=support(filters,"hqdn3d nlmeans minterpolate zscale loudnorm alimiter amix"),
+        apt="Debian /usr/bin/python3: apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select missing packages)",
+        usage="null=unverified. Command presence alone does not guarantee desktop features. Check required features before rendering. Use Cycles OIDN if built in, else native oidnDenoise if verified. Never silently change renderer.")
 
 class Session:
     def __init__(self,root,packages):
@@ -111,7 +138,7 @@ class Session:
         e["PATH"]=str(self.packages/"venv/bin")+os.pathsep+str(self.packages/"bin")+os.pathsep+e.get("PATH","/usr/bin:/bin")
         e["QPEO_PACKAGE_DIR"]=str(self.packages)
         e.update(QPEO_PROJECT=str(self.project),QPEO_OUTPUT_DIR=str(self.outputs),QPEO_RENDER_DIR=str(self.renders),QPEO_VISUAL_STATE=str(self.root/"visual-state.json"))
-        return e
+        return tools_env(e)
     def result_files(self,names):
         if not isinstance(names,list) or len(names)>8 or len(set(names))!=len(names):raise ValueError("Invalid output list")
         out={};total=0
@@ -159,7 +186,9 @@ class Session:
                         if sequence and latest!=-1:
                             self.peek_key=(name,latest);self.peek_frame=encoded
                         return encoded
-        except (ImportError,OSError,ValueError):pass
+        except (ImportError,OSError,ValueError):
+            # A sequential PNG may still be open. Retain the last complete local image.
+            if sequence:return getattr(self,"peek_frame",None)
         return None
     def metrics(self):
         now=time.monotonic()
@@ -334,9 +363,9 @@ class Runner:
         op=a.get("op")
         if op=="env_snapshot":
             with self.probe_lock:
-                paths=[Path("/var/lib/dpkg/status"),self.packages/"bin",*self.packages.glob("venv/lib/python*/site-packages"),*Path("/usr/local/lib").glob("python*/dist-packages"),*Path("/usr/local/lib").glob("python*/site-packages")]
+                paths=[TOOLS/"oidn/bin/oidnDenoise",Path("/usr/local/bin"),Path("/usr/bin"),Path("/var/lib/dpkg/status"),self.packages/"bin",*self.packages.glob("venv/lib/python*/site-packages"),*Path("/usr/local/lib").glob("python*/dist-packages"),*Path("/usr/local/lib").glob("python*/site-packages")]
                 key=[(str(p),p.stat().st_mtime_ns) for p in paths if p.exists()]
-                if not self.cache or self.cache[0]!=key or time.monotonic()-self.cache[1]>300:
+                if a.get("refresh") is True or not self.cache or self.cache[0]!=key or time.monotonic()-self.cache[1]>300:
                     self.cache=(key,time.monotonic(),probe_environment(self.packages))
                 return dict(self.cache[2],disk_free_bytes=shutil.disk_usage(self.root).free)
         with self.lock:

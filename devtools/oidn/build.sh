@@ -38,5 +38,11 @@ a,b=noise('/tmp/test.pfm'),noise('/tmp/clean.pfm')
 assert b < a, (a,b)
 print('OIDN CPU noise sigma',a,'->',b)
 END
-tar czf /work/oidn-arm64.tar.gz -C /opt/qpeo oidn
+mkdir -p /tmp/pack/oidn/{bin,lib,licenses}
+cp bin/oidnDenoise /tmp/pack/oidn/bin/
+cp -L lib/libOpenImageDenoise.so.2 lib/libOpenImageDenoise_core.so.2.4.1 lib/libOpenImageDenoise_device_cpu.so.2.4.1 /tmp/pack/oidn/lib/
+cp -L /usr/lib/aarch64-linux-gnu/libtbb.so.12 /tmp/pack/oidn/lib/
+cp /usr/share/doc/libtbb12/copyright /tmp/pack/oidn/licenses/oneTBB.txt
+cp -r share/doc/OpenImageDenoise/. /tmp/pack/oidn/licenses/
+tar czf /work/oidn-arm64.tar.gz -C /tmp/pack oidn
 sha256sum /work/oidn-arm64.tar.gz

@@ -91,6 +91,18 @@ jobs:
           run-id: ${{ needs.gate.outputs.validated_run }}
           name: verified-qpeo-debian-arm64-rootfs
           path: tested-rootfs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.gate.outputs.validated_run }}
+          name: qpeo-oidn-debian-arm64
+          path: tested-oidn
+      - name: Stage the tested CPU denoiser and notices
+        run: |
+          dest=android/runtime-host/src/main/assets/tools
+          mkdir -p "$dest"
+          tar xzf tested-oidn/oidn-arm64.tar.gz -C "$dest"
+          test -s "$dest/oidn/bin/oidnDenoise"
       - name: Bind runtime to the precise verified image and retain notices
         run: |
           (cd tested-rootfs && sha256sum -c SHA256SUMS)

@@ -25,6 +25,29 @@ final class RunnerLaunch {
         pb.redirectErrorStream(true);pb.directory(c.getCacheDir());
         return pb.start();
     }
+    // Never follow links from the Linux guest when refreshing packaged tools.
+    private static void tools(Context c,String asset,Path dst)throws IOException{
+        String[] entries=c.getAssets().list(asset);
+        if(entries==null||entries.length==0)throw new IOException("Missing tool directory");
+        for(String name:entries){
+            if(name.isEmpty()||name.equals(".")||name.equals("..")||name.contains("/"))throw new IOException("Invalid tool path");
+            Path path=dst.resolve(name);
+            String child=asset+"/"+name;
+            String[] children=c.getAssets().list(child);
+            if(children!=null&&children.length>0){
+                if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS))Files.createDirectory(path);
+                if(!Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS))throw new IOException("Invalid tool directory");
+                tools(c,child,path);
+            }else{
+                Path temp=Files.createTempFile(dst,"install-",".tmp");
+                try{
+                    try(InputStream in=c.getAssets().open(child)){Files.copy(in,temp,StandardCopyOption.REPLACE_EXISTING);}
+                    if(asset.endsWith("/bin")&&!temp.toFile().setExecutable(true,true))throw new IOException("Cannot mark tool executable");
+                    Files.move(temp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                }finally{Files.deleteIfExists(temp);}
+            }
+        }
+    }
     static Process start(Context c)throws Exception{
         if(!installed(c)||!binaries(c))throw new IOException("Verified Linux image or packaged native loader missing.");
         Path root=base(c).resolve("rootfs");
@@ -33,6 +56,7 @@ final class RunnerLaunch {
             if(Files.exists(p,LinkOption.NOFOLLOW_LINKS)){if(Files.isSymbolicLink(p)||!Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS))throw new IOException("Invalid guest directory");}
             else Files.createDirectory(p);
         }
+        tools(c,"tools",dir);
         Path code=dir.resolve("companion.py"),tmp=Files.createTempFile(dir,"companion-",".py");
         try(InputStream in=c.getAssets().open("companion.py")){Files.copy(in,tmp,StandardCopyOption.REPLACE_EXISTING);}
         Files.move(tmp,code,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);

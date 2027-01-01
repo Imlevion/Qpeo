@@ -13,6 +13,10 @@ cp="$(cat "$work/classpath")"
 javac -cp "$cp" -d "$work/classes" "$repo/android/runtime-host/src/main/java/id/qpeo/runtime/RootfsInstaller.java" "$repo/android/native-host/RootfsImportProbe.java"
 java -cp "$work/classes:$cp" id.qpeo.runtime.RootfsImportProbe "$archive" "$work" "$(sha256sum "$archive" | cut -d' ' -f1)"
 cp "$repo/runtime/companion.py" "$work/rootfs/opt/qpeo/companion.py"
+cp -r "$repo/runtime/tools/." "$work/rootfs/opt/qpeo/"
+if [[ -n "${RUNNER_TEMP:-}" ]]; then
+    tar xzf "$RUNNER_TEMP/qpeo-oidn/oidn-arm64.tar.gz" -C "$work/rootfs/opt/qpeo/"
+fi
 chmod 700 "$binaries/libqpeoproot.so" "$binaries/libqpeoproot-loader.so"
 cat > "$work/run.sh" <<SCRIPT
 #!/usr/bin/env bash
@@ -30,6 +34,12 @@ chmod 700 "$work/run.sh"
 "$work/run.sh" /usr/bin/tree --version
 "$work/run.sh" /usr/bin/python3 -c 'import numpy as n; assert int(n.array([1,2,3]).sum())==6; print("Native NumPy shared-library execution: PASS")'
 "$work/run.sh" /usr/bin/blender --version
+if [[ -x "$work/rootfs/opt/qpeo/oidn/bin/oidnDenoise" ]]; then
+    export QPEO_EXPECT_OIDN=1
+    "$work/run.sh" /opt/qpeo/oidn/bin/oidnDenoise --list_devices
+    cp "$repo/devtools/oidn/scene.py" "$work/rootfs/opt/qpeo/check.py"
+    "$work/run.sh" /usr/bin/blender -b -t 2 --factory-startup --python-exit-code 1 -P /opt/qpeo/check.py
+fi
 # Godot 3.2.3's --version prints the version then follows its legacy error exit path.
 # The actual headless script plus exported artifact below is the execution gate.
 test -x "$work/rootfs/usr/bin/godot3-server"
