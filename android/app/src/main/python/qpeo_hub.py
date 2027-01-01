@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import html
 import http.client
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -74,6 +74,25 @@ class Backend:
     def close(self):
         self.http.shutdown();self.http.server_close();self.thread.join(timeout=2)
 
+class RelayServer(ThreadingHTTPServer):
+    # A half-open client must not monopolize the accept loop. Actual project
+    # calls remain serialized by the hub lock across workspace transfers.
+    request_queue_size=24
+    def __init__(self,*args):
+        self.slots=threading.BoundedSemaphore(12)
+        super().__init__(*args)
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:super().process_request(request,address)
+        except BaseException:
+            self.slots.release()
+            raise
+    def process_request_thread(self,request,address):
+        try:super().process_request_thread(request,address)
+        finally:self.slots.release()
+
 class Hub:
     def __init__(self,runtime,local_only=False,probe=None,attempt_seconds=90):
         self.runtime=runtime;self.local_only=local_only;self.probe=probe or self.request_public;self.attempt_seconds=attempt_seconds
@@ -81,6 +100,9 @@ class Hub:
         self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
         self.manual={};self.clients={};self.pending={};self.codes={};self.access={};self.refresh={};self.windows={}
         self.provider=None;self.backend=None;self.project=None;self.idle=None
+        self.reconnecting=False
+        self.last_success=0
+        self.retry_delays=(1,3,8,15,30)
         self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
         self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set();self.diagnostics={}
     def start(self):
@@ -88,6 +110,7 @@ class Hub:
             if self.thread and self.thread.is_alive():
                 if self.stop_event.is_set():raise self.runtime.Fail("Tunggu koneksi berhenti")
                 return
+            self.reconnecting=False;self.last_success=0
             self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None;self.ready=False;self.progress="Menyiapkan server lokal…";self.transport=None;self.probe_token=secrets.token_urlsafe(32)
             self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
             self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear();self.diagnostics.clear()
@@ -169,7 +192,7 @@ class Hub:
             with path.open("a") as f:f.write(str(int(time.time()))+" "+reason+"\n")
         except OSError:pass
     def monitor(self,root):
-        failures=0;next_check=time.monotonic()+90
+        failures=0;next_check=time.monotonic()+45
         while not self.stop_event.wait(.5):
             # Restart a dead listener on its original socket and keep the same grant.
             with self.lock:
@@ -185,29 +208,40 @@ class Hub:
                 continue
             if self.child and self.child.poll() is None:
                 if time.monotonic()<next_check:continue
+                started=time.monotonic()
+                if started-self.last_success<30:
+                    failures=0;next_check=started+30;continue
                 try:
                     code,_,_=self.probe(self.resource(self.target),"GET",None,None)
                     if code!=401:raise RuntimeError("MCP auth probe")
                     failures=0
                 except Exception as ex:
-                    failures+=1;self.event("ngrok health failure "+type(ex).__name__)
-                next_check=time.monotonic()+(15 if failures else 90)
+                    if self.last_success>=started:failures=0
+                    else:
+                        failures+=1;self.event("ngrok health failure "+type(ex).__name__)
+                next_check=time.monotonic()+(8 if failures else 45)
                 if failures<3:continue
             original=self.public_host
             self.event("ngrok disconnected")
-            for pause in (1,3,8,15):
+            self.reconnecting=True
+            attempt=0
+            while not self.stop_event.is_set():
+                pause=self.retry_delays[min(attempt,len(self.retry_delays)-1)]
+                attempt+=1
+                self.progress=f"Reconnecting ngrok · {attempt} · {pause}s"
                 self.terminate_child()
                 if self.stop_event.wait(pause):return
                 if self.project and self.project.deadline<=time.monotonic():return
                 try:
                     self.connect_account(root,original)
                     if self.stop_event.is_set():return
-                    failures=0;next_check=time.monotonic()+90
-                    self.event("ngrok restored");break
+                    failures=0;next_check=time.monotonic()+45
+                    self.reconnecting=False;self.event("ngrok restored");break
                 except Exception as ex:
                     self.event("ngrok retry "+type(ex).__name__)
                     if isinstance(ex,PermissionError):raise
-            else:raise RuntimeError("ngrok reconnect failed. Check network and reconnect. Poll previous job IDs.")
+                    if attempt>=4 and not self.project:
+                        raise RuntimeError("No active project. Check network and reconnect.")
     def connect_account(self,root,expected_host=None):
         import selectors
         token=self.credential()
@@ -247,7 +281,7 @@ class Hub:
         try:
             self.temp=tempfile.TemporaryDirectory(prefix="qpeo-hub-")
             root=Path(self.temp.name);self.idle=Backend(self.runtime,IdleProject(self.runtime,root))
-            self.http=HTTPServer(("127.0.0.1",0),self.handler());self.http.timeout=.25
+            self.http=RelayServer(("127.0.0.1",0),self.handler());self.http.timeout=.25
             self.http_thread=threading.Thread(target=self.http.serve_forever,kwargs={"poll_interval":.2},daemon=True);self.http_thread.start()
             if self.local_only:
                 with self.lock:self.origin=f"http://127.0.0.1:{self.http.server_port}";self.ready=True;self.progress="MCP lokal siap"
@@ -259,7 +293,7 @@ class Hub:
             self.error=str(ex)[:180]
         finally:
             with self.lock:
-                self.ready=False;self.origin=None;self.public_host=None
+                self.reconnecting=False;self.ready=False;self.origin=None;self.public_host=None
                 self.detach(preserve_runtime=not self.stop_event.is_set())
             # Never wait on the HTTP worker while holding the request lock.
             if self.http:
@@ -318,7 +352,7 @@ class Hub:
         with self.lock:
             self.purge()
             rows=[{"id":k,"code":v["display"],"provider":PROVIDERS[p]} for k,v in self.pending.items() if v["provider"]==p and v["decision"] is None]
-            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic(),"manual_registered":p in self.manual,"credential_warning":getattr(self,"storage_error",None),"mcp_diagnostic":self.diagnostics.get(p)}
+            return {"provider":p,"label":PROVIDERS[p],"ready":bool(self.ready and self.origin and not self.stop_event.is_set()),"progress":self.progress,"reconnecting":self.reconnecting,"transport":self.transport,"running":bool(self.thread and self.thread.is_alive()),"url":self.resource(p) if self.ready and self.origin else None,"key":self.keys[p] if self.ready and self.origin else None,"oauth":p in OAUTH,"bearer":p in ("claude","custom"),"verified":p in self.checked,"pending":rows,"error":self.error,"pairing":self.windows.get(p,0)>time.monotonic(),"manual_registered":p in self.manual,"credential_warning":getattr(self,"storage_error",None),"mcp_diagnostic":self.diagnostics.get(p)}
     def persist_oauth(self):
         if not hasattr(self,"save_oauth") or not self.origin:return
         try:
@@ -543,7 +577,7 @@ class Hub:
                             if len(values)>1:raise ValueError("Duplicate header")
                             if values:forwarded[name]=values[0]
                         if b is not None:forwarded["Content-Type"]="application/json"
-                        c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=32)
+                        c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=45)
                         try:
                             c.request(self.command,"/mcp",body=b,headers=forwarded)
                             r=c.getresponse();data=r.read(262145)
@@ -560,7 +594,7 @@ class Hub:
                                         if msg in safe:reason=" — "+msg
                                     except (ValueError,TypeError,AttributeError):pass
                                 hub.diagnostics[p]="MCP POST: HTTP "+str(r.status)+reason
-                                if r.status in (200,202):hub.checked.add(p)
+                                if r.status in (200,202):hub.checked.add(p);hub.last_success=time.monotonic()
                             self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
                         except (OSError,http.client.HTTPException) as ex:
                             hub.event("MCP forwarding "+type(ex).__name__)

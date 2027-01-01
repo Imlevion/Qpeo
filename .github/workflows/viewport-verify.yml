@@ -4,6 +4,7 @@ on:
     branches: [fix/rc10-linux-preview, fix/native-stress-rc11, release/rc12, fix/rc12-workspace-preview]
     paths:
       - android/app/build.gradle
+      - 'runtime/companion.py'
       - android/app/src/main/java/id/qpeo/local/PreviewActivity.java
       - android/app/src/main/java/id/qpeo/local/LiveViewport.java
       - '.github/workflows/viewport-verify.yml'

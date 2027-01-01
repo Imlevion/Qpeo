@@ -30,7 +30,7 @@ func main(){
  if public.Scheme!="https"{return}
  target,_:=url.Parse("http://127.0.0.1:"+strconv.Itoa(port))
  proxy:=httputil.NewSingleHostReverseProxy(target)
- server:=http.Server{ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:25*time.Second,MaxHeaderBytes:32768,Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+ server:=http.Server{ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:65*time.Second,IdleTimeout:75*time.Second,MaxHeaderBytes:32768,Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if r.Host!=public.Host||r.Header.Get("Upgrade")!=""{http.Error(w,"Invalid request",403);return}
   proxy.ServeHTTP(w,r)
  })}

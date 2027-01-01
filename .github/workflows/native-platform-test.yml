@@ -71,6 +71,7 @@ jobs:
           /usr/bin/python3 devtools/test_android_adapter.py
           /usr/bin/python3 devtools/test_visual_feedback.py
           /usr/bin/python3 devtools/test_connection_hub.py
+          gofmt android/relay/main.go >/dev/null
           PYTHONPATH=devtools /usr/bin/python3 -c "import test_account_relay"
   studio-browser:
     runs-on: ubuntu-24.04

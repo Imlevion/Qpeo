@@ -596,6 +596,13 @@ settingsDiagnostic.id='settingsDiagnostics';settingsDiagnostic.hidden=false;sett
 const originalMessage=message;
 message=function(value){originalMessage(value);diagnosticLink.hidden=!value};
 
+$('apply').onclick=async()=>{
+ if(locked||current?.phase!=='review')return;
+ const outputs=(current.artifacts||[]).filter(r=>!r.saved).map(r=>r.path);
+ const workspace=current.workspace?.id;
+ const prompt=outputs.length?tr('Save source changes and these outputs to the project? Existing outputs stay intact.','Simpan perubahan dan hasil ini ke folder proyek? File hasil yang sudah ada tidak ditimpa.')+'\n'+outputs.join('\n'):tr('Finish and save reviewed changes?','Selesaikan dan simpan perubahan?');
+ if(await qpeoConfirm(prompt)&&workspace===current?.workspace?.id)await act('apply',{workspace,outputs});
+};
 const reconnectButton=document.createElement('button');
 reconnectButton.type='button';reconnectButton.className='primary wide';reconnectButton.textContent=tr('Reconnect & resume project','Hubungkan & lanjutkan proyek');
 reconnectButton.onclick=()=>act('resume');
@@ -610,7 +617,7 @@ function drawArtifacts(d){
    const rows=d.artifacts||[];box.hidden=!rows.length||!['active','review'].includes(d.phase);box.replaceChildren();
    if(box.hidden)continue;
    const title=document.createElement('h2');title.textContent=tr('Generated outputs','Hasil runtime');box.append(title);
-   const note=document.createElement('p');note.textContent=tr('Files remain staged until you save them. Saved outputs are separate from source review and cannot be overwritten.','File tetap sementara sampai disimpan. Hasil yang disimpan terpisah dari tinjauan source dan tidak menimpa file lain.');box.append(note);
+   const note=document.createElement('p');note.textContent=tr('Save changes includes the listed outputs under artifacts/. Source rollback keeps saved outputs.','Simpan perubahan juga menyimpan hasil ini di artifacts/. Rollback source tetap menyimpan hasil.');box.append(note);
    const pending=rows.filter(a=>!a.saved);
    if(pending.length>1){
       const saveAll=document.createElement('button');saveAll.className='primary wide';saveAll.textContent=tr('Save all '+pending.length+' staged files','Simpan '+pending.length+' file sementara');
@@ -707,16 +714,22 @@ function drawHome(d){
   requestAction.textContent=request==='preview'?tr('Open preview','Buka pratinjau'):tr('Review runtime permission','Tinjau izin runtime');
   requestBody.textContent=request==='preview'?tr('Open Preview & share visual below. The AI can continue independent work.','Buka Pratinjau & bagikan visual di bawah. AI bisa melanjutkan pekerjaan lain.'):tr('Review the requested runtime below: ','Tinjau runtime yang diminta di bawah: ')+request.replace('_runtime','');
  }
+ if(d.phase==='complete'&&d.result?.outputs?.length){
+   let list=$('savedOutputPaths');
+   if(!list){list=document.createElement('p');list.id='savedOutputPaths';list.style.whiteSpace='pre-wrap';$('completeBody').append(list)}
+   list.textContent=tr('Saved outputs','Hasil tersimpan')+'\n'+d.result.outputs.join('\n');
+ }
  const reviewPending=(d.artifacts||[]).filter(a=>!a.saved).length;
  if(d.phase==='review'){
    reviewTitle.hidden=!d.changes?.length;
    text('reviewNote',tr('Review and save · ','Tinjau dan simpan · ')+(d.changes?.length||0)+tr(' source files · ',' file source · ')+reviewPending+tr(' outputs to save',' hasil untuk disimpan'));
-   $('apply').disabled=locked||reviewPending>0;
-   if(d.workspace?.auto_saved&&!d.changes?.length){
+   $('apply').disabled=locked||d.runtime?.state==='pending';
+   if(reviewPending)$('apply').hidden=false;
+   if(!reviewPending&&d.workspace?.auto_saved&&!d.changes?.length){
      $('apply').hidden=false;
      text('reviewNote',tr('Auto-saved. Finish to access rollback for the last batch.','Tersimpan otomatis. Selesaikan untuk membatalkan batch terakhir.'));
    }
-   $('apply').textContent=reviewPending?tr('Save or discard outputs first','Simpan/buang hasil dulu'):d.workspace?.auto_saved&&!d.changes?.length?tr('Finish','Selesai'):tr('Save source changes','Simpan perubahan source');
+   $('apply').textContent=reviewPending?tr('Save changes + '+reviewPending+' outputs','Simpan perubahan + '+reviewPending+' hasil'):d.workspace?.auto_saved&&!d.changes?.length?tr('Finish','Selesai'):tr('Save source changes','Simpan perubahan source');
  }
 
  draftList.replaceChildren();
@@ -758,6 +771,7 @@ function drawHome(d){
  $('hubConnect').hidden=!configured||(h.ready&&!h.oauth);
  $('hubStatus').hidden=!configured;
  if(h.ready)text('hubStatus',tr('MCP URL is reachable. Pair or enable Qpeo in your AI app before starting.','URL MCP dapat dijangkau. Hubungkan atau aktifkan Qpeo di aplikasi AI sebelum mulai.'));
+ if(h.reconnecting)text('hubStatus',h.progress);
  if(configured&&!h.running&&!h.error&&!h.ready)text('hubStatus',tr('Connect to get your MCP URL.','Hubungkan untuk mendapatkan URL MCP.'));
  $('hubConnect').disabled=h.running&&!h.ready;
  if(!configured)accountBox.open=true;
@@ -777,7 +791,7 @@ function drawHome(d){
   trust.hidden=w.readonly;trust.disabled=locked;
   trust.textContent=tr('Auto-apply / Trusted workspace','Simpan otomatis / Proyek tepercaya')+' · '+(w.trusted?'ON':'OFF');
   text('workspaceScope',(w.duplicate?tr('Duplicate name. Check folder. ','Nama sama. Periksa folder. '):'')+w.id+' · '+h.label+' · '+w.file_count+' '+tr('selected files','file dipilih')+' · '+(w.readonly?tr('read only','baca saja'):w.trusted?tr('auto-apply enabled','simpan otomatis aktif'):tr('edits staged for review','edit masuk tinjauan')));
-  text('accessStatus',w.access?tr(h.label+' has access to this workspace. Switch AI without losing staged edits.',h.label+' memiliki akses ke proyek ini. Ganti AI tanpa kehilangan edit sementara.'):'');
+  text('accessStatus',h.reconnecting?h.progress:w.access?tr(h.label+' has access to this workspace. Switch AI without losing staged edits.',h.label+' memiliki akses ke proyek ini. Ganti AI tanpa kehilangan edit sementara.'):'');
  }
  text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));
  const custom=h.provider==='custom';

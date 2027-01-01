@@ -34,10 +34,27 @@ with tempfile.TemporaryDirectory() as tmp:
             if p=="invalid":assert hub.error and not hub.ready and not hub.status("claude")["url"]
             else:assert hub.ready and hub.status(p)["url"].endswith("/mcp"),hub.error
             if p=="claude":
+                # Same host and session after a loss longer than the first four attempts.
+                from types import SimpleNamespace
+                project=SimpleNamespace(deadline=time.monotonic()+20,session=SimpleNamespace(stop=lambda:None))
+                with hub.lock:hub.project=project
+                connect=hub.connect_account
+                failures=[]
+                def reconnect(folder,host):
+                    if len(failures)<5:
+                        failures.append(host);raise OSError("simulated signal loss")
+                    return connect(folder,host)
+                hub.connect_account=reconnect
+                hub.retry_delays=(.02,.04)
+                token=hub.keys["claude"]
                 first=hub.child;first.kill();first.wait(timeout=3)
                 until=time.monotonic()+10
                 while time.monotonic()<until and getattr(hub,"last_transport",None)!="ngrok restored":time.sleep(.1)
                 assert hub.ready and hub.child is not first and hub.last_transport=="ngrok restored"
+                assert hub.project is project and hub.keys["claude"]==token and len(failures)==5
+                assert not hub.status("claude")["reconnecting"]
+                hub.project=None
+                print("Prolonged relay reconnect preserves grant and token PASS")
                 hub.http.shutdown()
                 until=time.monotonic()+5
                 while time.monotonic()<until and not hub.http_thread.is_alive():time.sleep(.1)

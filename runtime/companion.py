@@ -216,12 +216,62 @@ class Session:
         e["QPEO_PACKAGE_DIR"]=str(self.packages)
         e.update(QPEO_PROJECT=str(self.project),QPEO_OUTPUT_DIR=str(self.outputs),QPEO_RENDER_DIR=str(self.renders),QPEO_VISUAL_STATE=str(self.root/"visual-state.json"))
         return tools_env(e)
-    def result_files(self,names):
+    def collect_videos(self):
+        # Only previously unstaged videos from this disposable job. Never walk
+        # the user's project tree, private directories, links or input assets.
+        locations={}
+        count=0
+        for root in (self.outputs,self.renders,self.project):
+            if root.resolve()!=root:raise ValueError("Unsafe render directory")
+            todo=[root]
+            while todo:
+                directory=todo.pop()
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        count+=1
+                        if count>10000:
+                            self.video_warning=True
+                            return locations
+                        path=Path(entry.path)
+                        name=path.relative_to(root).as_posix()
+                        if entry.is_symlink() or entry.name.startswith(".") or entry.name in {"node_modules","__pycache__","venv","vendor","site-packages","target","coverage","build","dist"}:continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if len(path.relative_to(root).parts)<10:todo.append(path)
+                            continue
+                        if path.suffix.lower() not in {".mp4",".webm"} or not entry.is_file(follow_symlinks=False):continue
+                        if root==self.project and name in self.files:continue
+                        if len(name)>180 or re.search(r"(?i)auth[.]json",name):continue
+                        try:validate_path(name)
+                        except ValueError:continue
+                        if entry.stat(follow_symlinks=False).st_nlink!=1 or not entry.stat().st_size:continue
+                        locations.setdefault(name,path)
+        return locations
+    def finished_files(self):
+        names=list(self.outputs_expected)
+        locations={}
+        self.video_warning=False
+        if getattr(self,"collect_video",False):
+            try:locations=self.collect_videos()
+            except (OSError,ValueError):self.video_warning=True
+            total=sum(locations.get(n,self.outputs/n).lstat().st_size for n in names)
+            for name in sorted(locations):
+                if name in names:continue
+                try:size=locations[name].lstat().st_size
+                except OSError:
+                    self.video_warning=True
+                    continue
+                if len(names)>=8 or size>MAX_OUTPUT or total+size>MAX_OUTPUT_TOTAL:
+                    self.video_warning=True
+                    continue
+                total+=size
+                names.append(name)
+        return self.result_files(names,locations)
+    def result_files(self,names,locations=None):
         if not isinstance(names,list) or len(names)>8 or len(set(names))!=len(names):raise ValueError("Invalid output list")
         out={};total=0
         for name in names:
-            candidate=self.outputs/validate_path(name)
-            if candidate.resolve()!=candidate or not candidate.is_relative_to(self.outputs):raise ValueError("Linked output forbidden")
+            candidate=(locations or {}).get(name,self.outputs/validate_path(name))
+            if candidate.resolve()!=candidate or not any(candidate.is_relative_to(base) for base in (self.outputs,self.project,self.renders)):raise ValueError("Linked output forbidden")
             fd=os.open(candidate,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             with os.fdopen(fd,"rb") as f:
                 st=os.fstat(f.fileno())
@@ -495,6 +545,7 @@ class Runner:
                     r["done"]=True
                 return {"offset":r["offset"]}
             if op in ("start","visual_open"):
+                s.collect_video=op=="start" and a.get("collect_video") is True
                 s.outputs_expected=a.get("outputs",[]);s.frame_name=None
                 if not isinstance(s.outputs_expected,list) or len(s.outputs_expected)>8 or any(not isinstance(n,str) for n in s.outputs_expected) or len(set(s.outputs_expected))!=len(s.outputs_expected):raise ValueError("Invalid output list")
                 for n in s.outputs_expected:validate_path(n)
@@ -523,7 +574,8 @@ class Runner:
                 if s.result is None:
                     rc=s.proc.returncode
                     reason=s.reason or ("SIGKILL_unknown" if rc==-9 else "signal_"+str(-rc) if rc<0 else None)
-                    s.result={**s.metrics(),"kill_reason":reason,"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
+                    s.result={**s.metrics(),"kill_reason":reason,"exit_code":rc,"output":s.log_tail(),"artifacts":s.finished_files() if rc==0 else []}
+                    if rc==0 and s.video_warning:s.result["video_warning"]="Video discovery incomplete. Declare final outputs within file and job limits."
                     frame=s.render_frame() if rc==0 else None
                     if frame:s.result["frame"]=frame
                 return s.result

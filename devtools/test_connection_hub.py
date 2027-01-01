@@ -35,6 +35,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 r=c.getresponse();raw=r.read()
                 return r.status,dict(r.getheaders()),json.loads(raw) if raw and "application/json" in r.getheader("Content-Type","") else raw
             finally:c.close()
+        import socket
+        with socket.create_connection(("127.0.0.1",port),timeout=3) as half:
+            half.sendall(b"GET /mcp HTTP/1.1\r\n")
+            assert req("GET","/mcp")[0]==401
+        print("Half-open connection does not block MCP PASS")
         def rpc(p,token,method,params=None,sid=None):
             h={"Mcp-Session-Id":sid,"MCP-Protocol-Version":"2025-06-18"} if sid else {}
             return req("POST",qpeo_hub.ROUTES[p],{"jsonrpc":"2.0","id":1,"method":method,"params":params or {}},token,h)

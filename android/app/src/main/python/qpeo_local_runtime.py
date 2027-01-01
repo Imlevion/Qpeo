@@ -255,7 +255,7 @@ class LocalRuntime(ExternalRuntime):
                 if self.recovery:raise ValueError("Enable Linux to inspect the recoverable native job before starting another.")
                 self._pending_native(jid,revision,seconds,frame,outputs)
             self.jobs[jid]=job;self.current=jid
-            if frame and hasattr(self.project,"visual_started"):self.project.visual_started("render_open")
+            if args.get("frame_path") and hasattr(self.project,"visual_started"):self.project.visual_started("render_open")
             threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
             return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll","parallel_slots":max(0,self.capacity()-len(self.pending()))})
     def _admit(self,job):
@@ -314,8 +314,9 @@ class LocalRuntime(ExternalRuntime):
                     files,revision,script,seconds,engine,packages,frame_path,assets,outputs=payload
                     if engine=="native":request=self.native.request
                     extra={}
+                    if engine=="native" and self.vault and self.project.write_enabled:extra["collect_video"]=True
                     if assets:
-                        asset_temp,paths=self.assets.snapshot(assets,native=(engine=="native"));extra={"asset_root":asset_temp.name,"assets":paths}
+                        asset_temp,paths=self.assets.snapshot(assets,native=(engine=="native"));extra={**extra,"asset_root":asset_temp.name,"assets":paths}
                     if cancel.is_set():raise ValueError("Cancelled before execution.")
                     reply=request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
                     release=True
@@ -378,6 +379,22 @@ class LocalRuntime(ExternalRuntime):
                 with self.lock:
                     if cancel.is_set() or not self.enabled:raise ValueError("Runtime output cancelled.")
                     artifact_rows=[]
+                    if native_job and reply["exit_code"]==0 and self.vault and self.project.write_enabled:
+                        if reply.get("video_warning"):log["video_warning"]=str(reply["video_warning"])[:160]
+                        extra_videos=[row["name"] for row in reply.get("artifacts",[])
+                            if row["name"] not in outputs and row["name"].lower().endswith((".mp4",".webm"))]
+                        if extra_videos:
+                            if name!="native_recover":
+                                for row in reply["artifacts"]:
+                                    n=row["name"]
+                                    if n in extra_videos and "artifacts/"+n in self.vault.records:
+                                        # Keep previous renders and distinguish repeated final.mp4 runs.
+                                        fresh=jid+"/"+n
+                                        if len(fresh)>180:fresh=jid+"/"+Path(n).name[-120:]
+                                        row["name"]=fresh
+                                        extra_videos[extra_videos.index(n)]=fresh
+                            outputs=[*outputs,*extra_videos]
+                            job["outputs"]=outputs
                     if reply["exit_code"]==0 and outputs:
                         if name=="native_recover" and all("artifacts/"+n in self.vault.records for n in outputs):
                             # Recovery after a crash between durable artifact commit

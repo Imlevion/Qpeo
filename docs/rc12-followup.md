@@ -31,3 +31,11 @@ ffmpeg -nostdin -v error -re -stream_loop -1 -i effect.wav -ac 1 -ar 24000 -f s1
 ```
 
 Use a selected audio asset. End the viewport to stop its child processes. The viewer pulls only the newest 200 ms through authenticated loopback and releases playback when stopped. No audio goes to the provider. This is an explicit stream, not a system audio device. Applications using ALSA, SDL or PulseAudio directly require compatible routing. No microphone access is needed. Physical latency and OEM behavior remain to be measured.
+
+## Saving video and reconnecting
+
+Wait until the native job finishes transferring its outputs before stopping for review. In a writable project, successful native jobs also look for new MP4 and WebM files in the disposable working, render and output directories. Input assets, links, hidden folders and dependency trees are excluded. Explicitly declare important outputs under $QPEO_OUTPUT_DIR, especially for large trees (scan limit 10,000 entries, depth 10). Limits remain 8 outputs per job, 128 MiB each, 256 MiB combined per job and 512 MiB per session.
+
+**Save changes** confirms the pending list and saves generated files under **artifacts/** in the selected project, even with no source changes. Review or discard intermediate files first. Auto-apply covers source only. Existing destination files are never overwritten. On a conflict, keep the draft, resolve the conflict and retry. Already saved files survive a source rollback. ZIP export now uses native asset limits. Files from already deleted temporary jobs cannot be recovered by this update.
+
+While the project grant remains valid, the account tunnel retries the original host after 1, 3, 8, 15 and then 30 seconds per attempt. Slow requests have more time to complete. An expired grant requires owner Reconnect. Inspect existing job IDs before resubmitting work. This cannot keep Android from terminating an app or force a provider to reopen a dropped request.

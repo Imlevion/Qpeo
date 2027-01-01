@@ -42,6 +42,29 @@ with tempfile.TemporaryDirectory() as d:
     call("discard")
     (folder/"index.html").write_text("<h1>saved</h1>")
     call("prepare", mode="existing", path=str(folder))
+    import hashlib
+    def stage_video():
+        with tempfile.TemporaryDirectory(prefix="qpeo-runtime-output-") as d:
+            path=Path(d)/"part-0"
+            with path.open("wb") as media:
+                media.write(b"video-fixture");media.truncate(17*1024*1024)
+            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            app._panel.project.artifacts.ingest([dict(name="movie.mp4",bytes=path.stat().st_size,sha256=digest,local_path=str(path))],["movie.mp4"],"native",0)
+            return digest
+    # Video-only save, over the 16 MiB interactive asset limit.
+    video=stage_video()
+    with app._panel.lock:app._panel.phase="review";app._panel.changes=[]
+    w=call("status")["workspace"]["id"]
+    try:call("apply",workspace=w,outputs=[]);raise AssertionError("Output omitted")
+    except urllib.error.HTTPError as ex:assert ex.code==400
+    assert call("apply",workspace=w,outputs=["artifacts/movie.mp4"])["result"]["verified"]
+    assert hashlib.sha256((folder/"artifacts/movie.mp4").read_bytes()).hexdigest()==video
+    archive=Path(app.export_project())
+    with zipfile.ZipFile(archive) as z:
+        assert hashlib.sha256(z.read("artifacts/movie.mp4")).hexdigest()==video
+    archive.unlink()
+    (folder/"artifacts/movie.mp4").unlink()
+    call("reset");call("prepare",mode="existing",path=str(folder))
     # Simulate saved state to test export without making a remote connection.
     with app._panel.lock:
         app._panel.phase = "complete"
@@ -66,6 +89,11 @@ with tempfile.TemporaryDirectory() as d:
             assert self.read(path)==expected
             f=existing/path;f.parent.mkdir(parents=True,exist_ok=True)
             f.write_bytes(base64.b64decode(data))
+        def writeArtifact(self,path,source,digest,size):
+            data=Path(source).read_bytes()
+            assert len(data)==size and hashlib.sha256(data).hexdigest()==digest
+            dest=existing/path;dest.parent.mkdir(parents=True,exist_ok=True)
+            with dest.open("xb") as f:f.write(data)
         def deleteCreated(self,path,expected):
             assert self.read(path)==expected;(existing/path).unlink()
     app._factory=lambda uri: FakeTree() if uri=="content://test/selected" else (_ for _ in ()).throw(PermissionError("not granted"))
@@ -80,7 +108,12 @@ with tempfile.TemporaryDirectory() as d:
     assert (existing/"index.html").read_text()=="<h1>old</h1>" and not (existing/"main.js").exists()
     with app._panel.lock:
         app._panel.changes=project.changed();app._panel.phase="review"
-    saved=call("apply")
+    video=stage_video()
+    saved=call("apply",workspace=project.workspace_id,outputs=["artifacts/movie.mp4"])
+    assert saved["result"]["outputs"]==["artifacts/movie.mp4"]
+    assert hashlib.sha256((existing/"artifacts/movie.mp4").read_bytes()).hexdigest()==video
+    (existing/"artifacts/movie.mp4").unlink()
+    print("Combined SAF source and video, video-only save and 17 MiB ZIP PASS")
     assert saved["result"]["verified"] and (existing/"index.html").read_text()=="<h1>new</h1>"
     assert (existing/"main.js").read_text()=="const score=1;"
     assert call("rollback")["result"]["undone"]

@@ -245,7 +245,7 @@ def check(size=None):
         if(!completed||!opened||document.body.classList.contains('inStudio'))throw Error('Provider launch animation or handoff failed');
         const reviewed={...fake,phase:'review',reconnect_available:true,changes:[{path:'index.html',new:false},{path:'style.css',new:true}],artifacts:[{path:'renders/a.png',bytes:4096,saved:false},{path:'renders/b.png',bytes:2048,saved:false}]};
         render(reviewed);gotoSection('session');message('Review error test');await sleep(400);auditStack();
-        if(document.querySelector('main').getBoundingClientRect().height<innerHeight*.8||!$('apply').disabled)throw Error('Review layout or pending output gate wrong');
+        if(document.querySelector('main').getBoundingClientRect().height<innerHeight*.8||$('apply').disabled||!$('apply').textContent.includes('2'))throw Error('Review layout or combined save wrong');
         hit('#changes button').click();await sleep(350);
         if($('diffBox').hidden||!$('diff').querySelector('.diffAdded')||!$('diff').querySelector('.diffRemoved'))throw Error('Source diff not displayed');
         hit('#closeDiff').click();await sleep(250);

@@ -264,6 +264,8 @@ def make_panel(runtime):
             else:d["recent"]=[dict(row) for row in self.recent_cache]
             if self.project and hasattr(self.project,"artifacts"):d["artifacts"]=self.project.artifacts.list()
             if self.phase=="prepared":d["task"]=self.task
+            if self.phase=="complete" and self.result and getattr(self,"saved_outputs",None):
+                d["result"]={**self.result,"outputs":self.saved_outputs}
             if self.project:
                 d["visual_request"]=getattr(self.project,"visual_request",None)
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
@@ -441,6 +443,7 @@ def make_panel(runtime):
             self.project.workspace_id=wid
             self.project.trusted=entry.get("trusted") is True and self.project.write_enabled and not self.restored_draft
             self.project.autosave=None
+            self.saved_outputs=[]
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
@@ -572,8 +575,7 @@ def make_panel(runtime):
                 finally:
                     # A lost relay is not an owner request to terminate compute.
                     # Expiry revokes MCP even while an already submitted local chain drains.
-                    local_pending=project.runtime_bridge.active is project.runtime_bridge.local and project.runtime_bridge.status()["state"]=="pending"
-                    interrupted=not stop.is_set() and (not self.hub.ready or (attached and local_pending))
+                    interrupted=not stop.is_set() and (not self.hub.ready or attached)
                     if attached:self.hub.detach(preserve_runtime=interrupted)
                     if not interrupted:project.runtime_bridge.close()
                     project.session.stop()
@@ -582,7 +584,7 @@ def make_panel(runtime):
                         self.reconnect_available=interrupted;self.local_resume=False
                         self.endpoint=None;self.key=None
                         if interrupted:
-                            self.notice=("Remote access expired. Submitted local jobs retained." if self.hub.ready else "Connection interrupted. Staged work retained.")+" Reconnect to resume, or stop and review."
+                            self.notice=("Remote access expired. Local work retained." if self.hub.ready else "Connection interrupted. Staged work retained.")+" Reconnect to resume, or stop and review."
                         try:self.changes=project.changed();self.phase="review"
                         except Exception as ex:self.notice="Tinjauan gagal: "+str(ex)[:120];self.result={"error":self.notice};self.phase="complete"
             self.thread=threading.Thread(target=work,daemon=True,name="qpeo-project-session");self.thread.start()
@@ -725,11 +727,29 @@ def make_panel(runtime):
                                 self.notice="Discarded staged output: "+path
                     except Exception as ex:raise runtime.Fail("Artifact action failed: "+str(ex)[:140]) from None
                     return self.status()
-                if name=="apply" and self.project and hasattr(self.project,"artifacts") and self.project.artifacts.pending():
-                    raise runtime.Fail("Save or discard pending generated artifacts before finalizing the project.")
                 if name=="apply" and self.phase=="review" and self.project:
-                    self.project.runtime_bridge.close()
+                    project=self.project
+                    pending=project.artifacts.pending()
+                    if pending and (not project.write_enabled or a.get("workspace")!=project.workspace_id
+                            or a.get("outputs")!=[r["path"] for r in pending]):
+                        raise runtime.Fail("Generated files changed. Review the list and save again.")
+                    if self.bridge:
+                        for label,before,_ in self.changes:
+                            raw=read_doc(self.bridge,label)
+                            if (runtime.digest(raw) if raw is not None else None)!=before:
+                                raise runtime.Fail("Original changed. Review before saving: "+label)
+                    for r in pending:
+                        try:project.artifacts.save(r["path"],self.folder,self.bridge)
+                        except Exception as ex:
+                            raise runtime.Fail("Save incomplete. Draft retained. "+r["path"]+": "+str(ex)[:120]) from None
+                    saved=[r["path"] for r in project.artifacts.list() if r["saved"]]
+                    project.runtime_bridge.close()
                     self.reconnect_available=False
+                    self.saved_outputs=saved
+                    if not self.changes and saved and not project.autosave:
+                        self.result={"applied":True,"verified":True,"files":saved,"outputs":saved}
+                        self.phase="complete";self.temp.cleanup();self.temp=None;self.project=None
+                        return self.status()
                 if name=="runtime_enable":
                     if self.phase not in ("prepared","active") or not self.project or type(a.get("enable")) is not bool:raise runtime.Fail("Select a project first.")
                     if a["enable"] and a.get("confirm") is not True:raise runtime.Fail("Confirm runtime execution for this workspace.")
@@ -866,12 +886,12 @@ def export_project():
                     # Include verified ordinary binary/data assets (not private/hidden paths).
                     from qpeo_assets import AssetResolver
                     resolver=AssetResolver(root,_panel.bridge,tempfile.gettempdir())
-                    inventory=resolver.inventory()
+                    inventory=resolver.inventory(native=True)
                     if inventory["limited"]:raise RuntimeError("Asset inventory limit reached; export a narrower project or use its saved folder directly.")
                     existing=set(z.namelist())
                     listed=[r["path"] for r in inventory["assets"] if r["path"] not in existing]
                     if listed:
-                        temp,paths=resolver.snapshot(listed)
+                        temp,paths=resolver.snapshot(listed,native=True)
                         try:
                             for rel in paths:z.write(Path(temp.name)/rel,rel)
                         finally:temp.cleanup()

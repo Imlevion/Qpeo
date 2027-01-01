@@ -124,6 +124,12 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
         assert any(s["codec_type"]=="video" and int(s["nb_frames"])==150 for s in streams)
         assert any(s["codec_type"]=="audio" for s in streams)
         print("Cycles live JPEG -> FFmpeg -> ffprobe",streams,flush=True)
+        copied=wait(start('mkdir -p video; cp artifacts/test.mp4 video/ultimate.mp4; ln -s video/ultimate.mp4 alias.mp4',assets=["artifacts/test.mp4"]))
+        assert [r["path"] for r in copied["artifacts"]]==["artifacts/video/ultimate.mp4"],copied
+        saved=vault.save("artifacts/video/ultimate.mp4",src)
+        data=subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=codec_type,nb_frames","-of","json",str(src/saved["path"])])
+        assert json.loads(data)["streams"]==streams
+        print("Undeclared working-directory MP4 saved, input and symlink excluded PASS")
         killed=start('(echo partial; sleep 40) | grep partial',seconds=10)
         report=wait(killed)
         assert report["peak_rss_bytes"]>0 and report["cpu_pct"]>=0 and report["min_ram_mb"]==2048,report
