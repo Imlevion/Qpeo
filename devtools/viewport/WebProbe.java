@@ -71,6 +71,7 @@ public final class WebProbe {
                     out.println(LiveViewport.request(context,request));
                 }
             }
+            id.qpeo.local.OverlayProbe.check(context);
             test();
         } catch(Throwable e) {
             android.util.Log.e("QpeoCheck","WEB_FAIL",e);

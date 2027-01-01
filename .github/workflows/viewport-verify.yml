@@ -1,11 +1,12 @@
 name: Verify live viewport without APK
 on:
   push:
-    branches: [fix/rc10-linux-preview]
+    branches: [fix/rc10-linux-preview, fix/native-stress-rc11]
     paths:
       - '.github/workflows/viewport-verify.yml'
       - 'devtools/viewport/**'
       - 'devtools/test_native_companion.py'
+      - 'android/app/src/main/java/id/qpeo/local/RenderOverlay.java'
 permissions:
   contents: read
 jobs:

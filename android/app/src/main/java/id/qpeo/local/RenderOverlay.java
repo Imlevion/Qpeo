@@ -6,27 +6,28 @@ import android.os.*;
 import android.util.Base64;
 import android.view.*;
 import android.widget.*;
-import com.chaquo.python.Python;
 import org.json.JSONObject;
 import java.util.concurrent.*;
 
 /** Local, owner-opened overlay. Never captures the display or forwards frames to a provider. */
 final class RenderOverlay {
-    private static RenderOverlay current;
+    interface Frames { JSONObject read(String workspace,String job,boolean advance) throws Exception; }
+    private final Frames frames;
+    static RenderOverlay current;
     private final WindowManager wm;
     private final WindowManager.LayoutParams pos;
-    private final LinearLayout panel;
-    private final TextView hud;
-    private final ImageView image;
+    final LinearLayout panel;
+    final TextView hud;
+    final ImageView image;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final String workspace;
     private String selected="";
     private boolean advance;
     private final float scale;
-    static void open(Context c,String workspace) {
+    static void open(Context c,String workspace,Frames frames) {
         dismiss();
-        current=new RenderOverlay(c,workspace);
+        current=new RenderOverlay(c,workspace,frames);
         current.refresh();
     }
     static void dismiss(){
@@ -35,10 +36,11 @@ final class RenderOverlay {
         current=null;
         view.ui.removeCallbacksAndMessages(null);
         view.io.shutdownNow();
-        if(view.panel.isAttachedToWindow())view.wm.removeViewImmediate(view.panel);
+        try{view.wm.removeViewImmediate(view.panel);}catch(IllegalArgumentException ignored){}
     }
     private int dp(int x){return Math.round(x*scale);}
-    private RenderOverlay(Context c,String id){
+    private RenderOverlay(Context c,String id,Frames frames){
+        this.frames=frames;
         workspace=id;scale=c.getResources().getDisplayMetrics().density;
         wm=c.getSystemService(WindowManager.class);
         pos=new WindowManager.LayoutParams(dp(238),dp(275),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -68,7 +70,9 @@ final class RenderOverlay {
                         pos.width=Math.max(dp(220),Math.min(v.getResources().getDisplayMetrics().widthPixels,pos.width+a-x));
                         pos.height=Math.max(dp(156),Math.min(v.getResources().getDisplayMetrics().heightPixels,pos.height+b-y));
                     }else{pos.x+=a-x;pos.y+=b-y;}
-                    wm.updateViewLayout(panel,pos);
+                    pos.x=Math.min(Math.max(0,pos.x),Math.max(0,v.getResources().getDisplayMetrics().widthPixels-pos.width));
+                    pos.y=Math.min(Math.max(0,pos.y),Math.max(0,v.getResources().getDisplayMetrics().heightPixels-pos.height));
+                    try{wm.updateViewLayout(panel,pos);}catch(IllegalArgumentException|SecurityException e){dismiss();}
                 }
                 x=a;y=b;return true;
             }
@@ -80,8 +84,7 @@ final class RenderOverlay {
         boolean rotate=advance;advance=false;
         io.execute(()->{
             try{
-                JSONObject r=new JSONObject(Python.getInstance().getModule("qpeo_android")
-                    .callAttr("render_hud",workspace,previous,rotate).toString());
+                JSONObject r=frames.read(workspace,previous,rotate);
                 String job=r.getString("job"),progress=r.optString("progress");
                 String[] parts=progress.split("/");
                 if(parts.length==2 && parts[1].matches("[1-9][0-9]*"))

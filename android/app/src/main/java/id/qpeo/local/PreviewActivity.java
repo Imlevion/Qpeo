@@ -235,7 +235,8 @@ public final class PreviewActivity extends Activity {
                 if(!android.provider.Settings.canDrawOverlays(this)){
                     status.setText("Allow floating windows, then tap Float again.");
                     startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
-                }else RenderOverlay.open(getApplicationContext(),workspace);
+                }else RenderOverlay.open(getApplicationContext(),workspace,(id,job,next)->
+                    new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("render_hud",id,job,next).toString()));
             }catch(RuntimeException ex){status.setText("Overlay unavailable. Check floating window access.");}
             return;
         }
