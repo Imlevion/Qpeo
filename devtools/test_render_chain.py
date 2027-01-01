@@ -102,7 +102,9 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
         assert op("runtime_poll",job=render,wait_ms=100)["waiting_for"]=="memory"
         stats.update(available=2048,low=False,thermal_status=4)
         assert op("runtime_poll",job=render,wait_ms=1200)["waiting_for"]=="thermal"
-        stats["thermal_status"]=1
+        stats.update(thermal_status=1,threshold_mb=1900)
+        assert op("runtime_poll",job=render,wait_ms=1300)["waiting_for"]=="memory"
+        stats["threshold_mb"]=256
         mux=start('ffmpeg -loglevel error -loop 1 -framerate 30 -i artifacts/sample.png -f lavfi -i anullsrc -t 5 -c:v libx264 -threads 2 -pix_fmt yuv420p -c:a aac "$QPEO_OUTPUT_DIR/test.mp4"',outputs=["test.mp4"],depends_on=render)
         verify=start('ffprobe -v error -show_entries stream=codec_type,nb_frames -of json artifacts/test.mp4',depends_on=mux)
         until=time.monotonic()+45
@@ -120,6 +122,7 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
         print("Cycles live JPEG -> FFmpeg -> ffprobe",streams,flush=True)
         killed=start('(echo partial; sleep 40) | grep partial',seconds=10)
         report=wait(killed)
+        assert report["peak_rss_bytes"]>0 and report["cpu_pct"]>=0 and report["min_ram_mb"]==2048,report
         assert report["kill_reason"]=="timeout" and "partial" in report["output"],report
         print("Timeout and grep",report,flush=True)
         cancel=start("echo keep; sleep 30",seconds=0)

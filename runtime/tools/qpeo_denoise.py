@@ -16,10 +16,10 @@ def render(path, scene=None, memory_mb=512, threads=2):
     r=scene.render
     cfg=r.image_settings
     original=(r.filepath,r.use_file_extension,cfg.file_format,cfg.color_mode,cfg.color_depth,scene.cycles.use_denoising)
-    old=scene.cycles.denoiser if hasattr(scene.cycles,"denoiser") else None
+    old=scene.cycles.denoiser if getattr(_cycles,"with_openimagedenoise",False) else None
     def restore():
         r.filepath,r.use_file_extension,cfg.file_format,cfg.color_mode,cfg.color_depth,scene.cycles.use_denoising=original
-        if old is not None:scene.cycles.denoiser=old
+        if old:scene.cycles.denoiser=old
     try:
         r.use_file_extension=False
         if getattr(_cycles,"with_openimagedenoise",False):

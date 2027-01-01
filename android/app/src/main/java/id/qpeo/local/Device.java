@@ -1,5 +1,4 @@
 package id.qpeo.local;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.os.*;
 import android.security.keystore.*;
@@ -71,13 +70,7 @@ public final class Device {
             .setStyle(new android.app.Notification.BigTextStyle().bigText(message)).setContentIntent(open).setAutoCancel(true).build());
     }
     public static String stats(Context c) throws Exception {
-        ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
-        c.getSystemService(ActivityManager.class).getMemoryInfo(m);
-        StatFs disk=new StatFs(c.getFilesDir().getAbsolutePath());
-        return new JSONObject().put("model",Build.MANUFACTURER+" "+Build.MODEL).put("android",Build.VERSION.RELEASE)
-          .put("cores",Runtime.getRuntime().availableProcessors()).put("available",m.availMem>>20)
-          .put("thermal_status",Build.VERSION.SDK_INT>=29?c.getSystemService(PowerManager.class).getCurrentThermalStatus():-1)
-          .put("total",m.totalMem>>20).put("low",m.lowMemory).put("free",disk.getAvailableBytes()>>20)
+        return DevicePressure.read(c)
           .put("configured",c.getSharedPreferences("relay",0).contains("value")).toString();
     }
 }

@@ -41,6 +41,11 @@ public final class OverlayProbe {
         throw new AssertionError("Frame or HUD missing");
     }
     public static void check(Context c)throws Exception{
+        JSONObject stats=DevicePressure.read(c);
+        if(stats.getInt("cores")<=0||stats.getInt("total")<=0||stats.getInt("available")<0||
+            stats.getInt("threshold_mb")<=0||stats.getInt("thermal_status")<0)
+            throw new AssertionError("Invalid pressure snapshot "+stats);
+        android.util.Log.i("QpeoCheck","PRESSURE_PASS "+stats);
         ui(()->RenderOverlay.open(c,"fixture",(workspace,job,next)->{
             boolean second=next||job.startsWith("b");
             Bitmap b=Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888);

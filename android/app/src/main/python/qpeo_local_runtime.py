@@ -129,7 +129,7 @@ class LocalRuntime(ExternalRuntime):
             info=self.native.send("env_snapshot",**args)
             if self.resources:
                 d=self.resources()
-                info["device"]={k:d[k] for k in ("available","total","free","low","thermal_status","cores") if k in d}
+                info["device"]={k:d[k] for k in ("available","total","free","low","thermal_status","threshold_mb","cores") if k in d}
             return self._text(info)
         if name=="runtime_poll":
             args=dict(args);wait=args.pop("wait_ms",0)
@@ -265,11 +265,16 @@ class LocalRuntime(ExternalRuntime):
                 reason="slot"
                 if job["engine"]!="native":blocked|=any(j["engine"]!="native" for j in running)
                 if job["heavy"]:
-                    if any(j.get("heavy",True) for j in running):
+                    earlier=[]
+                    for other in self.pending().values():
+                        if other is job:break
+                        if other.get("heavy") and other.get("metrics",{}).get("waiting_for")!="dependency":
+                            earlier.append(other)
+                    if earlier or any(j.get("heavy",True) for j in running):
                         blocked=True;reason="heavy_slot"
                     if self.resources:
                         d=self.resources()
-                        if d["low"] or d["available"]<768:blocked=True;reason="memory"
+                        if d["low"] or d["available"]<max(768,d.get("threshold_mb",0)+256):blocked=True;reason="memory"
                         if (d.get("thermal_status") or 0)>=4:blocked=True;reason="thermal"
                 if not blocked:
                     job["metrics"].pop("waiting_for",None)
@@ -319,6 +324,14 @@ class LocalRuntime(ExternalRuntime):
                             if type(d.get("thermal_status")) is int:
                                 m["peak_thermal_status"]=max(previous.get("peak_thermal_status",-1),d["thermal_status"])
                         except Exception:pass
+                    prev=job["metrics"]
+                    if m.get("frame_progress") and prev.get("frame_progress")!=m["frame_progress"]:
+                        now=m.get("raw_duration_s",0)
+                        last=job.get("frame_start")
+                        if last is not None and now>last:
+                            job["frame_interval_s"]=round(now-last,2)
+                        job["frame_start"]=now
+                    if "frame_interval_s" in job:m["frame_interval_s"]=job["frame_interval_s"]
                     job["metrics"]=m
                 while reply.get("pending"):
                     if "log_bytes" in reply:update_metrics(reply)
