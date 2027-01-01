@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.0-rc6 — workflow and token payload candidate (validation pending)
+## 0.29.0-rc6 — preview requests and smaller AI context (2027-01-01)
 
 - Short project-bound quickstart; one compact Android tool catalog. Discover runtime documentation on demand instead of repeating it in the prompt and tool descriptions.
 - Execute a staged source script by script_path rather than resending its complete contents on every run.
@@ -8,7 +8,7 @@
 - Missing/stale manual preview is an owner-action state, not a fatal tool error. Reuse an already-authorized live viewport or render; notify locally when user action is needed. No automatic consent or cloud fallback.
 - Increase bounded relay response limit for up to four real image blocks.
 - Dedicated full-height source review with separate generated outputs and color-coded source diffs. Pending outputs gate the final source save.
-- Local regression tests passed; full Android source and real-browser gate required before packaging. RC5 remains the latest signed release.
+- [Integration tests passed 7/7](https://github.com/Imlevion/Qpeo/actions/runs/52973080428), including Chrome at five screen sizes and Android compilation. [Packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52975100645) on the same commit.
 
 ## 0.29.0-rc5 — cross-panel spacing and Android AI handoff (2026-12-31)
 

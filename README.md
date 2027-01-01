@@ -10,17 +10,17 @@ The goal is a general-purpose creation and development platform: software, websi
 
 ## Current version
 
-Development candidate **0.29.0-rc6** focuses on workflow continuity and lower model-facing payloads. The latest signed release remains RC5 until the entire source gate passes; no claim is made about provider model-token quotas.
-
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc5 (29004) | Signed release candidate |
+| Android app | 0.29.0-rc6 (29005) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52965446255) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52965995884) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52973080428) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52975100645) | App update assembled after the complete gate |
 
-**0.29.0-rc5 — 31 December 2026.** Exact tested and packaged source: [`530f0aa78c68`](https://github.com/Imlevion/Qpeo/commit/530f0aa78c687120f515708b70db9d3c30554903). The update introduces cross-panel spacing checks on real rendered controls, including dynamic notices, approval forms, review and save results. It separates clipboard-only handoff, Android app launch and explicit browser/connector configuration instead of forcing browser navigation. The Runtime extension remains 0.29.0-rc1. See [verification](docs/verification.md) for evidence. No signing secrets or private project data are in this repository.
+**0.29.0-rc6 — 1 January 2027.** [Tested and packaged source](https://github.com/Imlevion/Qpeo/commit/f3f6dc81a12daa06c69e28500c7263e2dff939e3). RC6 shortens the project prompt, lets the AI run staged scripts by path, and pages long logs. The Android tool catalog measured 54% smaller in the test fixture. Provider quotas and model token use vary.
+
+When a preview needs your input, Qpeo shows a request in the active project and sends a notification if allowed. Review source changes in a full-height diff view and handle generated files separately. The Runtime extension remains on RC1. See [verification](docs/verification.md).
 
 ## Why Qpeo?
 

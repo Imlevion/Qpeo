@@ -1,6 +1,6 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.29.0-rc5 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
+For Qpeo 0.29.0-rc6 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
 
 ## 1. Connect your local Linux environment
 
@@ -54,3 +54,9 @@ Indonesian summary: pilih folder proyek → aktifkan companion untuk tugas nativ
 ### Sound and project management
 
 Tap the sound icon in Studio or the work sheet header to mute or unmute; Settings also has the persistent Voice & sound effects setting. Press and hold a project in Recent Projects or the in-app Open folder list to show its deletion options. Manage in Recent Projects and Manage projects in Settings remain available for batch navigation. For a linked phone folder, choose Remove from Qpeo to preserve original files, or Delete phone folder & files to permanently delete it if Android permits. Finish or discard outstanding drafts and resolve interrupted saves first. Each removal requires confirmation.
+
+## Preview requests and review in RC6
+
+Allow notifications to see requests while using your AI app. You can also open **Current project** to see the request. Use **Open preview** and share the frame, or review the requested runtime permission. Return to the same chat and say “Continue” if the provider paused. Qpeo cannot restart a provider turn automatically.
+
+After **Stop and review**, tap a changed source file to inspect additions and removals. Save or discard generated outputs before saving the source changes. You can keep the existing Runtime extension and imported Debian environment.
