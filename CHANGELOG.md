@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc7 — faster handoff and Linux reconnection (2027-01-01)
+
+- Put start actions above project details. Copy a draft before activation or start and hand off in one action. Group alternatives under Other ways to open.
+- Reconnect a signed Runtime extension from prepared and active projects. Keep trust approval separate from pairing and preserve local execution on failed native activation.
+- Open existing runtime visuals automatically. Restyle the native preview and secure token dialog with shared controls.
+- [Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) on [the same source](https://github.com/Imlevion/Qpeo/commit/b5212a0be6f1e947770db6317b59159c3e5b4a74).
+
 ## 0.29.0-rc6 — preview requests and smaller AI context (2027-01-01)
 
 - Short project-bound quickstart; one compact Android tool catalog. Discover runtime documentation on demand instead of repeating it in the prompt and tool descriptions.

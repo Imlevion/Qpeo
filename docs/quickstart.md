@@ -1,6 +1,6 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.29.0-rc6 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
+For Qpeo 0.29.0-rc7 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
 
 ## 1. Connect your local Linux environment
 
@@ -22,14 +22,19 @@ The original rootfs used by rc1 is still accepted by rc2. The rc2 importer trans
 | Control | Use for |
 |---|---|
 | Enable local runtime | Python/WebAssembly, JavaScript worker and interactive WebView |
-| Enable trusted local companion | Managed Linux, native Python, APT, compatible Blender/Godot/CLI tools |
+| Enable Linux + local runtime | Managed Linux, native Python, APT, compatible Blender/Godot/CLI tools |
 | Use cloud runtime instead | Only a deliberately configured and authorized external runner |
 
-In 0.29.0-rc1, enabling trusted Linux also enables the local Python/JS/WebView adapter; the native button disables only Linux, and the local button disables all local execution. Cloud remains exclusive and optional. In earlier distributed 0.28 builds the modes were exclusive. A label such as **Trusted local Linux · done** means that the last runtime job has completed, not necessarily succeeded. The AI should inspect the actual job result.
+Enable Linux once to use all local engines. Linux and local execution have separate status labels. **Turn off Linux only** keeps Python, JavaScript and WebView available. Turning all engines off requires confirmation when Linux is enabled. Cloud remains optional and exclusive. Engines can be authorized together, with one active compute job at a time.
+
+If Linux fails to connect after a restart, tap **Reconnect Qpeo Runtime** in the project, start the service if stopped, and press **Connect to Qpeo**. Back in the project, choose **Enable Linux + local runtime** and approve execution. Reconnecting does not grant execution permission by itself. Existing local execution remains available when pairing fails. Finish pending work and disable Linux before replacing an existing connection.
 
 ## 4. Pair AI and start
 
-Configure the desired provider in AI connection. Pair the Qpeo MCP connector using the displayed URL and approval flow (only share your own authorized connector details). Select and start your project, then choose **Copy prompt & open app** (installed Android app), **Copy project prompt only** (stay in Qpeo and paste into the chat yourself), or **Copy prompt & open web chat** (explicit browser). On AI connection, **Open app** does not change the clipboard; **Connector setup in browser** opens provider configuration separately. Pairing no longer automatically redirects into a browser. The prompt is available only while the project grants access. Enable the Qpeo connector in the chat. The handoff prompt includes the workspace identity, session identifier, scope and runtime instructions; it is not the sole enforcement mechanism.
+1. Pair your provider in **AI connection**. The ngrok token goes only in the secure native dialog. To remove a saved token, tap **Forget saved token** twice.
+2. Tap a recent project or choose a folder. Select an engine if needed. Add the task now or type it in chat.
+3. **Start & open** grants project access, copies the prompt after connection, and opens the selected app. With auto-open disabled, **Start & copy** stays in Qpeo. Paste into a chat with Qpeo enabled.
+4. **Copy prompt without starting** lets you draft a message before granting access. Start that same project before sending it. In an active project, **Other ways to open** contains clipboard-only and browser options.
 
 The provider first inspects the active workspace, confirms the expected folder and uses Qpeo tools. The capabilities response includes task-aware routing hints and local readiness for each adapter; ordinary source edits do not start a runtime, and only interactive visual work needs a viewport. The AI selects an authorized engine before writing the script; code is never silently translated to another engine or sent to cloud. An example task:
 
@@ -39,7 +44,7 @@ The AI may also use supported visual feedback for websites, plots, data visualiz
 
 ## 5. Observe and save
 
-The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed. The Preview screen can open the runtime viewport and enter Android Picture-in-Picture when supported; resizing and positioning are controlled by Android. Split-screen or the regular preview remains the fallback. The floating view is read-only (the AI retains input ownership); waiting frames are clearly labeled and a closed session stops the floating preview.
+The AI receives real frame/state results when supported. Local native capture runs continuously while the viewport is open, while provider observations are requested and bounded. Provider UI display is not guaranteed. Preview opens an existing runtime view automatically when available. Use **Web ↻** to load the staged HTML or **Live viewport** to return to the runtime. The Preview screen can open the runtime viewport and enter Android Picture-in-Picture when supported; resizing and positioning are controlled by Android. Split-screen or the regular preview remains the fallback. The floating view is read-only (the AI retains input ownership); waiting frames are clearly labeled and a closed session stops the floating preview.
 
 Source changes are staged. For generated model, image, document or data outputs, check **Generated outputs** and press **Save file**. The original folder receives an approved new file under `artifacts/`; existing files are not overwritten. Source reviews are separate. An output marked staged is not yet saved. If an Android document provider interrupts a reviewed source save, the recovery button retries only files whose hashes still match the reviewed before/after states; it never overwrites an unrelated external edit. Safe diagnostics in Settings contain state flags but no secrets, connector URLs or source.
 

@@ -12,15 +12,17 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc6 (29005) | Signed release candidate |
+| Android app | 0.29.0-rc7 (29006) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/52973080428) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/52975100645) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) | App update assembled after the complete gate |
 
-**0.29.0-rc6 — 1 January 2027.** [Tested and packaged source](https://github.com/Imlevion/Qpeo/commit/f3f6dc81a12daa06c69e28500c7263e2dff939e3). RC6 shortens the project prompt, lets the AI run staged scripts by path, and pages long logs. The Android tool catalog measured 54% smaller in the test fixture. Provider quotas and model token use vary.
+**0.29.0-rc7 — 1 January 2027.** Open a recent project, then choose **Start & open** to copy the prompt and launch your AI app when access is ready. To prepare a message without granting access, use **Copy prompt without starting**. Extra handoff options are under **Other ways to open**.
 
-When a preview needs your input, Qpeo shows a request in the active project and sends a notification if allowed. Review source changes in a full-height diff view and handle generated files separately. The Runtime extension remains on RC1. See [verification](docs/verification.md).
+**Enable Linux + local runtime** enables trusted Linux alongside Python, JavaScript and WebView. Reconnect a restarted Runtime extension directly from the project. Preview opens the current runtime view when available. The preview and secure ngrok token dialog use Qpeo's cream, teal and amber palette.
+
+[Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) on [the same source](https://github.com/Imlevion/Qpeo/commit/b5212a0be6f1e947770db6317b59159c3e5b4a74). The Runtime extension remains on RC1. See [verification](docs/verification.md).
 
 ## Why Qpeo?
 

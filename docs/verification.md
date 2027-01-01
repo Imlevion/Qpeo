@@ -108,3 +108,10 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Pending preview and runtime consent return owner-action status and a native notification request; actual notification display depends on Android permission/settings.
 - [Integration tests passed 7/7](https://github.com/Imlevion/Qpeo/actions/runs/52973080428), including Chrome at five screen sizes and Android compilation. [Packaging passed](https://github.com/Imlevion/Qpeo/actions/runs/52975100645) on the same commit.
 - Qpeo-0.29.0-rc6-release.apk (30,520,961 bytes), SHA-256 `64cedb4c0428e1acc3903d67b1d4f5bb086456ff4b3819884bfee1e2c5204422`. Verified ZIP integrity, v2 and v3 signatures, and certificate continuity with RC5.
+
+## 0.29.0-rc7
+
+- [Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) on [the same source](https://github.com/Imlevion/Qpeo/commit/b5212a0be6f1e947770db6317b59159c3e5b4a74).
+- Chrome checked the panel at five sizes. The Android compile job covers the native preview and token dialog. Chrome does not render those Android controls.
+- Adapter checks verify draft prompt generation without granting folder access. A separate loopback regression used a real Companion process and simulated Android credential storage to check rejection of stale pairing, reconnection and simultaneous local engine authorization.
+- Qpeo-0.29.0-rc7-release.apk (30,525,057 bytes), SHA-256 `72e1bb09df1ae7efc956f187a417b231aef7fcdf3351d07cead5e614d10ae331`. Verified ZIP integrity and v2/v3 signatures with the RC6 certificate. Runtime extension unchanged.
