@@ -7,6 +7,7 @@ import android.os.*;
 import android.util.Base64;
 import android.webkit.WebView;
 import id.qpeo.local.LiveViewport;
+import id.qpeo.local.PreviewMedia;
 import org.json.*;
 import java.nio.charset.StandardCharsets;
 
@@ -43,7 +44,37 @@ public final class WebProbe {
         if(last!=null)last.remove("frame");
         throw new AssertionError("Frame timeout "+last);
     }
+    static void media()throws Exception {
+        if(PreviewMedia.preferFrame("index.html",false,false,true)||
+          !PreviewMedia.preferFrame("index.html",true,false,true)||
+          !PreviewMedia.preferFrame(null,false,false,true))throw new AssertionError("Preview mode");
+        android.media.AudioTrack track=PreviewMedia.output();
+        try{
+            track.play();
+            byte[] silence=new byte[1920];
+            if(track.write(silence,0,silence.length)!=silence.length)throw new AssertionError("PCM write");
+        }finally{track.release();}
+        android.util.Log.i("QpeoCheck","ANDROID_PCM_PASS");
+        java.util.concurrent.CompletableFuture<String> result=new java.util.concurrent.CompletableFuture<>();
+        new Handler(Looper.getMainLooper()).post(()->{
+            WebView v=new WebView(context);
+            v.getSettings().setJavaScriptEnabled(true);
+            v.layout(0,0,360,640);
+            v.setWebViewClient(new android.webkit.WebViewClient(){
+                @Override public void onPageFinished(WebView view,String url){
+                    v.evaluateJavascript(PreviewMedia.FIT,ignored->v.evaluateJavascript(
+                        "(()=>{const c=document.querySelector('canvas'),r=c.getBoundingClientRect();"+
+                        "return c.width===1920&&c.height===1080&&r.width>0&&r.width<=innerWidth+1&&Math.abs(r.width/r.height-16/9)<.01})()",
+                        ok->{result.complete(ok);v.destroy();}));
+                }
+            });
+            v.loadDataWithBaseURL("https://qpeo-preview.invalid/","<body style='margin:0'><canvas width='1920' height='1080'></canvas></body>","text/html","UTF-8",null);
+        });
+        if(!"true".equals(result.get(8,java.util.concurrent.TimeUnit.SECONDS)))throw new AssertionError("Canvas fit");
+        android.util.Log.i("QpeoCheck","ANDROID_CANVAS_FIT_PASS");
+    }
     static void test()throws Exception {
+        media();
         String html="<meta name='viewport' content='width=device-width,initial-scale=1'><style>body{margin:0;background:#c02020}button{width:160px;height:100px}</style><button>Go</button><script>window.qpeoVisualState={clicked:false};document.querySelector('button').onclick=()=>{document.body.style.background='#20c020';qpeoVisualState.clicked=true}</script>";
         JSONObject file=new JSONObject().put("path","index.html").put("data",Base64.encodeToString(html.getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
         call("open",new JSONObject().put("entry","index.html").put("width",480).put("height",480).put("files",new JSONArray().put(file)));

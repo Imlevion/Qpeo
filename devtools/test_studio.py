@@ -169,6 +169,11 @@ def check(size=None):
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
         hit('#projectTask');hit('#start');auditStack();
+        if(!hit('#trustWorkspace').textContent.includes('OFF'))throw Error('Missing default manual mode');
+        render({...fake,workspace:{...fake.workspace,duplicate:true,trusted:true}});
+        if(!$('trustWorkspace').textContent.includes('ON')||!$('workspaceScope').textContent.includes('12345678'))throw Error('Missing workspace trust or identity');
+        render({...fake,workspace:{...fake.workspace,readonly:true}});
+        if(!$('trustWorkspace').hidden)throw Error('Trust available in read-only mode');
         render({...fake,runtime:{local_available:true,native_configured:true}});await sleep(240);
         const localControl=hit('#runtimePreparedButton');
         if(document.getElementById('runtimePreparedButtonNative')||localControl.parentElement.querySelectorAll('button:not([hidden])').length!==1)throw Error('Duplicate local control');

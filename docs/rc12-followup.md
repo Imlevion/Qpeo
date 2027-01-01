@@ -1,0 +1,33 @@
+# RC12 follow-up for workspace and visual sessions
+
+Source branch only. The released RC12 apps do not contain these changes.
+
+## Files and identity
+
+The Android adapter uses the SHA-256 of the full staged file, even after a partial or conditional read, undo or reconnect. Always pass the complete current hash to edit. A stale hash, a non-unique replacement or a read-only workspace still stops the edit.
+
+Qpeo keeps a private mapping for each internal folder or granted Android document tree. Resuming an existing draft seeds its prior ID when there is no mapping yet. An older RC12 session without a saved draft may receive a new ID once. Matching display names never combine folders. Check the ID on the preparation screen when a duplicate appears. Temporary runtime transport IDs are separate.
+
+## Trusted workspace
+
+On the preparation screen, Auto-apply is off by default. Turn it on and confirm only for projects where the selected AI may change the selected source directly. It persists for that project across connections and provider changes. To turn it off, open the folder again and switch it off before starting. Restored drafts still require review. Generated outputs stay separate.
+
+Each successful batch uses the normal backup and revision checks. A successful source response reports stage_only false and project_backup. The edit backup still works with undo. After stopping, Finish exposes rollback of the latest verified batch. A phone-folder conflict pauses automatic saving. Inspect changes and resolve any pending folder recovery before continuing.
+
+## Preview and routing
+
+Tap the visual session notification to open Preview. Android notification access must be enabled. HTML starts in a touch-enabled project WebView. This instance starts from source and can differ from a running AI viewport. Live viewport still shows the running frames. A headless render notification selects the rendered frames. A single oversized or stretched canvas is fitted without changing the pixel buffer. Rotate for a wider play area. Web previews can enter PiP. Android limits direct input inside PiP.
+
+The environment hint reports the current native viewport GL renderer if measured. VirGL alone does not prove physical GPU acceleration or Cycles GPU support. No shell allowlist is used.
+
+For a quick geometry inspection, call blender_preview with a staged .py or .blend path and angles set to true. The optional frame selects the timeline position. Workbench creates one strip of front, right and three-quarter views. Inspect it before committing to a full render. Materials and final lighting need their own preview. Workbench needs a working Blender graphics context. The normal camera preview remains unchanged.
+
+## Experimental local audio
+
+Open a native viewport, then enable Linux audio in Preview. Stream signed 16-bit little-endian mono PCM at 24 kHz to the private FIFO. For a file, run this alongside the visual program in the same viewport shell.
+
+```bash
+ffmpeg -nostdin -v error -re -stream_loop -1 -i effect.wav -ac 1 -ar 24000 -f s16le -y "$QPEO_AUDIO_FIFO" &
+```
+
+Use a selected audio asset. End the viewport to stop its child processes. The viewer pulls only the newest 200 ms through authenticated loopback and releases playback when stopped. No audio goes to the provider. This is an explicit stream, not a system audio device. Applications using ALSA, SDL or PulseAudio directly require compatible routing. No microphone access is needed. Physical latency and OEM behavior remain to be measured.

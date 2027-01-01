@@ -1811,7 +1811,9 @@ class RemoteProject:
             self.stage_bytes+=delta;self.preview_revision+=1
             for row in rows:self.known.pop(row['path'],None)
             shutil.rmtree(folder);self.refresh()
-            return {'results':[{'tool':'undo','result':result}],'stage_only':True}
+            reply={'results':[{'tool':'undo','result':result}],'stage_only':True}
+            if getattr(self,'trusted',False):reply['_undo_paths']=[row['path'] for row in rows]
+            return reply
         if any(isinstance(op,dict) and op.get('tool')=='write' for op in ops):return self.create_files(ops)
         growth=0;prior_sizes={}
         for op in ops:

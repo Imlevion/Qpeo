@@ -169,7 +169,7 @@ class LocalRuntime(ExternalRuntime):
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
-                "routing":{"selection":"Prefer authorized native for creative, 3D, VFX and video. Use web only on request or if native is unavailable. Never translate or retry a script on another engine silently.",
+                "routing":{"selection":"Prefer native/GPU for visual work or Three.js/WebGL2 for interactive 3D. Avoid plain DOM and slow CPU when acceleration is available. Never translate or retry a script on another engine silently.",
                             "source_only":{"engine":None,"viewport":False,"examples":["source editing","configuration","documentation"]},
                             "python_wasm":{"engine":"python","viewport":False,"examples":["tabular analysis","numerical computation","static plots","supported Python packages"],"ready":bool(self.enabled and self.configured())},
                             "javascript":{"engine":"javascript","viewport":False,"examples":["data transformations","JavaScript checks"],"ready":bool(self.enabled and self.configured())},

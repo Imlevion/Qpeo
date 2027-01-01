@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as d:
         return app._panel.project.run({"ops":[{"tool":tool,"args":args}]})
     w=call("prepare",mode="existing",path=selected["path"])["workspace"]
     assert not w["trusted"] and w["id"]==project.workspace_id
+    assert "Three.js/WebGL2" in project.instructions
+    assert "angles" in project.instructions
     wid=w["id"]
     call("trust_workspace",workspace=wid,enable=True,confirm=True)
     def change(sha,old,new):
@@ -113,6 +115,14 @@ with tempfile.TemporaryDirectory() as d:
     assert change(sha,"old","unexpected")["error"] and (existing/"index.html").read_text()=="external"
     (existing/"index.html").write_text("<h1>old</h1>")
     call("discard")
+    call("prepare",mode="existing",path=selected["path"])
+    op("write",path="autocreated.js",text="let n=3;")
+    assert (existing/"autocreated.js").read_text()=="let n=3;"
+    with app._panel.lock:
+        app._panel.changes=app._panel.project.changed();app._panel.phase="review"
+    assert call("apply")["result"]["verified"]
+    assert call("rollback")["result"]["undone"] and not (existing/"autocreated.js").exists()
+    call("reset")
     call("prepare",mode="existing",path=selected["path"])
     call("trust_workspace",workspace=wid,enable=False)
     call("discard")

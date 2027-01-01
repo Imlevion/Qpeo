@@ -458,7 +458,7 @@ def make_panel(runtime):
             self.project.duplicate=any(k!=self.identity_key and Path(v["label"]).name.strip().casefold()==Path(label).name.strip().casefold() for k,v in ids.items())
             ids[self.identity_key]=self.identity_row
             atomic_json(registry,ids)
-            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain DOM and slow CPU. Batch probes/writes. Inspect multiple 3D angles before completion."
+            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain HTML/CSS and slow CPU. Batch probes/writes. Check multiple 3D angles before finishing."
             project=self.project
             project.visual_request=None
             def notify(kind):
@@ -508,6 +508,7 @@ def make_panel(runtime):
                             project.trusted=False
                             self.notice="Auto-apply paused. Review the draft. "+str(exc)[:110]
                             result.update(error=self.notice,stage_only=True)
+                result.pop("_undo_paths",None)
                 return result
             project.run=journaled_run
         def auto_apply(self,project,result):
@@ -515,7 +516,7 @@ def make_panel(runtime):
             rows=result.get("results",[])
             paths={x["result"]["path"] for x in rows if x["tool"] in ("edit","write") and x["result"].get("verified")}
             if any(x["tool"]=="undo" for x in rows):
-                paths={x[0] for x in project.changed()}
+                paths=set(result.pop("_undo_paths",()))
             changes=[]
             for label in sorted(paths):
                 before=project.baseline[label]

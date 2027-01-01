@@ -34,12 +34,7 @@ public final class PreviewActivity extends Activity {
     private void playNative(int generation,String id){
         android.media.AudioTrack track=null;
         try{
-            int channel=android.media.AudioFormat.CHANNEL_OUT_MONO;
-            int encoding=android.media.AudioFormat.ENCODING_PCM_16BIT;
-            int min=android.media.AudioTrack.getMinBufferSize(24000,channel,encoding);
-            if(min<=0)throw new IllegalStateException();
-            track=new android.media.AudioTrack(android.media.AudioManager.STREAM_MUSIC,24000,channel,encoding,
-                Math.max(min,9600),android.media.AudioTrack.MODE_STREAM);
+            track=PreviewMedia.output();
             track.play();
             boolean initial=true;
             while(soundGeneration==generation){
@@ -242,14 +237,7 @@ public final class PreviewActivity extends Activity {
     }
     private void fitCanvas(){
         // Fit only a single game canvas. Leave document layouts and drawing buffers intact.
-        web.evaluateJavascript("(()=>{const cs=document.querySelectorAll('canvas');if(cs.length!==1)return null;"+
-            "const c=cs[0];if(!c.width||!c.height)return null;"+
-            "if(!window.__qpeoFit){const fit=()=>{let r=c.getBoundingClientRect();"+
-            "if(r.width>innerWidth+1||r.height>innerHeight+1||c.dataset.qpeoFit){"+
-            "const k=Math.min(innerWidth/c.width,innerHeight/c.height);c.dataset.qpeoFit='1';"+
-            "c.style.setProperty('width',c.width*k+'px','important');c.style.setProperty('height',c.height*k+'px','important');"+
-            "c.style.display='block';c.style.margin='auto'}};window.__qpeoFit=fit;addEventListener('resize',fit)}"+
-            "window.__qpeoFit();return [c.width,c.height]})()",raw->{
+        web.evaluateJavascript(PreviewMedia.FIT,raw->{
                 try{org.json.JSONArray dims=new org.json.JSONArray(raw);canvasWidth=dims.getInt(0);canvasHeight=dims.getInt(1);}
                 catch(Exception ignored){}
             });
@@ -275,13 +263,16 @@ public final class PreviewActivity extends Activity {
                     String nextProvider=d.optString("provider");
                     connected=d.optBoolean("connected",true);
                     if(!connected)autoShare.setChecked(false);
+                    if(workspace!=null&&!runtimeId.equals(d.optString("runtime_id"))){
+                        autoShare.setChecked(false);audio.setChecked(false);finish();return;
+                    }
                     boolean first=workspace==null;boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
                     if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
                     boolean soundAvailable=d.optBoolean("native_view")&&(!importMode||liveMode);
                     audio.setVisibility(soundAvailable?View.VISIBLE:View.GONE);
                     if(!soundAvailable)audio.setChecked(false);
                     runtimeId=d.optString("runtime_id");workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
-                    if(first&&(entry==null||d.optBoolean("native_view")||getIntent().getBooleanExtra("render",false))&&d.optBoolean("has_runtime_view")&&!importMode)showRuntimeFrame();else if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
+                    if(first&&PreviewMedia.preferFrame(entry,d.optBoolean("native_view"),getIntent().getBooleanExtra("render",false),d.optBoolean("has_runtime_view"))&&!importMode)showRuntimeFrame();else if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }
