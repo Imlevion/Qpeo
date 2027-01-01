@@ -58,6 +58,11 @@ with tempfile.TemporaryDirectory() as tmp:
         slow=call("runtime_run",engine="native",script="sleep 50",outputs=["slow.txt"])
         assert slow["parallel_slots"]==2
         refused(lambda:call("runtime_run",engine="native",script="true",outputs=["slow.txt"]))
+        # A queued job does not consume a running slot until admitted.
+        deadline=time.monotonic()+5
+        while call("runtime_status")["active_jobs"][0]["phase"]=="queued":
+            assert time.monotonic()<deadline,"Slow job never entered its slot"
+            time.sleep(.01)
         local.resources=lambda:dict(low=True,available=3000,cores=8)
         refused(lambda:call("runtime_run",engine="native",script="true"))
         local.resources=lambda:dict(low=False,available=1800,cores=8)
@@ -365,6 +370,8 @@ godot3-server --path . --script probe.gd
             script="""python3 - <<'PYVIS'
 import os,json,tkinter as tk
 from pathlib import Path
+with open(os.environ["QPEO_AUDIO_FIFO"],"wb") as audio:
+    audio.write(bytes(range(128))*8)
 root=tk.Tk()
 root.geometry("480x480+0+0")
 root.configure(background="#c02020")
@@ -390,6 +397,12 @@ PYVIS
                     time.sleep(.3)
                 raise AssertionError("Expected actual display pixels")
             before=seen()
+            view=local.viewport
+            pcm=native.send("audio_read",workspace=local.workspace,job=view.native_request.__self__.job)
+            assert base64.b64decode(pcm["pcm"])==bytes(range(128))*8
+            measured=call("env_snapshot")
+            assert measured["gpu"]==before["graphics"] and measured["hint"]
+            print("Authenticated native viewport PCM and GL snapshot PASS",flush=True)
             viewer=_runtime_viewer_frame(project,bridge)
             assert viewer["phase"]=="ready" and viewer["live"] and viewer["frame_age_ms"]<=5000,viewer
             pixel=Image.open(io.BytesIO(base64.b64decode(viewer["data"]))).getpixel((300,300))
