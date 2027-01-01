@@ -33,6 +33,7 @@ public final class LiveViewport {
     private static final class Session {
         final String id;final int revision,w,h;final Map<String,byte[]> files;final Map<String,File> assets;
         HandlerThread thread;ImageReader reader;VirtualDisplay display;Presentation presentation;WebView web;
+        volatile int navigation;
         volatile boolean ready=false,closed=false;volatile Frame frame;volatile long captureAt=0,seq=0;
         long lastUse=SystemClock.elapsedRealtime(),stateAt=0,inputUntil=0;boolean exportPending=false;String exportJob="";JSONObject exportResult;File exportDir;String phase="starting",error="";JSONObject state;
         final ArrayDeque<String> logs=new ArrayDeque<>();
@@ -199,10 +200,28 @@ public final class LiveViewport {
                 return new WebResourceResponse(mime,"UTF-8",200,"OK",headers,stream);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !valid(r.getUrl(),s)||!"GET".equals(r.getMethod());}
-            @Override public void onPageStarted(WebView v,String u,Bitmap icon){s.ready=false;s.frame=null;s.state=null;s.phase="loading";}
+            @Override public void onPageStarted(WebView v,String u,Bitmap icon){s.navigation++;s.ready=false;s.frame=null;s.state=null;s.phase="loading";s.captureAt=0;}
             @Override public void onPageFinished(WebView v,String u){
                 if(s.closed||!valid(Uri.parse(u),s)||!s.error.isEmpty())return;
-                v.postVisualStateCallback(SystemClock.uptimeMillis(),new WebView.VisualStateCallback(){@Override public void onComplete(long id){if(!s.closed){s.ready=true;s.phase="running";v.invalidate();refreshState(s);}}});
+                final int navigation=s.navigation;
+                v.postVisualStateCallback(navigation,new WebView.VisualStateCallback(){
+                    @Override public void onComplete(long id){
+                        if(s.closed||navigation!=s.navigation||!s.error.isEmpty())return;
+                        // WebView promises the next draw includes the DOM. The display
+                        // can still have a queued background frame at this point.
+                        Runnable committed=()->{
+                            if(s.closed||navigation!=s.navigation||!s.error.isEmpty())return;
+                            s.phase="running";s.ready=true;
+                            v.invalidate();refreshState(s);
+                        };
+                        if(Build.VERSION.SDK_INT>=29&&v.isHardwareAccelerated()){
+                            v.getViewTreeObserver().registerFrameCommitCallback(committed);
+                        }else{
+                            v.postOnAnimation(()->v.postOnAnimation(committed));
+                        }
+                        v.invalidate();
+                    }
+                });
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){s.error="Page load failed";s.phase="error";s.ready=false;}}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame()){s.error="Project entry unavailable";s.phase="error";s.ready=false;}}
@@ -218,6 +237,7 @@ public final class LiveViewport {
     private static void tick(Session s){if(session!=s||s.closed)return;if(SystemClock.elapsedRealtime()-s.lastUse>LEASE_MS){closeSession(s);return;}if(s.ready){if(Build.VERSION.SDK_INT>=29&&s.web.getContext().getSystemService(PowerManager.class).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE){closeSession(s);return;}refreshState(s);}MAIN.postDelayed(()->tick(s),1000);}
     private static void refreshState(Session s){if(s.web==null||s.closed)return;s.web.evaluateJavascript(OBSERVE,raw->{if(session!=s||s.closed)return;try{Object data=new JSONTokener(raw).nextValue();if(data instanceof String&&((String)data).length()<18000){s.state=new JSONObject((String)data);s.stateAt=SystemClock.elapsedRealtime();}}catch(Exception ignored){}});}
     private static void capture(Session s,ImageReader r){
+        int navigation=s.navigation;
         try(Image im=r.acquireLatestImage()){
             if(im==null||s.closed||!s.ready)return;
             long now=SystemClock.elapsedRealtime();if(now-s.captureAt<450)return;s.captureAt=now;
@@ -226,7 +246,7 @@ public final class LiveViewport {
             try{java.nio.ByteBuffer src=plane.getBuffer(),packed=java.nio.ByteBuffer.allocateDirect(s.w*s.h*4);
                 for(int y=0;y<s.h;y++){java.nio.ByteBuffer row=src.duplicate();row.position(y*plane.getRowStride());row.limit(y*plane.getRowStride()+s.w*4);packed.put(row);}
                 packed.rewind();b.copyPixelsFromBuffer(packed);
-                for(int quality=78;quality>=18;quality-=12){ByteArrayOutputStream out=new ByteArrayOutputStream();crop.compress(Bitmap.CompressFormat.JPEG,quality,out);if(out.size()<=42000){if(session==s&&!s.closed&&s.ready)s.frame=new Frame(++s.seq,now,Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));break;}}
+                for(int quality=78;quality>=18;quality-=12){ByteArrayOutputStream out=new ByteArrayOutputStream();crop.compress(Bitmap.CompressFormat.JPEG,quality,out);if(out.size()<=42000){if(session==s&&!s.closed&&s.ready&&navigation==s.navigation)s.frame=new Frame(++s.seq,now,Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));break;}}
             }finally{if(crop!=null&&crop!=b)crop.recycle();b.recycle();}
         }catch(Exception ignored){}
     }
