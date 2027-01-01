@@ -33,6 +33,15 @@ with tempfile.TemporaryDirectory() as tmp:
             while time.monotonic()<until and not (hub.ready or hub.error):time.sleep(.05)
             if p=="invalid":assert hub.error and not hub.ready and not hub.status("claude")["url"]
             else:assert hub.ready and hub.status(p)["url"].endswith("/mcp"),hub.error
+            if p=="claude":
+                first=hub.child;first.kill();first.wait(timeout=3)
+                until=time.monotonic()+10
+                while time.monotonic()<until and getattr(hub,"last_transport",None)!="ngrok restored":time.sleep(.1)
+                assert hub.ready and hub.child is not first and hub.last_transport=="ngrok restored"
+                hub.http.shutdown()
+                until=time.monotonic()+5
+                while time.monotonic()<until and not hub.http_thread.is_alive():time.sleep(.1)
+                hub.probe_mcp("claude")
         finally:hub.close()
 print("Account helper protocol and local MCP: PASS (simulated relay)")
 

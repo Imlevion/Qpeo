@@ -1,7 +1,7 @@
 name: Native platform development tests (no APK)
 on:
   push:
-    branches: [runtime-next]
+    branches: [runtime-next, fix/native-stress-rc11]
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,6 +57,7 @@ jobs:
           /usr/bin/python3 devtools/test_android_adapter.py
           /usr/bin/python3 devtools/test_visual_feedback.py
           /usr/bin/python3 devtools/test_connection_hub.py
+          PYTHONPATH=devtools /usr/bin/python3 -c "import test_account_relay"
   studio-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 8

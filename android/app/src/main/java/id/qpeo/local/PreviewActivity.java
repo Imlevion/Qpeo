@@ -85,7 +85,7 @@ public final class PreviewActivity extends Activity {
         StudioStyle.action(runtimeFrame,StudioStyle.INK);
         modes.addView(runtimeFrame,spaced(0,-2,1,0,0,6,0));
         floating=button("Float ↗",this::floatViewport);StudioStyle.action(floating,StudioStyle.MINT);
-        floating.setVisibility(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
+        floating.setVisibility(View.VISIBLE);
         modes.addView(floating,spaced(0,-2,1,6,0,0,0));
         topControls.addView(modes,spaced(-1,-2,0,12,10,12,0));
         status=new TextView(this);status.setTextColor(INK);status.setTextSize(13);status.setPadding(dp(16),dp(5),dp(16),dp(10));status.setText("Opening the selected workspace…");topControls.addView(status);
@@ -180,7 +180,7 @@ public final class PreviewActivity extends Activity {
     private void updateButtons(){
         share.setEnabled(connected&&workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
         if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
-        if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&liveMode&&freshLive&&!busy);
+        if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&(!liveMode||freshLive)&&!busy);
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
         if(autoShare!=null)autoShare.setVisibility(runtimeMode||importMode?View.GONE:View.VISIBLE);
         if(autoShare!=null)autoShare.setEnabled(connected&&workspace!=null&&!importMode&&entry!=null);
@@ -229,7 +229,17 @@ public final class PreviewActivity extends Activity {
     @Override protected void onPause(){autoShare.setChecked(false);super.onPause();}
     @Override protected void onStop(){lifecycle.stop();stopped=true;ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onStop();}
     private void floatViewport(){
-        if(!runtimeMode||!liveMode||!freshLive||workspace==null)return;
+        if(!runtimeMode||workspace==null)return;
+        if(!liveMode){
+            try{
+                if(!android.provider.Settings.canDrawOverlays(this)){
+                    status.setText("Allow floating windows, then tap Float again.");
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
+                }else RenderOverlay.open(getApplicationContext(),workspace);
+            }catch(RuntimeException ex){status.setText("Overlay unavailable. Check floating window access.");}
+            return;
+        }
+        if(!freshLive)return;
         autoShare.setChecked(false);
         try{
             int width=imported==null?16:imported.getWidth(),height=imported==null?9:imported.getHeight();
@@ -245,7 +255,7 @@ public final class PreviewActivity extends Activity {
         super.onPictureInPictureModeChanged(pip,configuration);
         int visible=pip?View.GONE:View.VISIBLE;
         topScroll.setVisibility(visible);bottomScroll.setVisibility(visible);runtimeFrame.setVisibility(visible);
-        floating.setVisibility(!pip&&getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)?View.VISIBLE:View.GONE);
+        floating.setVisibility(!pip?View.VISIBLE:View.GONE);
         status.setVisibility(visible);autoShare.setVisibility(visible);autoShare.setChecked(false);
         // onPause does not stop observation. onStart/onStop own visibility,
         // including split-screen, PiP, screen-off and return.

@@ -79,6 +79,25 @@ def graphics_probe(env,profile="software"):
         result["hardware_accelerated"]=False if re.search(r"llvmpipe|softpipe|swrast|software",result["renderer"],re.I) else None
     return result
 
+def probe_environment(packages):
+    import importlib.util
+    env=dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"])
+    def probe(cmd):
+        try:
+            return subprocess.run(cmd,env=env,timeout=12,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+        except (OSError,subprocess.TimeoutExpired):return ""
+    modules=("numpy","PIL","cv2","scipy")
+    found=probe(["python3","-c","import importlib.util as u,json;print(json.dumps({m:bool(u.find_spec(m)) for m in "+repr(modules)+"}))"])
+    blender=probe(["blender","-b","-t","1","--factory-startup","--disable-autoexec","--python-expr",
+        "import bpy,_cycles;print('QPEO_VERSION',bpy.app.version_string);print('QPEO_OIDN',getattr(_cycles,'with_openimagedenoise',None))"])
+    oidn=re.search(r"QPEO_OIDN (True|False)",blender)
+    version=re.search(r"QPEO_VERSION (.*)",blender)
+    ff=probe(["ffmpeg","-version"]).split()
+    return dict(arch=platform.machine(),cores=os.cpu_count(),python=json.loads(found) if found else None,
+        blender=version[1] if version else None,oidn_native=oidn[1]=="True" if oidn else None,
+        ffmpeg=ff[2] if len(ff)>2 else None,apt="apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select needed packages, use /usr/bin/python3)",
+        denoise="Use native OIDN when supported. If unknown test Cycles first. Only if unavailable use indirect clamp, area lights, Despeckle + Glare or FFmpeg hqdn3d/nlmeans.")
+
 class Session:
     def __init__(self,root,packages):
         self.packages=packages;self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
@@ -128,6 +147,33 @@ class Session:
                     if len(out.getvalue())<=42000:return base64.b64encode(out.getvalue()).decode()
         except (ImportError,OSError,ValueError):pass
         return None
+    def metrics(self):
+        now=time.monotonic()
+        if now-self.sample_at>=1 and self.proc.poll() is None:
+            rss=ticks=0
+            try:
+                # Sum the session, including children of shell pipelines.
+                for path in Path("/proc").glob("[0-9]*/stat"):
+                    try:
+                        row=path.read_text().rsplit(")",1)[1].split()
+                        if int(row[3])!=self.proc.pid:continue
+                        rss+=int(row[21])*os.sysconf("SC_PAGE_SIZE")
+                        ticks+=sum(map(int,row[11:15]))
+                    except (OSError,ValueError,IndexError,UnicodeError):continue
+                if rss:
+                    self.peak=max(self.peak,rss)
+                    self.cpu=round(max(0,ticks-self.ticks)*100/os.sysconf("SC_CLK_TCK")/(now-self.sample_at),1)
+                    self.ticks=ticks
+            except (OSError,ValueError):pass
+            self.sample_at=now
+        tail=self.log_tail()
+        frames=re.findall(r"(?:Fra:|[Ff]rame[ =:]+)\s*(\d+)(?:\s*/\s*(\d+))?",tail)
+        if frames:
+            n,total=frames[-1]
+            self.progress=n+("/"+total if total else "")
+        return dict(raw_duration_s=round(now-self.started,2),timeout_s=self.timeout,
+                    frame_progress=self.progress,peak_rss_bytes=self.peak or None,cpu_pct=self.cpu,
+                    log_bytes=os.fstat(self.log.fileno()).st_size if self.log else 0)
     def log_tail(self):
         if not self.log:return ""
         fd=self.log.fileno()
@@ -135,7 +181,7 @@ class Session:
     def start(self,script,seconds,visual=False,width=720,height=480):
         if self.proc is not None or any(not r["done"] for r in self.files.values()):raise ValueError("Session not ready")
         if not isinstance(script,str) or not script.strip() or len(script.encode())>48000 or "\x00" in script:raise ValueError("Invalid script")
-        if type(seconds) is not int or not 10<=seconds<=900:raise ValueError("Invalid duration")
+        if type(seconds) is not int or not (10<=seconds<=(900 if visual else 86400) or (not visual and seconds==0)):raise ValueError("Invalid duration")
         env=self.env()
         if visual:
             if not all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")):raise ValueError("Xvfb, ffmpeg and xdotool required")
@@ -183,8 +229,13 @@ class Session:
 
             self.start_capture(env)
         self.log=(self.root/"run.log").open("w+b")
-        self.proc=subprocess.Popen(["bash","-c",script],cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
-        self.deadline=time.monotonic()+seconds
+        env["PYTHONUNBUFFERED"]="1"
+        cmd=["bash","-c",script]
+        if shutil.which("stdbuf"):cmd=["stdbuf","-oL","-eL"]+cmd
+        self.started=self.sample_at=time.monotonic()
+        self.timeout=seconds;self.peak=self.ticks=0;self.cpu=self.progress=self.reason=None
+        self.proc=subprocess.Popen(cmd,cwd=self.project,env=env,stdout=self.log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
+        self.deadline=self.started+seconds if seconds else 0
     def start_capture(self,env):
         # A single continuous, bounded 5 fps capture process; observe never spawns a screenshot process.
         self.frame_width=480;self.frame_height=round(self.height*480/self.width/2)*2
@@ -253,15 +304,25 @@ class Session:
         return {"accepted":True}
 
 class Runner:
-    def __init__(self,root):self.root=Path(root).resolve();self.root.mkdir(mode=0o700,parents=True,exist_ok=True);self.packages=self.root/"packages";self.packages.mkdir(mode=0o700,exist_ok=True);(self.packages/"bin").mkdir(mode=0o700,exist_ok=True);self.lock=threading.RLock();self.sessions={}
+    def __init__(self,root):self.root=Path(root).resolve();self.root.mkdir(mode=0o700,parents=True,exist_ok=True);self.packages=self.root/"packages";self.packages.mkdir(mode=0o700,exist_ok=True);(self.packages/"bin").mkdir(mode=0o700,exist_ok=True);self.lock=threading.RLock();self.sessions={};self.probe_lock=threading.Lock();self.cache=None
     def sweep(self):
         with self.lock:
             now=time.monotonic()
             for k,s in list(self.sessions.items()):
-                if (s.deadline and now>s.deadline+30 and s.result is None) or now-s.last>300:
+                if s.proc and s.proc.poll() is None and not s.display:
+                    if not s.deadline or now<=s.deadline:continue
+                    s.reason="timeout";kill(s.proc);s.last=now
+                if now-s.last>300:
                     s.close();del self.sessions[k]
     def call(self,a):
         op=a.get("op")
+        if op=="env_snapshot":
+            with self.probe_lock:
+                paths=[Path("/var/lib/dpkg/status"),self.packages/"bin",*self.packages.glob("venv/lib/python*/site-packages"),*Path("/usr/local/lib").glob("python*/dist-packages"),*Path("/usr/local/lib").glob("python*/site-packages")]
+                key=[(str(p),p.stat().st_mtime_ns) for p in paths if p.exists()]
+                if not self.cache or self.cache[0]!=key or time.monotonic()-self.cache[1]>300:
+                    self.cache=(key,time.monotonic(),probe_environment(self.packages))
+                return dict(self.cache[2],disk_free_bytes=shutil.disk_usage(self.root).free)
         with self.lock:
             if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","godot3","godot3-server","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True,"persistent_package_directory":True,"python_venv":(self.packages/"venv/bin/python").is_file()}
             if op=="packages":
@@ -317,7 +378,12 @@ class Runner:
                     if not isinstance(frame,str) or not frame.startswith("renders/") or not re.search(r"\.(png|jpe?g|webp)$",frame,re.I):raise ValueError("Invalid render path")
                     s.frame_name=validate_path(frame.removeprefix("renders/"))
                 s.start(a.get("script"),a.get("seconds"),op=="visual_open",a.get("width",720),a.get("height",480));return {"pending":True}
-            if op=="cancel":s.terminate();return {"ok":True}
+            if op=="cancel":
+                s.reason="cancelled";kill(s.proc);kill(s.display);kill(s.capture)
+                return {"ok":True}
+            if op=="render_peek":
+                frame=s.render_frame()
+                return {"frame":frame}
             if op=="log":
                 offset=a.get("offset")
                 if not s.result or not s.log or type(offset)!=int or not 0<=offset<s.result["log_bytes"]:raise ValueError("Invalid log cursor")
@@ -326,10 +392,12 @@ class Runner:
             if op=="poll":
                 if not s.proc:raise ValueError("Not started")
                 if s.proc.poll() is None:
-                    if time.monotonic()>s.deadline:kill(s.proc)
-                    else:return {"pending":True}
+                    if s.deadline and time.monotonic()>s.deadline:s.reason="timeout";kill(s.proc)
+                    else:return {"pending":True,**s.metrics(),"tail":s.log_tail()[-480:]}
                 if s.result is None:
-                    rc=s.proc.returncode;s.result={"log_bytes":os.fstat(s.log.fileno()).st_size if s.log else 0,"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
+                    rc=s.proc.returncode
+                    reason=s.reason or ("SIGKILL_unknown" if rc==-9 else "signal_"+str(-rc) if rc<0 else None)
+                    s.result={**s.metrics(),"kill_reason":reason,"exit_code":rc,"output":s.log_tail(),"artifacts":s.result_files(s.outputs_expected) if rc==0 else []}
                     frame=s.render_frame() if rc==0 else None
                     if frame:s.result["frame"]=frame
                 return s.result

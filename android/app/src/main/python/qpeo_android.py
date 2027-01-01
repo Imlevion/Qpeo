@@ -240,6 +240,7 @@ def make_panel(runtime):
                 return result["status"],result["headers"],result["body"]
             self.hub=Hub(runtime,probe=probe if _context is not None else None);self.prefs=preferences();self.selected_provider=self.prefs["provider"]
             if _context is not None:
+                self.hub.event_path=runtime.BASE/"transport.log"
                 self.hub.credential=credential
                 from java import jclass
                 device_class=jclass("id.qpeo.local.Device")
@@ -430,7 +431,7 @@ def make_panel(runtime):
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             if _context is not None:self.project.runtime_bridge.local.resources=device
             self.project.compact_mobile=True
-            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Stay in this workspace. For visual work inspect actual frames via preview, blender_preview or runtime_poll. If blocked, report the missing permission or tool. Do not switch to another sandbox or replace the requested renderer."
+            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Stay in this workspace. Batch probes in env_snapshot. Batch file writes and checks. Prefer native for creative, 3D, VFX and video. Use web only on request or when native is truly unavailable. For visual work inspect actual frames via preview, blender_preview or runtime_poll. If blocked, report the missing permission or tool. Do not switch to another sandbox or replace the requested renderer."
             project=self.project
             project.visual_request=None
             def notify(kind):
@@ -833,7 +834,7 @@ def visual_state(expected=None):
         p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
         entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame)),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame or (p.runtime_bridge.local.native_enabled and p.runtime_bridge.local.pending()))),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")
@@ -881,6 +882,29 @@ def diagnostics():
               "pending_source_edits":len(d.get("changes",[])),"pending_outputs":sum(not a.get("saved") for a in d.get("artifacts",[])),
               "pending_folder_recoveries":len(d.get("folder_recoveries",[])),"notice_present":bool(d.get("notice"))}
         return "Qpeo safe diagnostics\n"+"\n".join(f"{k}: {v}" for k,v in rows.items())
+
+def render_hud(expected,selected="",advance=False):
+    """Read-only Android overlay. No MCP frame delivery and no source execution."""
+    with _panel.lock,_panel.hub.lock:
+        p=_visual_project(expected,local_only=True)
+        bridge=p.runtime_bridge
+    local=bridge.local
+    with local.lock:
+        if bridge.active is not local or not local.enabled:raise RuntimeError("Project stopped")
+        jobs=[k for k,j in local.jobs.items() if j.get("frame") or (local.native_enabled and j.get("engine")=="native" and j["status"]=="pending")]
+        if not jobs:raise RuntimeError("No renders")
+        if selected not in jobs:selected=next((k for k in jobs if local.jobs[k]["status"]=="pending"),jobs[-1])
+        elif advance:selected=jobs[(jobs.index(selected)+1)%len(jobs)]
+        job=local.jobs[selected];m=job.get("metrics",{})
+        info={"job":selected,"state":job.get("phase") if job["status"]=="pending" else job["status"],
+              "elapsed":int(m.get("raw_duration_s",0)),"progress":m.get("frame_progress",""),"count":len(jobs)}
+        if job.get("frame"):info["frame"]=job["frame"]["content"][1]["data"]
+    if info["state"]=="running":
+        try:info["frame"]=local.native.send("render_peek",workspace=local.workspace,job=selected).get("frame")
+        except ValueError:pass
+    with _panel.lock,_panel.hub.lock:
+        if _visual_project(expected,local_only=True) is not p or not local.enabled:raise RuntimeError("Workspace changed")
+    return json.dumps(info)
 
 def visual_runtime_frame(expected):
     """Local viewer observes the same session without consuming AI's native frames.

@@ -138,7 +138,7 @@ class ExternalRuntime:
                 if type(reply.get("exit_code")) is not int:raise ValueError("Invalid runtime completion.")
                 with self.lock:
                     self.last_run_revision=revision;self.last_render_job=jid;self.frame=None
-                result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"truncated":bool(reply.get("truncated")),"source_revision":revision,"runtime":"external"},reply["exit_code"]!=0)
+                result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"truncated":bool(reply.get("truncated")),"source_revision":revision,"runtime":"external"},False)
             else:
                 path,revision,render_job=payload
                 remote_path="renders/"+render_job+"/"+path.removeprefix("renders/")

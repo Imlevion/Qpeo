@@ -71,4 +71,7 @@ def page(project,meta,jid,args):
     while out and len(json.dumps(json.dumps(out,ensure_ascii=False),ensure_ascii=False).encode())>15500:
         out=out[:len(out)*3//4] if explicit else out[len(out)//4:]
     if explicit:data["next_offset"]=offset+len(out) if offset+len(out)<total else None
+    if "log_bytes" in data:
+        data["output_bytes"]=len(out.encode())
+        data["output_tokens_est"]=(data["output_bytes"]+3)//4
     return dict(data,output=out)

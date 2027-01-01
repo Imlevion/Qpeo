@@ -160,7 +160,55 @@ class Hub:
             self.terminate_child()
             with self.lock:self.origin=None;self.public_host=None
         if not self.stop_event.is_set():raise RuntimeError("MCP publik belum bisa dijangkau: "+last+". Coba jaringan lain atau siapkan koneksi lagi.")
-    def connect_account(self,root):
+    def event(self,reason):
+        self.last_transport=reason
+        if not hasattr(self,"event_path"):return
+        try:
+            path=self.event_path
+            if path.exists() and path.stat().st_size>32768:path.replace(path.with_suffix(".previous"))
+            with path.open("a") as f:f.write(str(int(time.time()))+" "+reason+"\n")
+        except OSError:pass
+    def monitor(self,root):
+        failures=0;next_check=time.monotonic()+90
+        while not self.stop_event.wait(.5):
+            # Restart a dead listener on its original socket and keep the same grant.
+            with self.lock:
+                for server in (self,self.backend,self.idle):
+                    if not server:continue
+                    attr="http_thread" if server is self else "thread"
+                    if not getattr(server,attr).is_alive():
+                        self.event("MCP listener stopped, restarting")
+                        t=threading.Thread(target=server.http.serve_forever,kwargs={"poll_interval":.2},daemon=True)
+                        setattr(server,attr,t);t.start()
+            if self.transport!="ngrok":
+                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel disconnected. Reconnect in Settings.")
+                continue
+            if self.child and self.child.poll() is None:
+                if time.monotonic()<next_check:continue
+                try:
+                    code,_,_=self.probe(self.resource(self.target),"GET",None,None)
+                    if code!=401:raise RuntimeError("MCP auth probe")
+                    failures=0
+                except Exception as ex:
+                    failures+=1;self.event("ngrok health failure "+type(ex).__name__)
+                next_check=time.monotonic()+(15 if failures else 90)
+                if failures<3:continue
+            original=self.public_host
+            self.event("ngrok disconnected")
+            for pause in (1,3,8,15):
+                self.terminate_child()
+                if self.stop_event.wait(pause):return
+                if self.project and self.project.deadline<=time.monotonic():return
+                try:
+                    self.connect_account(root,original)
+                    if self.stop_event.is_set():return
+                    failures=0;next_check=time.monotonic()+90
+                    self.event("ngrok restored");break
+                except Exception as ex:
+                    self.event("ngrok retry "+type(ex).__name__)
+                    if isinstance(ex,PermissionError):raise
+            else:raise RuntimeError("ngrok reconnect failed. Check network and reconnect. Poll previous job IDs.")
+    def connect_account(self,root,expected_host=None):
         import selectors
         token=self.credential()
         if not token:raise RuntimeError("Sign in to ngrok in Settings first.")
@@ -181,6 +229,7 @@ class Hub:
                 if not re.fullmatch(r"[a-z0-9-]+\.ngrok(?:-free)?\.(?:dev|app|io)",host):
                     code=host if re.fullmatch("ERR_NGROK_[0-9]+",host) else ""
                     raise RuntimeError("ngrok unavailable. Check your authtoken and active endpoints. "+code)
+                if expected_host and host!=expected_host:raise PermissionError("ngrok address changed. Reconnect in Settings.")
                 with self.lock:self.public_host=host;self.origin="https://"+host
                 self.progress="Checking public MCP…"
                 for attempt in range(2):
@@ -188,7 +237,8 @@ class Hub:
                     try:
                         self.probe_mcp(self.target)
                         with self.lock:
-                            self.restore_oauth();self.ready=True;self.progress="Public MCP verified";self.probe_token=secrets.token_urlsafe(32)
+                            if not expected_host:self.restore_oauth()
+                            self.ready=True;self.progress="Public MCP verified";self.probe_token=secrets.token_urlsafe(32)
                         return
                     except Exception as ex:
                         if attempt:raise RuntimeError("MCP check failed. "+(str(ex)[:100] if isinstance(ex,RuntimeError) else type(ex).__name__)) from None
@@ -203,9 +253,10 @@ class Hub:
                 with self.lock:self.origin=f"http://127.0.0.1:{self.http.server_port}";self.ready=True;self.progress="MCP lokal siap"
             elif hasattr(self,"credential"):self.connect_account(root)
             else:self.connect_public(root,self.runtime.tunnel_binary(False))
-            while not self.stop_event.wait(.25):
-                if self.child and self.child.poll() is not None:raise RuntimeError("Tunnel disconnected. Reconnect in Settings.")
-        except Exception as ex:self.error=str(ex)[:180]
+            self.monitor(root)
+        except Exception as ex:
+            self.event("MCP stopped "+type(ex).__name__)
+            self.error=str(ex)[:180]
         finally:
             with self.lock:
                 self.ready=False;self.origin=None;self.public_host=None
@@ -492,7 +543,7 @@ class Hub:
                             if len(values)>1:raise ValueError("Duplicate header")
                             if values:forwarded[name]=values[0]
                         if b is not None:forwarded["Content-Type"]="application/json"
-                        c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=12)
+                        c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=32)
                         try:
                             c.request(self.command,"/mcp",body=b,headers=forwarded)
                             r=c.getresponse();data=r.read(262145)
@@ -511,6 +562,9 @@ class Hub:
                                 hub.diagnostics[p]="MCP POST: HTTP "+str(r.status)+reason
                                 if r.status in (200,202):hub.checked.add(p)
                             self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
+                        except (OSError,http.client.HTTPException) as ex:
+                            hub.event("MCP forwarding "+type(ex).__name__)
+                            self.reply(504 if isinstance(ex,TimeoutError) else 502,{"error":"MCP backend "+type(ex).__name__+". Inspect runtime_status before retrying a job."})
                         finally:c.close()
                         return
                     if self.command=="GET":

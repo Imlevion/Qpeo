@@ -12,19 +12,21 @@ class LocalRuntime(ExternalRuntime):
         super().__init__(project,request,configured,secret_guard)
         self.assets=assets;self.vault=vault;self.native=native;self.native_enabled=False
         self.journal=Path(journal) if journal else None
-        self.recovery=None;self.recoveries={};self.resources=None
+        self.recovery=None;self.recoveries={};self.resources=None;self.receipts={}
+        self.changed=threading.Condition(self.lock)
         if self.journal and self.journal.exists():
-            if self.journal.is_symlink() or self.journal.stat().st_size>512*1024:raise ValueError("Invalid runtime job journal.")
+            if self.journal.is_symlink() or self.journal.stat().st_size>2*1024*1024:raise ValueError("Invalid runtime job journal.")
             saved=json.loads(self.journal.read_text())
-            for row in [saved]+saved.get("other_pending",[]):
+            for row in saved.get("receipts",[])+saved.get("other_pending",[])+[saved]:
                 if not re.fullmatch("[0-9a-f]{32}",row["workspace"]) or row["workspace"]!=saved["workspace"] or not re.fullmatch("[0-9a-f]{16}",row["job"]):raise ValueError("Invalid native job ID.")
                 self.workspace=row["workspace"]
                 if row.get("state")=="pending":
                     if not isinstance(row.get("outputs"),list) or any(not valid_name(n) for n in row["outputs"]):raise ValueError("Invalid native recovery outputs.")
-                    self.recoveries[row["job"]]={k:v for k,v in row.items() if k!="other_pending"}
+                    self.recoveries[row["job"]]={k:v for k,v in row.items() if k not in ("other_pending","receipts")}
                 elif row.get("state") in ("done","cancelled","error"):
                     self.current=row["job"]
-                    self.jobs[self.current]={"status":row["state"],"cancel":threading.Event(),"result":row["result"]}
+                    self.receipts[self.current]={k:v for k,v in row.items() if k not in ("other_pending","receipts")}
+                    self.jobs[self.current]={"outputs":[r["path"].removeprefix("artifacts/") for r in json.loads(row["result"]["content"][0]["text"]).get("artifacts",[])],"status":row["state"],"cancel":threading.Event(),"result":row["result"]}
             self.recovery=next(iter(self.recoveries.values()),None)
         self.records=dict(self.recoveries)
         # Drop orphan logs left by expired job history when reopening a draft.
@@ -48,13 +50,14 @@ class LocalRuntime(ExternalRuntime):
             old=next((k for k,j in self.jobs.items() if j["status"]!="pending"),None)
             if old is None:raise ValueError("Job history full")
             self.jobs.pop(old)
+            self.receipts.pop(old,None)
             path_for(self.project,old).unlink(missing_ok=True)
     def status(self):
         with self.lock:
             base=super().status()
             running=self.pending()
             if running:base.update(state="pending",job=next(iter(running)))
-            base.update(active_jobs=[{"job":k,"engine":j["engine"]} for k,j in running.items()],max_parallel=self.capacity())
+            base.update(recent_jobs=list(self.receipts)[-5:],active_jobs=[{"job":k,"engine":j["engine"]} for k,j in running.items()],max_parallel=self.capacity())
         return {**base,"mode":"local","engines":["python","javascript"]+(["native"] if self.native_enabled else []),"cloud_compute":False,"viewport_adapters":(["webview"] if self.viewport.web_request else [])+(["native"] if self.native_enabled else []),"viewport_on_demand":True,"artifact_exchange":self.vault is not None,"native_configured":bool(self.native and self.native.config()),"native_enabled":self.native_enabled,"recoverable_native_job":self.recovery["job"] if self.recovery else None}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
@@ -63,12 +66,18 @@ class LocalRuntime(ExternalRuntime):
         if not self.journal:return
         with self.lock:
             rows=dict(self.records);rows.pop(row["job"],None)
-            atomic_json(self.journal,{**row,"other_pending":list(rows.values())})
+            if row["state"]!="pending":
+                self.receipts[row["job"]]=row
+                while len(self.receipts)+len(rows)>MAX_JOBS:self.receipts.pop(next(iter(self.receipts)))
+            else:
+                while len(self.receipts)+len(rows)>=MAX_JOBS:self.receipts.pop(next(iter(self.receipts)))
+            atomic_json(self.journal,{**row,"other_pending":list(rows.values()),
+                "receipts":[v for k,v in self.receipts.items() if k!=row["job"]]})
             if row["state"]=="pending":rows[row["job"]]=row
             self.records=rows
     def _pending_native(self,jid,revision,seconds,frame,outputs):
         row={"workspace":self.workspace,"job":jid,"state":"pending","revision":revision,
-             "deadline":time.time()+seconds+20,"frame":frame,"outputs":outputs}
+             "deadline":time.time()+seconds+20 if seconds else 0,"frame":frame,"outputs":outputs}
         self._journal(row)
     def recover_native(self):
         # Explicit owner native enable is required. Never replay the old script.
@@ -92,14 +101,14 @@ class LocalRuntime(ExternalRuntime):
         try:self.request({"op":"close","workspace":self.workspace})
         except Exception:pass
     def parse_run(self,args):
-        if set(args)-{"script","seconds","engine","packages","frame_path","assets","outputs"}:raise ValueError("Invalid local runtime arguments.")
+        if set(args)-{"script","seconds","engine","packages","frame_path","assets","outputs","depends_on","workload","frame_total"}:raise ValueError("Invalid local runtime arguments.")
         script=args.get("script")
         if not isinstance(script,str) or not script.strip() or "\x00" in script or len(script.encode())>MAX_SCRIPT:raise ValueError("Invalid script.")
         engine=args.get("engine","python")
         if engine not in ("python","javascript","native"):raise ValueError("Unknown runtime engine.")
         if engine=="native" and not self.native_enabled:raise ValueError("Owner must explicitly enable trusted local companion.")
         seconds=args.get("seconds",120)
-        if type(seconds) is not int or not 10<=seconds<=(900 if engine=="native" else 300):raise ValueError("Duration exceeds adapter limits: 10–300 seconds WASM/JS; 10–900 seconds native.")
+        if type(seconds) is not int or not (10<=seconds<=(86400 if engine=="native" else 300) or (engine=="native" and seconds==0)):raise ValueError("Duration exceeds adapter limits: 10–300 seconds WASM/JS; 10–86400 native or 0 until cancelled.")
         packages=args.get("packages",[])
         if not isinstance(packages,list) or len(packages)>12 or any(not isinstance(p,str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}",p) for p in packages):raise ValueError("Use supported Pyodide package names.")
         if engine!="python" and packages:raise ValueError("Python packages require engine python.")
@@ -114,6 +123,24 @@ class LocalRuntime(ExternalRuntime):
         return script,seconds,engine,packages,frame,assets,outputs
     def operation(self,name,args):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
+        if name=="env_snapshot":
+            if args:raise ValueError("env_snapshot takes no arguments")
+            if not self.enabled or not self.native_enabled:raise ValueError("Enable native Linux for this project first.")
+            info=self.native.send("env_snapshot")
+            if self.resources:
+                d=self.resources()
+                info["device"]={k:d[k] for k in ("available","total","free","low","thermal_status","cores") if k in d}
+            return self._text(info)
+        if name=="runtime_poll":
+            args=dict(args);wait=args.pop("wait_ms",0)
+            if type(wait)!=int or not 0<=wait<=8000:raise ValueError("wait_ms must be 0..8000")
+            with self.changed:
+                job=self.jobs.get(args.get("job")) if isinstance(args.get("job"),str) else None
+                if job and self.enabled and set(args)=={"job"} and job["status"]=="pending":
+                    self.changed.wait_for(lambda:job["status"]!="pending" or not self.enabled,wait/1000)
+                    if job["status"]=="pending" and self.enabled:
+                        return self._text(dict(job=args["job"],status="pending",phase=job.get("phase","running"),**job.get("metrics",{})))
+                return super().operation(name,args)
         if name=="runtime_capabilities":
             if args:raise ValueError("runtime_capabilities takes no arguments.")
             native_caps={"id":"native-linux","engine":"native","available":False,"trusted_execution":True}
@@ -133,11 +160,11 @@ class LocalRuntime(ExternalRuntime):
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"webview","engine":"webview","available":bool(self.viewport.web_request),"interactive":True,"libraries":["Three.js r178"],"artifact_input":True,"artifact_output":bool(self.vault)},native_caps],
-                "routing":{"selection":"Choose explicitly from authorized available adapters before running code. Never translate or retry a script on another engine silently.",
+                "routing":{"selection":"Prefer authorized native for creative, 3D, VFX and video. Use web only on request or if native is unavailable. Never translate or retry a script on another engine silently.",
                             "source_only":{"engine":None,"viewport":False,"examples":["source editing","configuration","documentation"]},
                             "python_wasm":{"engine":"python","viewport":False,"examples":["tabular analysis","numerical computation","static plots","supported Python packages"],"ready":bool(self.enabled and self.configured())},
                             "javascript":{"engine":"javascript","viewport":False,"examples":["data transformations","JavaScript checks"],"ready":bool(self.enabled and self.configured())},
-                            "interactive_web":{"engine":"webview","viewport":True,"examples":["web applications","document visualization","canvas","video or interactive 3D"],"ready":bool(self.enabled and self.viewport.web_request)},
+                            "interactive_web":{"engine":"webview","viewport":True,"examples":["web applications","document visualization","canvas"],"ready":bool(self.enabled and self.viewport.web_request)},
                             "native_cli":{"engine":"native","viewport":False,"examples":["Linux CLI libraries","document conversion","media processing","headless Blender or Godot","native Python"],"ready":bool(native_caps["available"])},
                             "native_visual":{"engine":"native","viewport":True,"examples":["desktop application UI","3D editor inspection","engine preview","native GUI testing"],"ready":bool(native_caps["available"] and native_caps.get("display"))},
                             "if_unavailable":"Report the blocker and wait for approval before changing workspace or engine. No external sandbox or HTML fallback."},
@@ -193,24 +220,65 @@ class LocalRuntime(ExternalRuntime):
             if not self.enabled:raise ValueError("Enable local runtime for this project in Qpeo.")
             script,seconds,engine,packages,frame,assets,outputs=self.parse_run(args)
             active=self.pending()
-            if len(active)>=self.capacity():raise ValueError("Local capacity reached. Check runtime_status and poll an active job.")
-            if engine!="native" and any(j["engine"]!="native" for j in active.values()):raise ValueError("Python and JS share one worker. Use an authorized independent Linux job or wait.")
+            dep=args.get("depends_on")
+            if dep is not None and (not isinstance(dep,str) or dep not in self.jobs):raise ValueError("Unknown dependency")
+            workload=args.get("workload","auto")
+            if workload not in ("auto","heavy","light"):raise ValueError("Invalid workload")
+            total=args.get("frame_total")
+            if total is not None and (type(total)!=int or not 1<=total<=1000000):raise ValueError("Invalid frame_total")
+            heavy=workload=="heavy" or (workload=="auto" and engine=="native" and bool(re.search(r"\b(blender|cycles|bpy|ffmpeg)\b",script,re.I)))
+            if not dep and not heavy and len([j for j in active.values() if j.get("phase")!="queued"])>=self.capacity():raise ValueError("Local capacity reached. Check runtime_status and poll an active job.")
+            if not dep and engine!="native" and any(j["engine"]!="native" for j in active.values()):raise ValueError("Python and JS share one worker. Use an authorized independent Linux job or wait.")
             if any(set(outputs).intersection(j["outputs"]) for j in [*active.values(),*self.recoveries.values()]) or (self.viewport.export_job and set(outputs).intersection(self.viewport.export_job[1])):
                 raise ValueError("Output reserved by another job.")
             files,digest,revision=self.snapshot()
             if set(assets)&{f["path"] for f in files}:raise ValueError("Asset conflicts with staged source.")
+            parent=self.jobs.get(dep)
+            if parent and engine=="native":
+                for n in parent.get("outputs",[]):
+                    path="artifacts/"+n
+                    if path not in assets:assets=[*assets,path]
+                if len(assets)>128:raise ValueError("Dependency asset limit")
             self.reserve()
             jid=secrets.token_hex(8);job={"status":"pending","engine":engine,"outputs":outputs,"cancel":threading.Event(),"result":None}
+            job.update(phase="queued",heavy=heavy,parent=parent,frame_total=total,frame_path=frame,revision=revision,metrics={"timeout_s":seconds})
             if engine=="native":
                 if self.recovery:raise ValueError("Enable Linux to inspect the recoverable native job before starting another.")
                 self._pending_native(jid,revision,seconds,frame,outputs)
             self.jobs[jid]=job;self.current=jid
             threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
             return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll","parallel_slots":max(0,self.capacity()-len(self.pending()))})
+    def _admit(self,job):
+        parent=job.pop("parent",None)
+        with self.changed:
+            while True:
+                if job["cancel"].is_set() or not self.enabled:raise ValueError("Cancelled")
+                if parent and parent["status"]=="pending":
+                    self.changed.wait(.5);continue
+                if parent:
+                    result=json.loads(parent["result"]["content"][0]["text"])
+                    if result.get("exit_code")!=0 or result.get("status")!="done":
+                        raise ValueError("Dependency failed, command not started")
+                running=[j for j in self.pending().values() if j.get("phase")!="queued"]
+                blocked=len(running)>=self.capacity()
+                if job["engine"]!="native":blocked|=any(j["engine"]!="native" for j in running)
+                if job["heavy"]:
+                    blocked|=any(j.get("heavy",True) for j in running)
+                    if self.resources:
+                        d=self.resources()
+                        blocked|=d["low"] or d["available"]<768 or (d.get("thermal_status") or 0)>=4
+                if not blocked:
+                    job["phase"]="running";return
+                self.changed.wait(1)
     def _worker(self,jid,job,name,payload):
+        try:self._execute(jid,job,name,payload)
+        finally:
+            with self.changed:self.changed.notify_all()
+    def _execute(self,jid,job,name,payload):
         cancel=job["cancel"];result=None;asset_temp=None;release=False;committed=False;request=self.request
         native_job=name=="native_recover" or (name=="runtime_run" and payload[4]=="native")
         try:
+            if name=="runtime_run":self._admit(job)
             if cancel.is_set():raise ValueError("Cancelled")
             if name in ("runtime_run","native_recover"):
                 if name=="native_recover":
@@ -220,7 +288,7 @@ class LocalRuntime(ExternalRuntime):
                     # job produces an explicit error and is not re-executed.
                     release=True
                     reply=request({"op":"poll","workspace":self.workspace,"job":jid})
-                    deadline=time.monotonic()+max(10,payload["deadline"]-time.time())
+                    deadline=float("inf")
                 else:
                     files,revision,script,seconds,engine,packages,frame_path,assets,outputs=payload
                     if engine=="native":request=self.native.request
@@ -231,12 +299,27 @@ class LocalRuntime(ExternalRuntime):
                     reply=request({"op":"start","workspace":self.workspace,"job":jid,"files":files,"script":script,"engine":engine,"packages":packages,"seconds":seconds,"frame_path":frame_path,"outputs":outputs,**extra})
                     release=True
                     if native_job:self._pending_native(jid,revision,seconds,frame_path,outputs)
-                    deadline=time.monotonic()+seconds+10
+                    deadline=float("inf") if native_job else time.monotonic()+seconds+10
+                def update_metrics(reply):
+                    m={k:reply[k] for k in ("timeout_s","kill_reason","raw_duration_s","peak_rss_bytes","cpu_pct","frame_progress","log_bytes","tail") if reply.get(k) is not None}
+                    if m.get("frame_progress") and "/" not in m["frame_progress"] and job.get("frame_total"):
+                        m["frame_progress"]+="/"+str(job["frame_total"])
+                    if self.resources:
+                        try:
+                            d=self.resources()
+                            m.update(ram_available_mb=d["available"],thermal_status=d.get("thermal_status"))
+                        except Exception:pass
+                    job["metrics"]=m
                 while reply.get("pending"):
+                    if "log_bytes" in reply:update_metrics(reply)
                     if cancel.wait(.4) or time.monotonic()>deadline:
                         request({"op":"cancel","workspace":self.workspace,"job":jid})
+                        if native_job:
+                            reply=request({"op":"poll","workspace":self.workspace,"job":jid})
+                            update_metrics(reply)
                         raise ValueError("Cancelled or local runtime timeout")
                     reply=request({"op":"poll","workspace":self.workspace,"job":jid})
+                if native_job:update_metrics(reply)
                 if reply.get("error"):raise ValueError(str(reply["error"])[:180])
                 if type(reply.get("exit_code")) is not int:raise ValueError("Invalid local runtime result")
                 try:
@@ -265,11 +348,13 @@ class LocalRuntime(ExternalRuntime):
                     if frame and reply["exit_code"]==0:
                         job["frame"]=frame
                         self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
-                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],**log,"source_revision":revision,"runtime":"local","engine":engine,"frame_available":"frame" in job,"artifacts":artifact_rows},reply["exit_code"]!=0)
+                    result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],**log,"source_revision":revision,"runtime":"local","engine":engine,"frame_available":"frame" in job,"artifacts":artifact_rows,"completed_at":time.time(),**job.get("metrics",{})},False)
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
-                    if native_job:self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
+                    self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
-        except Exception as exc:result=self._text({"job":jid,"status":"error","error":str(exc)[:180]},True)
+        except Exception as exc:
+            failed=str(exc).startswith("Dependency failed")
+            result=self._text({"job":jid,"status":"skipped" if failed else "error","completed_at":time.time(),"error":str(exc)[:180],**job.get("metrics",{})},not failed)
         finally:
             if release:
                 try:request({"op":"release_outputs","workspace":self.workspace,"job":jid})
@@ -277,9 +362,9 @@ class LocalRuntime(ExternalRuntime):
             if asset_temp:asset_temp.cleanup()
         if committed:return
         with self.lock:
-            if cancel.is_set():result=self._text({"job":jid,"status":"cancelled"},True)
+            if cancel.is_set():result=self._text({"job":jid,"status":"cancelled","completed_at":time.time(),**job.get("metrics",{}),"kill_reason":"cancelled","output":str(reply.get("output",""))[-2000:] if "reply" in locals() else ""},False)
             job["result"]=result;job["status"]="cancelled" if cancel.is_set() else "done"
-            if native_job:self._journal({"workspace":self.workspace,"job":jid,"state":"cancelled" if cancel.is_set() else "error","result":result})
+            self._journal({"workspace":self.workspace,"job":jid,"state":"cancelled" if cancel.is_set() else "error","result":result})
 
 class RuntimeManager:
     def __init__(self,local,cloud):
@@ -348,7 +433,7 @@ class RuntimeManager:
         return None
     def operation(self,name,args):
         if name=="runtime_status" and not args:return self.active._text(self.status())
-        if name in ("runtime_capabilities","runtime_packages","runtime_artifacts"):return self.local.operation(name,args)
+        if name in ("env_snapshot","runtime_capabilities","runtime_packages","runtime_artifacts"):return self.local.operation(name,args)
         if name.startswith("viewport_") and self.active is not self.local:raise ValueError("Interactive viewport requires local runtime.")
         # Model-facing output is bounded by default. Full captured logs remain
         # accessible by explicit page requests; native execution is never redone.
@@ -365,8 +450,8 @@ class RuntimeManager:
         if name=="runtime_poll" and compact_mobile and isinstance(args,dict):
             if "if_frame" in args and (not isinstance(args["if_frame"],str) or not re.fullmatch("[0-9a-f]{64}",args["if_frame"])):raise ValueError("Invalid frame hash")
             if type(args.get("image",True))!=bool:raise ValueError("image must be boolean")
-            if set(args)-{"job","offset","output_chars","image","if_frame"}:raise ValueError("Invalid runtime_poll options.")
-            result=self.active.operation(name,{"job":args.get("job")})
+            if set(args)-{"job","offset","output_chars","image","if_frame","wait_ms"}:raise ValueError("Invalid runtime_poll options.")
+            result=self.active.operation(name,{"job":args.get("job"),**({"wait_ms":args.get("wait_ms",0)} if self.active is self.local else {})})
             blocks=result.get("content",[])
             if len(blocks)==1 and blocks[0].get("type")=="text":
                 meta=json.loads(blocks[0]["text"])

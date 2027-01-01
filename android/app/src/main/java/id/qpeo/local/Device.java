@@ -76,6 +76,7 @@ public final class Device {
         StatFs disk=new StatFs(c.getFilesDir().getAbsolutePath());
         return new JSONObject().put("model",Build.MANUFACTURER+" "+Build.MODEL).put("android",Build.VERSION.RELEASE)
           .put("cores",Runtime.getRuntime().availableProcessors()).put("available",m.availMem>>20)
+          .put("thermal_status",Build.VERSION.SDK_INT>=29?c.getSystemService(PowerManager.class).getCurrentThermalStatus():-1)
           .put("total",m.totalMem>>20).put("low",m.lowMemory).put("free",disk.getAvailableBytes()>>20)
           .put("configured",c.getSharedPreferences("relay",0).contains("value")).toString();
     }

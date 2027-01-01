@@ -1543,11 +1543,12 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('Batch 1-4 source ops, runtime_run last; other ops alone. Read before SHA edit. Owner saves. '
-                      'runtime_run: script/script_path/playbook, wait_ms<=3000. runtime_poll job returns image; offset for logs. Native Bash writes $QPEO_RENDER_DIR/frame.png. '
-                      'Check runtime_capabilities; respect owner_action. Keep requested engine for all effects; no sandbox/HTML fallback. '
-                      'Inspect visuals yourself: preview {} for web/live, viewport_watch for motion, blender_preview {path:.blend or staged .py,frame?} runs local Blender then runtime_poll. Verify actual images.')
-                names.extend(['playbook','blender_preview'])
+                desc=('env_snapshot alone batches probes. 1-4 source ops incl writes/checks, runtime_run last; rest alone. '
+                      'Native first for 3D/VFX/video; web only if requested or native unavailable. '
+                      'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on job imports artifacts/ into native; wait_ms<=3000. '
+                      'runtime_poll job wait_ms<=8000; offset logs. Verify preview/blender_preview images.')
+                names.extend(['playbook','blender_preview','env_snapshot'])
+                props.update(depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
                 props['frame']={'type':'integer'}
                 if 'edit' in names:names.append('undo')
                 props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})
@@ -1560,6 +1561,7 @@ class RemoteTrialServer(Server):
                     if isinstance(node,list):return [slim(v) for v in node]
                     return node
                 props=slim(props)
+                props["seconds"]={"type":"integer","minimum":0,"maximum":86400,"default":120}
             return respond({'tools':[tool('qpeo',desc,schema({'ops':{'type':'array','minItems':1,'maxItems':4,'items':schema({'tool':{'type':'string','enum':names},'args':schema(props)},['tool','args'])},'budget_bytes':num(1200,6000,2400)},['ops']),not any(n in names for n in ('edit','runtime_run')))]})
         if meth=='tools/call':
             try:
@@ -1573,6 +1575,12 @@ class RemoteTrialServer(Server):
                     ops=packet.get('ops')
                     if not isinstance(ops,list) or not 1<=len(ops)<=4 or any(not isinstance(o,dict) or set(o)!={'tool','args'} or not isinstance(o['args'],dict) or not isinstance(o['tool'],str) for o in ops):fail('Invalid operations')
                     name,args=ops[-1]['tool'],ops[-1]['args']
+                    if name=="env_snapshot" and len(ops)==1:
+                        bridge=self.trial.runtime_bridge
+                        if not bridge.local.native_enabled:return respond(self.trial.owner_action("native_runtime"))
+                        out=bridge.operation(name,args)
+                        self.trial.refresh()
+                        return respond(out)
                     if name=='playbook' and len(ops)==1:return respond(mobile.book(self.trial,args))
                     if name=='blender_preview' and len(ops)==1:
                         result=mobile.blender_preview(self.trial,args)

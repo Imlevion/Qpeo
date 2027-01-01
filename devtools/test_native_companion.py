@@ -79,6 +79,34 @@ with tempfile.TemporaryDirectory() as tmp:
             full.append(page["output"]);cursor=page["next_offset"]
         assert "".join(full)=="HEAD"+"abcd"*30000+"ERROR: sentinel\n"
         print("Real Linux 120020-character failed job, tail and exact local log reconstruction: PASS",flush=True)
+        local.journal=stage/"stress-receipts.json"
+        def launch(script,**options):
+            return call("runtime_run",engine="native",script=script,**options)["job"]
+        def poll(job,wait_ms=8000):
+            result=bridge.operation("runtime_poll",dict(job=job,wait_ms=wait_ms))
+            assert not result["isError"],result
+            return json.loads(result["content"][0]["text"])
+        snap=call("env_snapshot")
+        print("Native snapshot",snap,flush=True)
+        assert snap["arch"] and snap["disk_free_bytes"] and "oidn_native" in snap
+        assert call("env_snapshot")["python"]==snap["python"]
+        a=launch('echo "Fra:1"; sleep 2; echo ok > "$QPEO_OUTPUT_DIR/r.txt"',seconds=0,workload="heavy",outputs=["r.txt"],frame_total=150)
+        b=launch('cat artifacts/r.txt > "$QPEO_OUTPUT_DIR/m.txt"',seconds=3600,depends_on=a,outputs=["m.txt"])
+        c=launch('grep ok artifacts/m.txt',depends_on=b)
+        d=launch('exit 7',workload="heavy")
+        assert poll(d,20)["phase"]=="queued"
+        assert poll(launch("echo light"))["exit_code"]==0
+        assert poll(c)["exit_code"]==0
+        assert poll(d)["exit_code"]==7
+        assert poll(a)["frame_progress"]=="1/150" and poll(a)["timeout_s"]==0
+        assert poll(launch("exit 0",depends_on=d))["status"]=="skipped"
+        killed=poll(launch("echo partial | grep partial; kill -9 $$"))
+        assert killed["kill_reason"]=="SIGKILL_unknown" and "partial" in killed["output"],killed
+        reopened=LocalRuntime(project,no_cloud,lambda:True,q.remote_secret_guard,None,assets,vault,native,journal=local.journal)
+        assert all(j in reopened.jobs for j in (a,b,c,d))
+        assert json.loads(reopened.jobs[b]["result"]["content"][0]["text"])["artifacts"][0]["bytes"]==3
+        local.journal=None
+        print("Heavy queue, dependencies, zero timeout, signal, nonzero exit and receipts: PASS",flush=True)
         project.compact_mobile=False
         # Real provider-facing Streamable HTTP endpoint; no provider account or
         # inference is invoked. Verify actual catalog and typed image responses.

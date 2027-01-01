@@ -58,6 +58,7 @@ public class QpeoService extends Service {
     @Override public void onTimeout(int startId, int fgsType) { halt(); stopSelf(); }
     @Override public void onDestroy() {
         stopping = true;
+        RenderOverlay.dismiss();
         worker.shutdown();
         started = false; url = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
