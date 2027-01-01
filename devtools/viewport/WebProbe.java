@@ -61,13 +61,21 @@ public final class WebProbe {
         Object thread=at.getMethod("systemMain").invoke(null);
         Context system=(Context)at.getMethod("getSystemContext").invoke(thread);
         Context shell=system.createPackageContext("com.android.shell",0);
-        Application app=Instrumentation.newApplication(Application.class,shell);
+        // A package context derived from the system context inherits the wrong
+        // attribution for Settings. Use a fresh application context belonging
+        // to this process's own shell UID, just as Android does at startup.
+        if(shell.getApplicationInfo().uid!=android.os.Process.myUid())throw new IllegalStateException("Unexpected UID");
+        Class<?> ci=Class.forName("android.app.ContextImpl");
+        Field pkg=ci.getDeclaredField("mPackageInfo");
+        pkg.setAccessible(true);
+        Object loaded=pkg.get(shell);
+        Class<?> apk=Class.forName("android.app.LoadedApk");
+        Application app=(Application)apk.getMethod("makeApplication",boolean.class,Instrumentation.class).invoke(loaded,true,null);
         Field initial=at.getDeclaredField("mInitialApplication");
         initial.setAccessible(true);
         initial.set(thread,app);
-        context=new ContextWrapper(app){
-            @Override public Context getApplicationContext(){return this;}
-        };
+        context=app;
+        System.out.println("Context "+context.getPackageName()+" UID "+android.os.Process.myUid());
         System.out.println("WEB_PROVIDER "+WebView.getCurrentWebViewPackage());
         new Thread(()->{
             try{test();System.exit(0);}
