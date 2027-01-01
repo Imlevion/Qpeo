@@ -1,0 +1,26 @@
+name: Verify live viewport without APK
+on:
+  push:
+    branches: [fix/rc10-linux-preview]
+    paths:
+      - '.github/workflows/viewport-verify.yml'
+      - 'devtools/viewport/**'
+      - 'devtools/test_native_companion.py'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux display and rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil python3-numpy gcc blender mesa-utils
+      - name: Check live pixels, input and MCP observations
+        env:
+          QPEO_REQUIRE_DISPLAY: '1'
+        run: |
+          /usr/bin/python3 devtools/test_native_companion.py
+          /usr/bin/python3 devtools/test_live_viewport.py

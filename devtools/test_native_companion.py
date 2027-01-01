@@ -346,12 +346,14 @@ tk.Button(root,text="Tap",command=change).place(x=20,y=20,width=100,height=70)
 root.mainloop()
 PYVIS
 """
+            project.compact_mobile=True
+            project.preview_capable=True
             remote_text("viewport_open",engine="native",script=script,width=480,height=480,seconds=90)
             import base64,io
             from PIL import Image
             def seen(green=False):
                 for _ in range(8):
-                    r=remote("viewport_observe");m=json.loads(r["content"][0]["text"])
+                    r=remote("preview");m=json.loads(r["content"][0]["text"])
                     if len(r["content"])==2:
                         pixel=Image.open(io.BytesIO(base64.b64decode(r["content"][1]["data"]))).getpixel((300,300))
                         if (pixel[1]>pixel[0]+40 if green else pixel[0]>pixel[1]+40):return m
@@ -383,6 +385,7 @@ PYVIS
             ex=call("viewport_export",outputs=["visual.csv"]);ex=call("viewport_export_poll",job=ex["job"])
             assert vault.get("artifacts/visual.csv")[0].read_text()=="clicked,true"
             call("viewport_close")
+            project.compact_mobile=False
             print("Actual native X11 viewport pixels, input, state, watch and artifact: PASS",flush=True)
             if expected_virgl:
                 call("viewport_open",engine="native",script="glxgears -geometry 400x400+0+0 -info",width=480,height=480,seconds=45)
