@@ -1,6 +1,6 @@
 # Local effects library
 
-Development branch only. Installations of the published RC11 pair do not contain these tools. The Runtime host stages the modules under /opt/qpeo on startup. They work offline once Blender, FFmpeg and the runtime are installed. They do not require a separate project, a web renderer or a paid service.
+Included in RC12. Installations of the published RC11 pair do not contain these tools. The Runtime host stages the modules under /opt/qpeo on startup. They work offline once Blender, FFmpeg and the runtime are installed. They do not require a separate project, a web renderer or a paid service.
 
 ## Check the installed build
 

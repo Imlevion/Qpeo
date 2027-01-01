@@ -8,6 +8,7 @@ on:
       - 'devtools/viewport/**'
       - '.github/workflows/viewport-verify.yml'
       - 'docs/**'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

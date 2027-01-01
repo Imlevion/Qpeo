@@ -12,13 +12,14 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc11 (29010) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc11 (6) | Signed release candidate |
+| Android app | 0.29.0-rc12 (29011) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc12 (7) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53104421765) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53104832635) | Both APKs assembled after the complete gate |
+| Integration and packaging | [RC12 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc12) | Both packages depend on the complete native test suite |
 
-**0.29.0-rc11 — 1 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc11/Qpeo-0.29.0-rc11-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc11/Qpeo-Runtime-0.29.0-rc11-release.apk)
+**0.29.0-rc12 — 1 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc12/Qpeo-0.29.0-rc12-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc12/Qpeo-Runtime-0.29.0-rc12-release.apk)
+
+RC12 includes [long native jobs and floating previews](docs/native-stress.md), [Blender assets, CPU denoising and eight CC0 effects](docs/native-effects.md).
 
 Update both apps in place and restart the Runtime service. Keep your existing Debian installation. Check Linux access for the active project, then refresh the AI chat’s tool list. Compatible clients can request current WebView frames, inspect Blender previews and receive the image when a render completes. [Preview setup and troubleshooting](docs/quickstart.md#automatic-project-previews-in-rc11)
 

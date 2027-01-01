@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.0-rc12 — native rendering and job recovery (2027-01-01)
+
+- Update both apps in place. App code 29011 and Runtime code 7 preserve existing package IDs.
+- Native jobs support extended or unlimited durations, dependencies, long polling, partial logs and local completion receipts.
+- Heavy workloads share one slot with memory and thermal checks. Floating previews follow headless frames. Listener and relay recovery retain diagnostics.
+- Inspect installed features with env_snapshot. Use built-in Cycles OIDN or the ARM64 CPU executable. Blender and FFmpeg remain separate Linux packages.
+- Added reusable Blender effects and eight CC0 samples with a frame-based FFmpeg mixer.
+
 ## 0.29.0-rc11 — automatic visual feedback (2027-01-01)
 
 - Mobile MCP can request a current web viewport, observe input and reopen edited HTML without manual sharing. The first observation waits up to three seconds for the compositor.

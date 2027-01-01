@@ -1,6 +1,6 @@
 # Native rendering after RC11
 
-Development source only. Both the Android bridge and the Linux companion must be updated together. Published RC11 APKs do not include these changes. The project owner still selects trusted Linux. Commands remain free-form Bash. No command allowlist or automatic fallback is introduced.
+Included in RC12. Both the Android bridge and the Linux companion must be updated together. Published RC11 APKs do not include these changes. The project owner still selects trusted Linux. Commands remain free-form Bash. No command allowlist or automatic fallback is introduced.
 
 ## A short session
 

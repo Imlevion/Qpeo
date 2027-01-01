@@ -1,8 +1,9 @@
 name: Verify live viewport without APK
 on:
   push:
-    branches: [fix/rc10-linux-preview, fix/native-stress-rc11]
+    branches: [fix/rc10-linux-preview, fix/native-stress-rc11, release/rc12]
     paths:
+      - android/app/build.gradle
       - '.github/workflows/viewport-verify.yml'
       - 'devtools/viewport/**'
       - 'devtools/test_native_companion.py'

@@ -1,13 +1,21 @@
 name: Gated runtime candidate signing input
 on:
   push:
-    branches: [runtime-candidate]
+    branches: [runtime-candidate, release/rc12]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  validation:
+    if: github.ref == 'refs/heads/release/rc12'
+    uses: ./.github/workflows/native-platform-test.yml
   gate:
+    needs: validation
+    if: >-
+      always() && !cancelled() &&
+      (needs.validation.result == 'success' ||
+       (github.ref != 'refs/heads/release/rc12' && needs.validation.result == 'skipped'))
     runs-on: ubuntu-24.04
     outputs:
       validated_run: ${{ steps.check.outputs.run }}
@@ -17,6 +25,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$GITHUB_REF" == refs/heads/release/rc12 ]]; then
+            echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/native-platform-test.yml/runs" -f branch=runtime-next -f head_sha="$GITHUB_SHA" -f status=success | jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success" and .status == "completed") | .id' | head -1)"
           [[ "$run" =~ ^[0-9]+$ ]] || { echo "Exact commit has not passed the complete native integration gate. No APK will be built."; exit 1; }
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -125,6 +137,10 @@ jobs:
           unzip -l "$app" | grep 'assets/viewport-libs/three/build/three.module.js'
           for lib in libqpeoproot.so libqpeoproot-loader.so libqpeovirgl.so; do unzip -l "$runtime" | grep "lib/arm64-v8a/$lib"; done
           unzip -l "$runtime" | grep 'assets/qpeo-rootfs.sha256'
+          for item in oidn/bin/oidnDenoise qpeo_denoise.py qpeo_sfx.py qpeo_vfx.py sfx/sources.json; do
+            unzip -Z1 "$runtime" | grep -Fx "assets/tools/$item"
+          done
+          test "$(unzip -Z1 "$runtime" | grep -c '^assets/tools/sfx/.*[.]ogg$')" = 8
           "$tools/aapt" dump badging "$app" > signing-input/app-info.txt
           "$tools/aapt" dump badging "$runtime" > signing-input/runtime-info.txt
           grep "package: name='id.qpeo.app'" signing-input/app-info.txt
