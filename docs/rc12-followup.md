@@ -1,6 +1,6 @@
 # RC12 follow-up for workspace and visual sessions
 
-Source branch only. The released RC12 apps do not contain these changes.
+Included in RC13. Update both apps and restart Runtime. The released RC12 apps do not contain these changes.
 
 ## Files and identity
 

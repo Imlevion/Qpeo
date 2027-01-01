@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.0-rc13 — workspace continuity and native output (2027-01-02)
+
+- Update both packages in place (Qpeo 29012, Runtime 8). Keep the existing Linux installation.
+- Verify edit hashes against staged bytes, preserve workspace IDs and flag duplicate labels. Optional Trusted workspace applies source with backups.
+- Save changes includes reviewed render outputs under artifacts/. Detect new MP4 and WebM files in successful writable native jobs. Retry interrupted account tunnels while access is valid.
+- Open interactive HTML directly, fit landscape canvases and launch previews from notifications. Prefer native or accelerated renderers and inspect 3D drafts from multiple angles.
+- Local preview audio supports explicit FIFO streams and optional PulseAudio and default ALSA playback. See [setup, limits and recovery](docs/rc12-followup.md).
+
 ## 0.29.0-rc12 — native rendering and job recovery (2027-01-01)
 
 - Update both apps in place. App code 29011 and Runtime code 7 preserve existing package IDs.
