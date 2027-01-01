@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0-rc8 — concurrent local work (2027-01-01)
+
+- Run up to three independent local jobs as available RAM and CPU count allow. Track, cancel and retrieve frames by job ID. Preserve unfinished Linux jobs in the recovery journal and reserve output names across jobs and viewport exports.
+- Use one local execution control in prepared and active projects. Linux access remains an explicit choice.
+- Keep Settings outside the scrolling home list and limit scrolling to overflowing content. Runtime extension RC1 remains compatible.
+
 ## 0.29.0-rc7 — faster handoff and Linux reconnection (2027-01-01)
 
 - Put start actions above project details. Copy a draft before activation or start and hand off in one action. Group alternatives under Other ways to open.

@@ -12,17 +12,19 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc7 (29006) | Signed release candidate |
+| Android app | 0.29.0-rc8 (29007) | Signed release candidate |
 | Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53069511633) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53070048164) | App update assembled after the complete gate |
 
-**0.29.0-rc7 — 1 January 2027.** Open a recent project, then choose **Start & open** to copy the prompt and launch your AI app when access is ready. To prepare a message without granting access, use **Copy prompt without starting**. Extra handoff options are under **Other ways to open**.
+**0.29.0-rc8 — 1 January 2027.** Open a recent project, then choose **Start & open** to copy the prompt and launch your AI app when access is ready. To prepare a message without granting access, use **Copy prompt without starting**. Extra handoff options are under **Other ways to open**.
 
-**Enable Linux + local runtime** enables trusted Linux alongside Python, JavaScript and WebView. Reconnect a restarted Runtime extension directly from the project. Preview opens the current runtime view when available. The preview and secure ngrok token dialog use Qpeo's cream, teal and amber palette.
+**Enable local execution → Allow all · including Linux** lets an AI start a Blender render and run a separate check while it waits. Android memory availability and CPU count determine whether Qpeo admits one, two or three local jobs. Each has an ID for status, cancellation and frame retrieval. Python and JavaScript in the built-in runtime still share one worker. See [parallel work](docs/quickstart.md#let-the-ai-work-while-a-render-runs).
 
-[Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53066901958) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53067382161) on [the same source](https://github.com/Imlevion/Qpeo/commit/b5212a0be6f1e947770db6317b59159c3e5b4a74). The Runtime extension remains on RC1. See [verification](docs/verification.md).
+The home screen keeps Settings visible while longer project lists scroll independently. Use **Manage local execution** to adjust Linux access without turning off built-in engines.
+
+[Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53069511633) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53070048164) on [the same source](https://github.com/Imlevion/Qpeo/commit/6234605b397c49ec7033820f5b6d3481de8bfb11). The Runtime extension remains on RC1. See [verification](docs/verification.md).
 
 ## Why Qpeo?
 

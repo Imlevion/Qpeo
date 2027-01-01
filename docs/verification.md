@@ -115,3 +115,10 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Chrome checked the panel at five sizes. The Android compile job covers the native preview and token dialog. Chrome does not render those Android controls.
 - Adapter checks verify draft prompt generation without granting folder access. A separate loopback regression used a real Companion process and simulated Android credential storage to check rejection of stale pairing, reconnection and simultaneous local engine authorization.
 - Qpeo-0.29.0-rc7-release.apk (30,525,057 bytes), SHA-256 `72e1bb09df1ae7efc956f187a417b231aef7fcdf3351d07cead5e614d10ae331`. Verified ZIP integrity and v2/v3 signatures with the RC6 certificate. Runtime extension unchanged.
+
+## 0.29.0-rc8
+
+- [Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53069511633) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53070048164) on [the same source](https://github.com/Imlevion/Qpeo/commit/6234605b397c49ec7033820f5b6d3481de8bfb11).
+- Chrome checked a single local execution control, combined Linux consent, Settings bounds and outer list overflow at 320×640, 360×720, 420×900, 800×1200 and 1200×800.
+- The Companion test runs concurrent Linux commands, rejects a reserved output name and simulated low-memory admission, cancels by ID and starts a second command alongside Blender. A separate Linux loopback test ran Blender Cycles at 512×512 with 32 samples. Python returned 42 while the render job was pending, then the staged PNG signature was verified. A simulated mixed-worker test checked two Linux jobs and one Python job, native journal recovery entries and per-job preview selection.
+- Qpeo-0.29.0-rc8-release.apk (30,529,153 bytes), SHA-256 `01988c11379b3acc9f4b8b7ba9f9c24634d92fbdb8442ce28370680b5472c534`. Verified ZIP integrity and v2/v3 signatures with the RC7 certificate. Runtime extension unchanged.
