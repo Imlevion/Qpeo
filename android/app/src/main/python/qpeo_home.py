@@ -524,12 +524,28 @@ function runtimeControl(id){
  const wrap=document.createElement('div');wrap.className='panel runtimeControls';
  const label=document.createElement('p');label.id=id+'State';
  const btn=document.createElement('button');btn.id=id;btn.type='button';btn.className='wide';
- btn.onclick=async()=>{
-   if(!current?.runtime)return;
-   const enable=!current.runtime.local_enabled;
-   if(!enable&&current.runtime.native_enabled&&!await qpeoConfirm(tr('Turn off Linux and all local engines?','Matikan Linux dan semua mesin lokal?')))return;
-   if(enable&&!await qpeoConfirm(tr('Allow AI to execute selected source locally, use eligible local project assets, and open, observe and test an isolated project viewport on demand? It cannot view other apps. Compatible package downloads may need internet. No cloud execution.','Izinkan AI menjalankan sumber terpilih secara lokal, menggunakan aset proyek lokal yang memenuhi syarat, dan membuka, melihat, serta menguji viewport proyek saat dibutuhkan? AI tidak dapat melihat aplikasi lain. Unduhan paket kompatibel mungkin perlu internet. Tanpa eksekusi cloud.')))return;
-   await act('runtime_enable',{enable,mode:'local',confirm:enable});
+ btn.onclick=()=>{
+   if(locked||!current?.runtime)return;
+   const rt=current.runtime,workspace=current.workspace?.id;
+   openDialog(tr('Local execution','Eksekusi lokal'),'confirm');
+   const info=document.createElement('p');
+   info.textContent=tr('Allow AI to run project code, use assets and inspect the project viewport. Trusted Linux also grants access to the companion filesystem and network.','Izinkan AI menjalankan kode proyek, memakai aset, dan melihat viewport proyek. Linux tepercaya juga memberi akses ke file dan jaringan companion.');
+   const group=document.createElement('div');group.className='runtimeControls';
+   function choice(title,mode,enable){
+    group.append(dialogButton(title,async()=>{
+      closeDialog();
+      if(current?.workspace?.id!==workspace||locked)return;
+      const ok=await act('runtime_enable',{enable,mode,confirm:enable});
+      failure.hidden=ok||mode!=='native'||!enable;
+      if(!failure.hidden){repair.hidden=false;failure.textContent=$('error').textContent;repair.scrollIntoView({block:'center'})}
+    },'dialogOption'))
+   }
+   if(rt.native_configured&&!rt.native_enabled)choice(rt.local_enabled?tr('Add trusted Linux','Tambahkan Linux tepercaya'):tr('Allow all · including Linux','Izinkan semua · termasuk Linux'),'native',true);
+   if(!rt.local_enabled)choice(tr('Python, JS & WebView only','Hanya Python, JS & WebView'),'local',true);
+   if(rt.native_enabled)choice(tr('Turn off Linux only','Matikan Linux saja'),'native',false);
+   if(rt.local_enabled)choice(tr('Turn off local execution','Matikan eksekusi lokal'),'local',false);
+   if(!rt.native_enabled)group.append(localAction(id+'Connect',rt.native_configured?tr('Reconnect Linux','Sambungkan ulang Linux'):tr('Set up Linux','Siapkan Linux'),'qpeo://native-managed'));
+   $('dialogContent').append(info,group,dialogButton(tr('Cancel','Batal'),()=>closeDialog(),'dialogCancel'))
  };
  const cloud=document.createElement('button');cloud.id=id+'Cloud';cloud.type='button';cloud.className='wide secondary';
  cloud.onclick=async()=>{
@@ -537,18 +553,10 @@ function runtimeControl(id){
    if(enable&&!await qpeoConfirm(tr('Explicitly upload selected source to your configured cloud runner? Cloud costs or limits may apply.','Unggah sumber terpilih ke cloud runner yang kamu atur? Biaya atau batas cloud mungkin berlaku.')))return;
    await act('runtime_enable',{enable,mode:'cloud',confirm:enable});
  };
- const native=document.createElement('button');native.id=id+'Native';native.type='button';native.className='wide secondary';
- native.onclick=async()=>{
-   const enable=!current?.runtime?.native_enabled;
-   if(enable&&!await qpeoConfirm(tr('Enable native Linux alongside local Python, JavaScript and WebView? Trust AI to execute native code in your dedicated companion environment? It has the companion user permissions, including its filesystem and network. Only use a dedicated non-sensitive Linux environment. No cloud compute.','Aktifkan Linux bersama Python, JavaScript, dan WebView lokal? Percayakan AI menjalankan kode native di lingkungan companion khusus? Akses mengikuti izin pengguna companion, termasuk file dan jaringan. Gunakan hanya lingkungan Linux tanpa data sensitif. Tanpa komputasi cloud.')))return;
-   const ok=await act('runtime_enable',{enable,mode:'native',confirm:enable});
-   if(!ok&&enable){repair.hidden=false;failure.hidden=false;failure.textContent=$('error').textContent;repair.scrollIntoView({block:'center'})}
-   else failure.hidden=true;
- };
  const failure=document.createElement('p');failure.hidden=true;failure.setAttribute('role','alert');failure.className='runtimeFailure';
  const repair=localAction(id+'Repair',tr('Reconnect Qpeo Runtime','Sambungkan ulang Qpeo Runtime'),'qpeo://native-managed');
  repair.hidden=true;
- wrap.append(label,btn,native,failure,repair,cloud);return wrap;
+ wrap.append(label,btn,failure,repair,cloud);return wrap;
 }
 function artifactPanel(id){
  const box=document.createElement('div');box.className='panel';box.id=id;box.hidden=true;
@@ -716,17 +724,16 @@ function drawHome(d){
  text('runtimeConfigState',rt.cloud_configured?tr('Local runtime first · optional cloud configured.','Runtime lokal utama · cloud opsional sudah diatur.'):tr('Local runtime first · no cloud runner needed.','Runtime lokal utama · tidak perlu cloud runner.'));
  runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';managedConfig.hidden=d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
-   const b=$(id),cloud=$(id+'Cloud'),native=$(id+'Native');b.disabled=!rt.local_available;
-   b.textContent=rt.local_enabled?(rt.native_enabled?tr('All local engines on · Turn off all','Semua mesin lokal aktif · Matikan semua'):tr('Python / JS / WebView on · Turn off','Python / JS / WebView aktif · Matikan')):tr('Enable local runtime','Aktifkan runtime lokal');
-   native.hidden=!rt.native_configured;
-   const repair=$(id+'Repair');
-   if(rt.native_enabled||!rt.native_configured){repair.hidden=!!rt.native_enabled;repair.previousElementSibling.hidden=true}
-   if(!rt.native_configured)repair.textContent=tr('Connect Qpeo Runtime for Linux','Hubungkan Qpeo Runtime untuk Linux');
-   else repair.textContent=tr('Reconnect Qpeo Runtime','Sambungkan ulang Qpeo Runtime');
-   native.textContent=rt.native_enabled?tr('Linux on · Turn off Linux only','Linux aktif · Matikan Linux saja'):tr('Enable Linux + local runtime','Aktifkan Linux + runtime lokal');
-   native.setAttribute('aria-pressed',String(!!rt.native_enabled));b.setAttribute('aria-pressed',String(!!rt.local_enabled));
+   const b=$(id),cloud=$(id+'Cloud'),repair=$(id+'Repair');
+   b.disabled=locked||!rt.local_available;
+   b.textContent=rt.local_enabled?tr('Manage local execution','Kelola eksekusi lokal'):tr('Enable local execution','Aktifkan eksekusi lokal');
+   b.setAttribute('aria-pressed',String(!!rt.local_enabled));
+   if(rt.native_enabled||repair.dataset.workspace!==(d.workspace?.id||'')){repair.hidden=true;repair.previousElementSibling.hidden=true;repair.dataset.workspace=(d.workspace?.id||'')}
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.cloud_enabled?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
-   text(id+'State',rt.enabled?(rt.mode==='cloud'?tr('Cloud runtime · ','Runtime cloud · '):rt.mode==='native'?tr('Local Python / JS / WebView + Linux · ','Python / JS / WebView + Linux lokal · '):tr('On-device runtime · ','Runtime di HP · '))+(rt.state||'idle'):tr('Python / JavaScript on-device · no cloud compute.','Python / JavaScript di HP · tanpa komputasi cloud.')+(rt.recoverable_native_job?tr(' · Enable Linux to check pending job ',' · Aktifkan Linux untuk memeriksa pekerjaan ')+rt.recoverable_native_job:''));
+   const activeCount=rt.active_jobs?.length||0;
+   const engines=rt.cloud_enabled?'Cloud':rt.native_enabled?'Python · JS · WebView · Linux':rt.local_enabled?'Python · JS · WebView':tr('Local execution off','Eksekusi lokal mati');
+   text(id+'State',engines+(activeCount?' · '+activeCount+tr(' running',' berjalan'):'')+(rt.recoverable_native_job?tr(' · Enable Linux to recover',' · Aktifkan Linux untuk memulihkan'):''));
+
  }
 
  $('hubDetails').hidden=!h.ready;
@@ -1168,4 +1175,9 @@ main #handoffOptions summary{color:#12585d;font-weight:750;min-height:44px;paddi
 main .runtimeControls button[aria-pressed=true]{background:#d6f4e8;color:#105553;border-color:#88c6ad}
 main .runtimeFailure{color:#9a3928;font-size:14px}
 main #startCopy{margin-top:2px}
+"""
+
+STYLE += r"""
+.dialogPaper .runtimeControls a.action{display:flex;align-items:center;justify-content:center;color:#12585d;background:#e6f1e9;border-radius:12px;text-decoration:none;padding:10px}
+.dialogPaper .runtimeControls .dialogOption{margin:0}
 """

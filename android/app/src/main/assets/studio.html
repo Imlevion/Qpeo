@@ -267,6 +267,18 @@ html:not(.lit) #bench,html:not(.lit) #breeze,html:not(.lit) #mika,html:not(.lit)
 #new .row.chosen{background:#ffbf2850;border-radius:8px}
 #new .row.chosen span{transform:translateX(6px)}
 @media(max-aspect-ratio:1/1){#note{top:53%;height:44%}#list{top:55.2%;max-height:40.4%}#new .row{height:min(5.25vh,12vw)}}
+
+/* Keep Settings outside the scrolling project list. */
+#list{display:flex;flex-direction:column;overflow:hidden;padding-bottom:3px}
+#list>.cols{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-y}
+#shortcuts{flex:0 0 auto;margin-top:clamp(6px,1vh,12px);padding-block:2px}
+#shortcuts #recover{flex:none}
+@media(max-aspect-ratio:1/1){
+ #list{top:54.7%;max-height:41%}
+ #recentRows{max-height:var(--rh)}
+ #new .row{height:min(5vh,11.7vw)}
+ #recent h2{margin-top:.75vh}
+}
 </style>
 </head>
 <body>

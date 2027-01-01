@@ -388,6 +388,7 @@ def make_panel(runtime):
                 LocalRuntime(self.project,local_runtime_request,lambda:_context is not None,runtime.remote_secret_guard,viewport_request if _context is not None else None,AssetResolver(self.folder,self.bridge,tempfile.gettempdir(),self.project.artifacts),self.project.artifacts,NativeBridge(native_config) if _context is not None else None,journal=Path(self.temp.name)/"native-job.json"),
                 ExternalRuntime(self.project,runtime_request,runtime_config,runtime.remote_secret_guard))
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
+            if _context is not None:self.project.runtime_bridge.local.resources=device
             self.project.compact_mobile=True
             self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Do not use a different workspace."
             project=self.project
@@ -760,7 +761,7 @@ def project_handoff(draft_task=None):
             from qpeo_hub import PROVIDERS
             prompt+=" Resume after switching from "+PROVIDERS[_panel.previous_provider]+"."
         rt=d.get("runtime",{})
-        if rt.get("job") and rt.get("state")=="pending":prompt+=" Poll existing job "+rt["job"]+"."
+        if rt.get("job") and rt.get("state")=="pending":prompt+=" Poll existing jobs "+", ".join(j["job"] for j in rt.get("active_jobs") or [{"job":rt["job"]}])+"."
         prompt+="\n\n"+((draft_task if draft_task is not None else _panel.task) or "Ask what I want to do.")
         return json.dumps({"provider":w["provider"],"prompt":prompt},ensure_ascii=False)
 

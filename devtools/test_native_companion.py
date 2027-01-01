@@ -55,6 +55,19 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("Job timeout")
         bridge.enable(True);refused(lambda:call("runtime_run",engine="native",script="echo hello"))
         bridge.enable(True,"native")
+        slow=call("runtime_run",engine="native",script="sleep 50",outputs=["slow.txt"])
+        assert slow["parallel_slots"]==2
+        refused(lambda:call("runtime_run",engine="native",script="true",outputs=["slow.txt"]))
+        local.resources=lambda:dict(low=True,available=3000,cores=8)
+        refused(lambda:call("runtime_run",engine="native",script="true"))
+        local.resources=lambda:dict(low=False,available=1800,cores=8)
+        fast=call("runtime_run",engine="native",script="echo fast")
+        assert fast["parallel_slots"]==0 and wait(fast)["exit_code"]==0
+        assert [j["job"] for j in call("runtime_status")["active_jobs"]]==[slow["job"]]
+        call("runtime_cancel",job=slow["job"])
+        assert wait(slow)["status"]=="cancelled"
+        local.resources=None
+        print("Parallel native jobs, low memory, output reservation and cancellation: PASS",flush=True)
         # Real provider-facing Streamable HTTP endpoint; no provider account or
         # inference is invoked. Verify actual catalog and typed image responses.
         project.runtime_bridge=bridge
@@ -179,7 +192,10 @@ ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p
             print("Actual native NumPy data, GCC compile, FFmpeg media and verified artifacts: PASS",flush=True)
         if caps["installed"]["blender"]:
             script='blender -b --factory-startup --python-expr "import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ[\'QPEO_OUTPUT_DIR\'],\'scene.blend\'))"'
-            r=wait(call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"]),timeout=130)
+            modeling=call("runtime_run",engine="native",script=script,seconds=120,outputs=["scene.blend"])
+            independent=call("runtime_run",engine="native",script="python3 -c 'print(6*7)'")
+            assert wait(independent)["exit_code"]==0
+            r=wait(modeling,timeout=130)
             assert r.get("exit_code")==0,r
             print("Actual Blender bpy save and transfer: PASS",flush=True)
             if os.environ.get("QPEO_NATIVE_PBR")=="1":

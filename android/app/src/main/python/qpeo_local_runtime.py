@@ -11,29 +11,56 @@ class LocalRuntime(ExternalRuntime):
         super().__init__(project,request,configured,secret_guard)
         self.assets=assets;self.vault=vault;self.native=native;self.native_enabled=False
         self.journal=Path(journal) if journal else None
-        self.recovery=None
+        self.recovery=None;self.recoveries={};self.resources=None
         if self.journal and self.journal.exists():
-            if self.journal.is_symlink() or self.journal.stat().st_size>256*1024:raise ValueError("Invalid runtime job journal.")
+            if self.journal.is_symlink() or self.journal.stat().st_size>512*1024:raise ValueError("Invalid runtime job journal.")
             saved=json.loads(self.journal.read_text())
-            if not re.fullmatch("[0-9a-f]{32}",saved["workspace"]) or not re.fullmatch("[0-9a-f]{16}",saved["job"]):raise ValueError("Invalid native job ID.")
-            if saved.get("state")=="pending":
-                if not isinstance(saved.get("outputs"),list) or any(not valid_name(n) for n in saved["outputs"]):raise ValueError("Invalid native recovery outputs.")
-                self.recovery=saved
-            elif saved.get("state") in ("done","cancelled","error"):
-                self.current=saved["job"]
-                self.jobs[self.current]={"status":saved["state"],"cancel":threading.Event(),"result":saved["result"]}
-                self.workspace=saved["workspace"]
+            for row in [saved]+saved.get("other_pending",[]):
+                if not re.fullmatch("[0-9a-f]{32}",row["workspace"]) or row["workspace"]!=saved["workspace"] or not re.fullmatch("[0-9a-f]{16}",row["job"]):raise ValueError("Invalid native job ID.")
+                self.workspace=row["workspace"]
+                if row.get("state")=="pending":
+                    if not isinstance(row.get("outputs"),list) or any(not valid_name(n) for n in row["outputs"]):raise ValueError("Invalid native recovery outputs.")
+                    self.recoveries[row["job"]]={k:v for k,v in row.items() if k!="other_pending"}
+                elif row.get("state") in ("done","cancelled","error"):
+                    self.current=row["job"]
+                    self.jobs[self.current]={"status":row["state"],"cancel":threading.Event(),"result":row["result"]}
+            self.recovery=next(iter(self.recoveries.values()),None)
+        self.records=dict(self.recoveries)
         self.viewport=Viewport(self,viewport_request,assets)
         if native:
             from qpeo_native import NativeVisual
             self.viewport.native_request=NativeVisual(native).request
+    def capacity(self):
+        if self.resources is None:return 3
+        try:
+            info=self.resources()
+            if info["low"] or info["cores"]<2 or info["available"]<1024:return 1
+            return 3 if info["cores"]>=4 and info["available"]>=2304 else 2
+        except Exception:return 1
+    def pending(self):
+        return {k:j for k,j in self.jobs.items() if j["status"]=="pending"}
+    def reserve(self):
+        while len(self.jobs)>=MAX_JOBS:
+            old=next((k for k,j in self.jobs.items() if j["status"]!="pending"),None)
+            if old is None:raise ValueError("Job history full")
+            self.jobs.pop(old)
     def status(self):
-        return {**super().status(),"mode":"local","engines":["python","javascript"]+(["native"] if self.native_enabled else []),"cloud_compute":False,"viewport_adapters":(["webview"] if self.viewport.web_request else [])+(["native"] if self.native_enabled else []),"viewport_on_demand":True,"artifact_exchange":self.vault is not None,"native_configured":bool(self.native and self.native.config()),"native_enabled":self.native_enabled,"recoverable_native_job":self.recovery["job"] if self.recovery else None}
+        with self.lock:
+            base=super().status()
+            running=self.pending()
+            if running:base.update(state="pending",job=next(iter(running)))
+            base.update(active_jobs=[{"job":k,"engine":j["engine"]} for k,j in running.items()],max_parallel=self.capacity())
+        return {**base,"mode":"local","engines":["python","javascript"]+(["native"] if self.native_enabled else []),"cloud_compute":False,"viewport_adapters":(["webview"] if self.viewport.web_request else [])+(["native"] if self.native_enabled else []),"viewport_on_demand":True,"artifact_exchange":self.vault is not None,"native_configured":bool(self.native and self.native.config()),"native_enabled":self.native_enabled,"recoverable_native_job":self.recovery["job"] if self.recovery else None}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
         super().enable(value)
     def _journal(self,row):
-        if self.journal:atomic_json(self.journal,row)
+        if not self.journal:return
+        with self.lock:
+            rows=dict(self.records);rows.pop(row["job"],None)
+            atomic_json(self.journal,{**row,"other_pending":list(rows.values())})
+            if row["state"]=="pending":rows[row["job"]]=row
+            self.records=rows
     def _pending_native(self,jid,revision,seconds,frame,outputs):
         row={"workspace":self.workspace,"job":jid,"state":"pending","revision":revision,
              "deadline":time.time()+seconds+20,"frame":frame,"outputs":outputs}
@@ -41,13 +68,15 @@ class LocalRuntime(ExternalRuntime):
     def recover_native(self):
         # Explicit owner native enable is required. Never replay the old script.
         with self.lock:
-            if not self.recovery:return
-            if self.current and self.jobs[self.current]["status"]=="pending":raise ValueError("Finish the current runtime job first.")
-            row=self.recovery;self.recovery=None;self.workspace=row["workspace"];jid=row["job"]
-            job={"status":"pending","cancel":threading.Event(),"result":None}
-            self.jobs[jid]=job;self.current=jid
-            threading.Thread(target=self._worker,args=(jid,job,"native_recover",row),daemon=True).start()
+            for jid,row in self.recoveries.items():
+                self.reserve()
+                job={"status":"pending","engine":"native","outputs":row["outputs"],"cancel":threading.Event(),"result":None}
+                self.jobs[jid]=job;self.current=jid
+                threading.Thread(target=self._worker,args=(jid,job,"native_recover",row),daemon=True).start()
+            self.recoveries.clear();self.recovery=None
     def close(self):
+        with self.lock:
+            for job in self.pending().values():job["cancel"].set()
         self.viewport.close()
         super().close()
         if self.native_enabled:
@@ -105,6 +134,7 @@ class LocalRuntime(ExternalRuntime):
                     "renders":"Python/native write under renders/ (native $QPEO_RENDER_DIR); JS writeFrame(path,bytes). runtime_preview then poll.",
                     "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
                     "web_export":"Three.js import map ./_qpeo/three/build/three.module.js; stageArtifact from ./_qpeo/artifact.mjs then viewport_export and poll."}
+            capabilities["parallel"]={"max":self.capacity(),"shared_python_js_slots":1,"usage":"Submit independent runtime_run calls while pending. Poll or cancel by job. Use unique outputs and runtime_preview with job and path."}
             return self._text(capabilities)
         if name=="runtime_packages":
             if not self.enabled:raise ValueError("Enable local runtime first.")
@@ -123,21 +153,39 @@ class LocalRuntime(ExternalRuntime):
             return self._text({"artifacts":self.vault.list() if self.vault else [],"raw_bytes_shared":False})
         if name.startswith("viewport_"):
             with self.lock:return self.viewport.operation(name,args)
+        if name=="runtime_preview":
+            with self.lock:
+                if not self.enabled:raise ValueError("Enable local runtime first.")
+                if set(args)-{"job","path"} or not valid_render_path(args.get("path")):raise ValueError("Choose a real image under renders/.")
+                source=args.get("job",self.last_render_job)
+                if not isinstance(source,str):raise ValueError("Run a renderer first.")
+                frame=self.jobs.get(source,{}).get("frame")
+                if not frame:raise ValueError("No render for that job.")
+                meta=json.loads(frame["content"][0]["text"])
+                if args["path"]!=meta["path"]:raise ValueError("Render path does not match job.")
+                self.reserve();jid=secrets.token_hex(8)
+                meta.update(job=jid,status="done")
+                self.jobs[jid]={"status":"done","cancel":threading.Event(),"result":{**frame,"content":[self._text(meta)["content"][0],frame["content"][1]]}}
+                return self._text({"job":jid,"status":"done","next":"runtime_poll"})
         if name!="runtime_run":return super().operation(name,args)
         with self.lock:
             if not self.enabled:raise ValueError("Enable local runtime for this project in Qpeo.")
-            if self.current and self.jobs[self.current]["status"]=="pending":raise ValueError("A runtime job is active; poll or cancel first.")
             script,seconds,engine,packages,frame,assets,outputs=self.parse_run(args)
+            active=self.pending()
+            if len(active)>=self.capacity():raise ValueError("Local capacity reached. Check runtime_status and poll an active job.")
+            if engine!="native" and any(j["engine"]!="native" for j in active.values()):raise ValueError("Python and JS share one worker. Use an authorized independent Linux job or wait.")
+            if any(set(outputs).intersection(j["outputs"]) for j in [*active.values(),*self.recoveries.values()]) or (self.viewport.export_job and set(outputs).intersection(self.viewport.export_job[1])):
+                raise ValueError("Output reserved by another job.")
             files,digest,revision=self.snapshot()
             if set(assets)&{f["path"] for f in files}:raise ValueError("Asset conflicts with staged source.")
-            while len(self.jobs)>=MAX_JOBS:self.jobs.pop(next(iter(self.jobs)))
-            jid=secrets.token_hex(8);job={"status":"pending","cancel":threading.Event(),"result":None}
+            self.reserve()
+            jid=secrets.token_hex(8);job={"status":"pending","engine":engine,"outputs":outputs,"cancel":threading.Event(),"result":None}
             if engine=="native":
                 if self.recovery:raise ValueError("Enable Linux to inspect the recoverable native job before starting another.")
                 self._pending_native(jid,revision,seconds,frame,outputs)
-            self.jobs[jid]=job;self.current=jid;self.frame=None;self.last_run_revision=None;self.last_render_job=None
+            self.jobs[jid]=job;self.current=jid
             threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
-            return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll"})
+            return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll","parallel_slots":max(0,self.capacity()-len(self.pending()))})
     def _worker(self,jid,job,name,payload):
         cancel=job["cancel"];result=None;asset_temp=None;release=False;committed=False;request=self.request
         native_job=name=="native_recover" or (name=="runtime_run" and payload[4]=="native")
@@ -188,19 +236,13 @@ class LocalRuntime(ExternalRuntime):
                                 if r["sha256"]!=manifest[n]["sha256"] or r["revision"]!=revision:raise ValueError("Recovered artifact conflicts with staged output.")
                                 artifact_rows.append(r)
                         else:artifact_rows=self.vault.ingest(reply.get("artifacts"),outputs,engine,revision)
-                    self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
+                    if frame:
+                        job["frame"]=frame
+                        self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame
                     result=self._text({"job":jid,"status":"done","exit_code":reply["exit_code"],"output":str(reply.get("output",""))[:12000],"source_revision":revision,"runtime":"local","engine":engine,"frame_available":frame is not None,"artifacts":artifact_rows},reply["exit_code"]!=0)
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
                     if native_job:self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
-            else:
-                path,revision,render_job=payload
-                with self.lock:frame=self.frame
-                if not frame:raise ValueError("No render from latest run. Write a real image to the selected frame_path.")
-                meta=json.loads(frame["content"][0]["text"])
-                if meta["path"]!=path or meta["render_job"]!=render_job:raise ValueError("Image not found in latest run.")
-                meta.update(job=jid,status="done",current_revision=self.project.preview_revision,stale=revision!=self.project.preview_revision)
-                result={**frame,"content":[{"type":"text","text":json.dumps(meta,separators=(",",":"))},frame["content"][1]]}
         except Exception as exc:result=self._text({"job":jid,"status":"error","error":str(exc)[:180]},True)
         finally:
             if release:
@@ -235,7 +277,7 @@ class RuntimeManager:
             if mode=="native":
                 if not self.local.native_enabled:return
                 with self.local.lock:
-                    if self.local.status()["state"]=="pending":
+                    if any(j["engine"]=="native" for j in self.local.pending().values()):
                         raise ValueError("Wait for or cancel the active runtime job before disabling native Linux.")
                     if self.local.viewport.engine=="native":self.local.viewport.close()
                     self.local.native_enabled=False

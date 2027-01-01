@@ -1535,7 +1535,7 @@ class RemoteTrialServer(Server):
                 # full runtime manual in every model's tool context.
                 desc=('Local project. Batch up to 4 source operations; read before exact edit with SHA-256. '
                       'Write new files separately. Use context/search, bounded reads and hashes; keep code out of chat. '
-                      'For execution discover runtime_capabilities; run staged script_path or inline script with runtime_run then runtime_poll (output_chars/offset for more logs). '
+                      'For execution discover runtime_capabilities; runtime_run accepts script_path or script. Overlap independent jobs when parallel_slots>0. Use runtime_preview with job/path and runtime_poll (output_chars/offset for more logs). '
                       'For visuals use viewport_open/observe/input/close (observe image:false for state, if_frame for unchanged); renders runtime_preview then poll. '
                       'Preview retrieves an owner-shared frame; owner_action means continue independent work, await approval, retry only after confirmation. '
                       'Runtime/viewport calls alone. Native requires owner trust; no cloud fallback. '

@@ -40,6 +40,8 @@ def check(size=None):
       if(e.data?.check==='resumePrepared')tapScene(all('#new button')[0]);
       if(e.data?.check==='switchFolder'||e.data?.check==='activeFolder')tapScene(all('#new button')[1]);
       if(e.data?.check==='directSound'){
+        const list=$('list'),settings=$('recover').getBoundingClientRect(),edge=list.getBoundingClientRect();
+        if(list.scrollHeight>list.clientHeight+1||settings.bottom>edge.bottom-1||settings.top<edge.top)throw Error('Settings clipped or outer scroll '+JSON.stringify([list.scrollHeight,list.clientHeight,settings.bottom,edge.bottom]));
         const a=$('repeat').getBoundingClientRect(), b0=$('sound').getBoundingClientRect();
         if(Math.abs(a.width-b0.width)>1||Math.abs(a.height-b0.height)>1||Math.abs(a.top-b0.top)>1||b0.left-a.right<10||a.width<44||b0.width<44)throw Error('Quick controls not aligned/spaced: '+JSON.stringify([a.toJSON(),b0.toJSON()]));
         if(!$('repeat').contains(document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)))throw Error('Replay icon not tappable');
@@ -167,6 +169,12 @@ def check(size=None):
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
         hit('#projectTask');hit('#start');auditStack();
+        render({...fake,runtime:{local_available:true,native_configured:true}});await sleep(240);
+        const localControl=hit('#runtimePreparedButton');
+        if(document.getElementById('runtimePreparedButtonNative')||localControl.parentElement.querySelectorAll('button:not([hidden])').length!==1)throw Error('Duplicate local control');
+        localControl.click();await sleep(340);auditStack($('qpeoDialog'));
+        if(!$('dialogContent').textContent.includes('including Linux'))throw Error('Missing combined choice');
+        hit('#dialogContent .dialogCancel').click();await sleep(220);
         let after=document.getElementById('start').parentElement.nextElementSibling;while(after&&!after.getBoundingClientRect().height)after=after.nextElementSibling;
         const gap=after.getBoundingClientRect().top-document.getElementById('start').parentElement.getBoundingClientRect().bottom;
         if(gap<12)throw Error('Prepared controls touch: '+gap);

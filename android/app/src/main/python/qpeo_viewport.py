@@ -73,6 +73,7 @@ class Viewport:
             vault=self.runtime.vault
             if not vault or not self.runtime.project.write_enabled:raise ValueError("Writable project required for artifact staging.")
             if set(args)!={"outputs"} or not isinstance(names,list) or not 1<=len(names)<=8 or any(not valid_name(n) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid requested viewport output names.")
+            if any(set(names).intersection(j["outputs"]) for j in self.runtime.pending().values()):raise ValueError("Output reserved by another job.")
             if self.export_job:raise ValueError("Previous export pending; poll it first.")
             if any("artifacts/"+n in vault.records or "artifacts/"+n in self.runtime.project.baseline for n in names):raise ValueError("Artifact path already used. Choose a new name.")
             job=secrets.token_hex(8);self._call("export",revision=self.revision,outputs=names,job=job)
