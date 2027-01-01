@@ -129,7 +129,10 @@ class LocalRuntime(ExternalRuntime):
             info=self.native.send("env_snapshot",**args)
             graphics={}
             if self.viewport.engine=="native" and self.viewport.revision is not None:
-                try:graphics=self.viewport._call("status").get("graphics") or {}
+                try:
+                    live=self.viewport._call("status")
+                    graphics=live.get("graphics") or {}
+                    if live.get("audio"):info["audio"]=live["audio"]
                 except ValueError:pass
             renderer=str(graphics.get("renderer","")).splitlines()
             info["gpu"]=graphics or {"status":"unverified"}

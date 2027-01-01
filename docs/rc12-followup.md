@@ -24,13 +24,15 @@ For a quick geometry inspection, call blender_preview with a staged .py or .blen
 
 ## Experimental local audio
 
-Open a native viewport, then enable Linux audio in Preview. Stream signed 16-bit little-endian mono PCM at 24 kHz to the private FIFO. For a file, run this alongside the visual program in the same viewport shell.
+For regular Linux apps, install Debian packages once inside the native guest with `apt-get update && apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils libasound2-plugins`. The pinned RC12 Linux image does not include these packages. Open a new native viewport and turn on Linux audio in Preview. The viewport starts its own private PulseAudio sink and routes default ALSA playback through it when the plugin is present. Check env_snapshot for the active route. Programs that explicitly select physical sound cards may need their output changed to default.
+
+Without PulseAudio, or for explicit streaming, send signed 16-bit little-endian mono PCM at 24 kHz to the private FIFO. For a file, run this alongside the visual program in the same viewport shell.
 
 ```bash
 ffmpeg -nostdin -v error -re -stream_loop -1 -i effect.wav -ac 1 -ar 24000 -f s16le -y "$QPEO_AUDIO_FIFO" &
 ```
 
-Use a selected audio asset. End the viewport to stop its child processes. The viewer pulls only the newest 200 ms through authenticated loopback and releases playback when stopped. No audio goes to the provider. This is an explicit stream, not a system audio device. Applications using ALSA, SDL or PulseAudio directly require compatible routing. No microphone access is needed. Physical latency and OEM behavior remain to be measured.
+Use a selected audio asset. End the viewport to stop its child processes. The viewer pulls only the newest 200 ms through authenticated loopback and releases playback when stopped. No audio goes to the provider. FIFO data takes priority over regular playback. No microphone access is needed. Physical latency and OEM behavior remain to be measured.
 
 ## Saving video and reconnecting
 

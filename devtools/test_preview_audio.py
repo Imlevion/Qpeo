@@ -10,7 +10,8 @@ with tempfile.TemporaryDirectory() as tmp:
     r.call(dict(a,op="begin"))
     s=next(iter(r.sessions.values()))
     env={}
-    s.audio_start(env)
+    from unittest.mock import patch
+    with patch("runtime.companion.shutil.which",return_value=None):s.audio_start(env)
     effect=Path(__file__).resolve().parents[1]/"runtime/tools/sfx/rush.ogg"
     raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(effect),"-ac","1","-ar","24000","-f","s16le","-"])
     assert len(raw)>9600

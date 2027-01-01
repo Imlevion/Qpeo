@@ -26,7 +26,7 @@ jobs:
       - name: Install actual virtual display and system Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil python3-numpy gcc blender proot mesa-utils
+          sudo apt-get install -y xvfb xdotool xauth ffmpeg python3-tk python3-pil python3-numpy gcc blender proot mesa-utils pulseaudio pulseaudio-utils libasound2-plugins
       - name: Native transport and actual display tests
         env:
           QPEO_REQUIRE_GENERAL: '1'
@@ -60,6 +60,7 @@ jobs:
           blender -b -t 2 --factory-startup --python-exit-code 1 -P devtools/test_vfx.py
           /usr/bin/python3 devtools/test_sfx.py
           /usr/bin/python3 devtools/test_preview_audio.py
+          QPEO_AUDIO_TEST=1 /usr/bin/python3 devtools/test_pulse.py
           /usr/bin/python3 devtools/test_mobile_budget.py
           QPEO_RENDER_DIR="$RUNNER_TEMP/angles" xvfb-run -a blender -b -t 2 --factory-startup --python-exit-code 1 -P runtime/tools/qpeo_angles.py
           test -s "$RUNNER_TEMP/angles/frame.png"

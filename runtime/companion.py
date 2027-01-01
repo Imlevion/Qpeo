@@ -126,6 +126,7 @@ def probe_environment(packages):
         oidn_cpu_cli=bool(re.search(r"CPU",devices,re.I)) if devices else (False if not shutil.which("oidnDenoise",path=env["PATH"]) else None),
         ffmpeg=ff[2] if len(ff)>2 else None,encoders=support(enc,"libx264 libx265 libvpx-vp9 libaom-av1 aac libopus"),
         filters=support(filters,"hqdn3d nlmeans minterpolate zscale loudnorm alimiter amix"),
+        audio="PulseAudio installed" if all(shutil.which(x) for x in ("pulseaudio","parec","pactl")) else "FIFO only. For native app playback install via apt: pulseaudio pulseaudio-utils libasound2-plugins",
         apt="Debian /usr/bin/python3: apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select missing packages)",
         usage="null=unknown. env_snapshot checks=[cmd:name,py:module,blender:feature,encoder:name,filter:name,deb:package]. Presence is not feature parity. Prefer Cycles OIDN then CPU CLI. $QPEO_TOOLS has qpeo_denoise.render, qpeo_vfx.demo and qpeo_sfx.mix (8 CC0 samples).")
 
@@ -172,11 +173,66 @@ class Session:
     def __init__(self,root,packages):
         self.packages=packages;self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
         for p in (self.project,self.outputs,self.renders):p.mkdir(parents=True)
+        self.pulse=self.monitor=self.pulse_dir=None
         self.audio_fd=None
         self.audio_buffer=bytearray()
         self.audio_lock=threading.Lock()
         self.audio_stop=threading.Event()
         self.files={};self.total=0;self.proc=None;self.display=None;self.capture=None;self.frame_cv=threading.Condition();self.latest=None;self.last_delivered=0;self.log=None;self.deadline=0;self.outputs_expected=[];self.result=None;self.export={};self.sequence=0;self.last=time.monotonic()
+    def stop_pulse(self):
+        for proc in (self.monitor,self.pulse):
+            if proc:
+                if proc.poll() is None:kill(proc)
+                if proc.stdout:proc.stdout.close()
+        self.monitor=self.pulse=None
+        if self.pulse_dir:self.pulse_dir.cleanup();self.pulse_dir=None
+    def pulse_start(self,env):
+        # A private playback-only server. No hardware discovery, network
+        # listener, microphone, shared user daemon or machine-wide config.
+        if not all(shutil.which(x) for x in ("pulseaudio","parec","pactl")):return
+        try:
+            self.pulse_dir=tempfile.TemporaryDirectory(prefix="qa")
+            root=Path(self.pulse_dir.name)
+            sock=root/"s"
+            cookie=root/"cookie"
+            cookie.write_bytes(os.urandom(256))
+            settings=dict(PULSE_RUNTIME_PATH=str(root),PULSE_STATE_PATH=str(root),
+                PULSE_COOKIE=str(cookie),PULSE_SERVER="unix:"+str(sock),PULSE_SINK="preview")
+            args=["pulseaudio","-n","--daemonize=no","--use-pid-file=no","--exit-idle-time=-1",
+                "--disable-shm=yes","--realtime=no","--high-priority=no",
+                "-L","module-null-sink sink_name=preview format=s16le rate=24000 channels=1",
+                "-L",f"module-native-protocol-unix socket={sock} auth-cookie={cookie}"]
+            self.pulse_env={**env,**settings}
+            log=sys.stderr if os.environ.get("QPEO_AUDIO_TEST") else subprocess.DEVNULL
+            self.pulse=subprocess.Popen(args,env=self.pulse_env,stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,stderr=log,start_new_session=True)
+            limit=time.monotonic()+2
+            while not sock.exists():
+                if self.pulse.poll() is not None or time.monotonic()>limit:raise OSError()
+                time.sleep(.02)
+            subprocess.run(["pactl","info"],env=self.pulse_env,check=True,timeout=2,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if list(Path("/usr/lib").glob("*/alsa-lib/libasound_module_pcm_pulse.so")):
+                conf=root/"alsa.conf"
+                conf.write_text('</usr/share/alsa/alsa.conf>\npcm.!default { type pulse }\nctl.!default { type pulse }\n')
+                settings["ALSA_CONFIG_PATH"]=str(conf)
+            env.update(settings)
+        except (OSError,subprocess.SubprocessError):
+            self.stop_pulse()
+    def audio_route(self):
+        if self.pulse and self.pulse.poll() is None:return "PulseAudio + FIFO"
+        return "FIFO" if self.audio_fd is not None else "unavailable"
+    def pulse_read(self):
+        # Begin pulling the sink monitor only when the owner enables playback.
+        if not self.pulse or self.pulse.poll() is not None:return b""
+        if not self.monitor or self.monitor.poll() is not None:
+            if self.monitor:self.monitor.stdout.close()
+            self.monitor=subprocess.Popen(["parec","-d","preview.monitor","--raw","--format=s16le",
+                "--channels=1","--rate=24000","--latency-msec=40"],env=self.pulse_env,
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+            os.set_blocking(self.monitor.stdout.fileno(),False)
+        self.monitor_last=time.monotonic()
+        return (os.read(self.monitor.stdout.fileno(),65536) if __import__("select").select([self.monitor.stdout],[],[],0)[0] else b"")[-9600:]
     def audio_start(self,env):
         # A private FIFO, drained even when the Android viewer is muted.
         # 24 kHz mono signed 16-bit PCM. Keep only the most recent 200 ms.
@@ -187,6 +243,7 @@ class Session:
         except OSError:return
         self.audio_fd=fd
         env["QPEO_AUDIO_FIFO"]=str(pipe)
+        self.pulse_start(env)
         def drain():
             import select
             try:
@@ -204,9 +261,12 @@ class Session:
             size=len(self.audio_buffer)//2*2
             raw=self.audio_buffer[:size]
             del self.audio_buffer[:size]
-        return {"pcm":base64.b64encode(raw).decode()}
+        try:system=self.pulse_read()
+        except OSError:system=b""
+        return {"pcm":base64.b64encode(raw or system).decode()}
     def terminate(self):
         self.audio_stop.set()
+        self.stop_pulse()
         kill(self.proc);kill(self.capture);kill(self.display)
         if self.log:self.log.close();self.log=None
     def close(self):self.terminate();shutil.rmtree(self.root,ignore_errors=True)
@@ -480,6 +540,9 @@ class Runner:
         with self.lock:
             now=time.monotonic()
             for k,s in list(self.sessions.items()):
+                if s.monitor and now-s.monitor_last>1:
+                    if s.monitor.poll() is None:kill(s.monitor)
+                    s.monitor.stdout.close();s.monitor=None
                 if s.display and s.deadline and now>s.deadline+30:
                     s.close();del self.sessions[k];continue
                 if s.proc and s.proc.poll() is None and not s.display:
@@ -579,7 +642,7 @@ class Runner:
                     frame=s.render_frame() if rc==0 else None
                     if frame:s.result["frame"]=frame
                 return s.result
-            if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence,"graphics":getattr(s,"graphics",None)}
+            if op=="status":return {"phase":"running" if s.display and s.display.poll() is None else "closed","process_exit":s.proc.poll() if s.proc else None,"sequence":s.sequence,"audio":s.audio_route(),"graphics":getattr(s,"graphics",None)}
             if op in ("observe","peek"):return s.frame(peek=op=="peek")
             if op=="input":return s.input(a)
             if op=="export":return {"artifacts":s.result_files(a.get("outputs"))}

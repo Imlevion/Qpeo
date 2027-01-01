@@ -182,7 +182,7 @@ public final class PreviewActivity extends Activity {
         autoShare=new CheckBox(this);
         autoShare.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff126963));autoShare.setText("Auto-share while Preview is open");autoShare.setTextColor(INK);
         autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare,spaced(-1,-2,0,0,6,0,0));
-        audio=new CheckBox(this);audio.setText("Linux audio · QPEO_AUDIO_FIFO");audio.setVisibility(View.GONE);
+        audio=new CheckBox(this);audio.setText("Linux audio · Live");audio.setVisibility(View.GONE);
         bottomControls.addView(audio);
         audio.setOnCheckedChangeListener((v,on)->{
             int generation=++soundGeneration;

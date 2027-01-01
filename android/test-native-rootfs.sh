@@ -30,7 +30,9 @@ chmod 700 "$work/run.sh"
 "$work/run.sh" /usr/bin/python3 -c 'import PIL,platform; print("Bionic PRoot guest:",platform.machine(),PIL.__version__)'
 # Real package-manager network and executable installation inside the guest.
 "$work/run.sh" /usr/bin/apt-get update
-"$work/run.sh" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends tree python3-numpy procps blender ffmpeg godot3-server
+"$work/run.sh" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends tree python3-numpy procps blender ffmpeg godot3-server pulseaudio pulseaudio-utils libasound2-plugins
+cp "$repo/devtools/test_pulse.py" "$work/rootfs/opt/qpeo/"
+"$work/run.sh" /usr/bin/env QPEO_AUDIO_TEST=1 /usr/bin/python3 /opt/qpeo/test_pulse.py
 "$work/run.sh" /usr/bin/tree --version
 "$work/run.sh" /usr/bin/python3 -c 'import numpy as n; assert int(n.array([1,2,3]).sum())==6; print("Native NumPy shared-library execution: PASS")'
 "$work/run.sh" /usr/bin/blender --version
