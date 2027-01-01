@@ -122,3 +122,13 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Chrome checked a single local execution control, combined Linux consent, Settings bounds and outer list overflow at 320×640, 360×720, 420×900, 800×1200 and 1200×800.
 - The Companion test runs concurrent Linux commands, rejects a reserved output name and simulated low-memory admission, cancels by ID and starts a second command alongside Blender. A separate Linux loopback test ran Blender Cycles at 512×512 with 32 samples. Python returned 42 while the render job was pending, then the staged PNG signature was verified. A simulated mixed-worker test checked two Linux jobs and one Python job, native journal recovery entries and per-job preview selection.
 - Qpeo-0.29.0-rc8-release.apk (30,529,153 bytes), SHA-256 `01988c11379b3acc9f4b8b7ba9f9c24634d92fbdb8442ce28370680b5472c534`. Verified ZIP integrity and v2/v3 signatures with the RC7 certificate. Runtime extension unchanged.
+
+## 0.29.0-rc9
+
+- [Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53076242035) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53076685889) on [the same source](https://github.com/Imlevion/Qpeo/commit/c9701358982d845002b1e0dc808a33c9d4455079).
+- A native exit-7 job emitted 120,020 characters. Tests retrieved the failure in the default tail and reconstructed the original text from local slices on Linux, ARM64 PRoot and the bundled rootfs path. The JavaScript test joined worker chunks including a Unicode character at the split point.
+- [Mobile payload benchmark](mobile-efficiency.md) covers the compact catalog, log response, read response and short batch. A separate authenticated MCP HTTP run saved a Linux playbook, checked a selected Python file, compiled it, executed it, and verified the owner-action response after Linux permission was revoked.
+- Adapter tests cover an internal directory restore, purge, simulated SAF recovery into Projects and existing apply/rollback conflict checks. The Android compilation job covers SafFolder and LocalRuntimeHost. Browser checks cover five sizes.
+- Both signed APKs passed ZIP and APK v2/v3 signature checks. Their certificate SHA-256 matches the previous main app and Runtime extension. The packaged worker and companion matched the tested source byte for byte.
+- Qpeo-0.29.0-rc9-release.apk (30,549,633 bytes), SHA-256 `b0991861d362ad6a22273d5955ce5bfe24221557a03d7c179d24d5fa0b3f633a`.
+- Qpeo-Runtime-0.29.0-rc9-release.apk (2,586,904 bytes), SHA-256 `98fd9fb46bc9aa663a3cfa9e2481d96d2b4dd5ba424aac31609f1f037e1e6c28`.

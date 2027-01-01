@@ -1,6 +1,8 @@
 # Quickstart — from folder to completed artifact
 
-For Qpeo 0.29.0-rc8 and Qpeo Runtime 0.29.0-rc1. Update the main app in place using the same release certificate; the existing Runtime extension remains compatible; the previously imported verified Debian rootfs is unchanged. The native extension and rootfs are optional for non-native jobs.
+For RC9, finish running jobs and update Qpeo and Qpeo Runtime in place. Restart the Runtime service so it loads the new companion. Existing imported Debian installations can stay in place. Users of built-in Python, JS and WebView alone only need the main app.
+
+See [log pages, batch examples, playbooks and undo](mobile-efficiency.md).
 
 ## 1. Connect your local Linux environment
 

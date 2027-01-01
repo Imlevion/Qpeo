@@ -12,19 +12,23 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc8 (29007) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc1 (3) | Signed release candidate |
+| Android app | 0.29.0-rc9 (29008) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc9 (4) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53069511633) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53070048164) | App update assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53076242035) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53076685889) | Both APKs assembled after the complete gate |
 
-**0.29.0-rc8 — 1 January 2027.** Open a recent project, then choose **Start & open** to copy the prompt and launch your AI app when access is ready. To prepare a message without granting access, use **Copy prompt without starting**. Extra handoff options are under **Other ways to open**.
+**0.29.0-rc9 — 1 January 2027.** Run a short multi-step task in one MCP call, reuse named scripts, and request specific log ranges by job ID. Long local logs stay compressed on the phone. Undo staged edits by backup ID or restore a deleted folder from Manage projects. Repeated calls receive an advisory warning. Native commands still run under the existing trust grant without a command allowlist.
+
+[Mobile MCP measurements and examples](docs/mobile-efficiency.md) show a catalog reduction from 3,706 to 2,978 bytes. One failed job with repeated progress lines went from 2,135 to 280 bytes while keeping the error visible.
+
+Open a recent project, then choose **Start & open** to copy the prompt and launch your AI app when access is ready. To prepare a message without granting access, use **Copy prompt without starting**. Extra handoff options are under **Other ways to open**.
 
 **Enable local execution → Allow all · including Linux** lets an AI start a Blender render and run a separate check while it waits. Android memory availability and CPU count determine whether Qpeo admits one, two or three local jobs. Each has an ID for status, cancellation and frame retrieval. Python and JavaScript in the built-in runtime still share one worker. See [parallel work](docs/quickstart.md#let-the-ai-work-while-a-render-runs).
 
 The home screen keeps Settings visible while longer project lists scroll independently. Use **Manage local execution** to adjust Linux access without turning off built-in engines.
 
-[Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53069511633) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53070048164) on [the same source](https://github.com/Imlevion/Qpeo/commit/6234605b397c49ec7033820f5b6d3481de8bfb11). The Runtime extension remains on RC1. See [verification](docs/verification.md).
+[Seven integration jobs passed](https://github.com/Imlevion/Qpeo/actions/runs/53076242035) before [packaging](https://github.com/Imlevion/Qpeo/actions/runs/53076685889) on [the same source](https://github.com/Imlevion/Qpeo/commit/c9701358982d845002b1e0dc808a33c9d4455079). Update both APKs in place to enable full Linux log retrieval. See [verification](docs/verification.md).
 
 ## Why Qpeo?
 

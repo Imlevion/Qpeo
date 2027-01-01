@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc9 — compact mobile MCP and local recovery (2027-01-01)
+
+- Updated both APKs. The Linux companion exposes authenticated log chunks for the matching workspace and job. Local workers stream long output for private compressed storage.
+- Shortened discovery, source receipts and initial logs. Added file preflight, bounded waits, source plus execution batches, optional playbooks and repeat warnings.
+- Added hash-checked staged undo and owner-only project trash with recovery to internal Projects. No new runtime command allowlist.
+- See [measured bytes, limits and examples](docs/mobile-efficiency.md).
+
 ## 0.29.0-rc8 — concurrent local work (2027-01-01)
 
 - Run up to three independent local jobs as available RAM and CPU count allow. Track, cancel and retrieve frames by job ID. Preserve unfinished Linux jobs in the recovery journal and reserve output names across jobs and viewport exports.
