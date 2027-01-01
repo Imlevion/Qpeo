@@ -161,8 +161,8 @@ public class MainActivity extends Activity {
             try{
                 String value=Python.getInstance().getModule("qpeo_android").callAttr("diagnostics").toString();
                 ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Qpeo safe diagnostics",value));
-                new AlertDialog.Builder(this).setTitle("Safe diagnostics copied").setMessage(value).setPositiveButton("Close",null).show();
-            }catch(Exception ex){new AlertDialog.Builder(this).setMessage("Diagnostics are currently unavailable.").setPositiveButton("Close",null).show();}
+                Toast.makeText(this,words("App status copied","Status aplikasi disalin"),Toast.LENGTH_SHORT).show();
+            }catch(Exception ex){Toast.makeText(this,words("Could not copy app status","Status aplikasi gagal disalin"),Toast.LENGTH_LONG).show();}
             return true;
         }
         if ("qpeo://native-managed".equals(u.toString()) && loaded!=null) {openManagedRuntime();return true;}
@@ -300,42 +300,67 @@ public class MainActivity extends Activity {
                 &&getPackageManager().getApplicationInfo("id.qpeo.runtime",0).uid!=android.os.Process.myUid();
         }catch(Exception e){return false;}
     }
+    private boolean indonesian(){
+        try{return "id".equals(Python.getInstance().getModule("qpeo_android").callAttr("preferences").callAttr("get","language").toString());}
+        catch(Exception ignored){return false;}
+    }
+    private String words(String en,String id){return indonesian()?id:en;}
     private void openManagedRuntime(){
-        if(!managedRuntimeTrusted()){Toast.makeText(this,"Qpeo Runtime extension missing or signature mismatch. Install the matching Qpeo Runtime extension.",Toast.LENGTH_LONG).show();return;}
-        Intent i=new Intent().setClassName("id.qpeo.runtime","id.qpeo.runtime.SetupActivity");
+        if(!managedRuntimeTrusted()){Toast.makeText(this,words("Install the matching Qpeo Runtime APK first. You can skip this for basic Python and JavaScript.","Pasang APK Qpeo Runtime yang sesuai dulu. Untuk Python dasar dan JavaScript, lewati saja."),Toast.LENGTH_LONG).show();return;}
+        Intent i=new Intent().setClassName("id.qpeo.runtime","id.qpeo.runtime.SetupActivity").putExtra("idLanguage",indonesian());
         try{startActivityForResult(i,MANAGED_RUNTIME);}
         catch(Exception e){Toast.makeText(this,"Could not open trusted runtime extension.",Toast.LENGTH_LONG).show();}
     }
-    private void showNativeConfig(){
-        EditText secret=new EditText(this);secret.setHint("Local companion pairing key");secret.setInputType(129);secret.setSingleLine(true);secret.setSaveEnabled(false);
-        secret.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("Trusted on-device Linux companion").setMessage("Start the Qpeo companion in a dedicated Termux/Linux installation on this phone. Pair using its displayed key. It can run trusted code with the companion's permissions. Never use a runner containing sensitive files. No cloud compute.")
-            .setView(secret).setPositiveButton("Save",null).setNegativeButton("Cancel",null).setNeutralButton("Forget",null).create();
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
-        dialog.getButton(-1).setOnClickListener(v->saveNative(secret.getText().toString().trim(),dialog));
-        dialog.getButton(-3).setOnClickListener(v->saveNative("",dialog));
+    private void showNativeConfig(){showConnection(false);}
+    private void showRuntimeConfig(){showConnection(true);}
+    private void showConnection(boolean cloud){
+        Dialog dialog=new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.view.Window w=dialog.getWindow();
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+        int pad=StudioStyle.dp(card,20);card.setPadding(pad,pad,pad,pad);
+        card.setBackground(StudioStyle.paper(card,StudioStyle.CREAM,0,24));scroll.addView(card);
+        TextView title=new TextView(this);title.setText(cloud?words("Cloud server","Server cloud"):words("Link Termux","Hubungkan Termux"));
+        title.setTextSize(23);title.setTextColor(StudioStyle.INK);title.setTypeface(null,1);card.addView(title);
+        TextView note=new TextView(this);note.setTextSize(15);note.setTextColor(0xff415f61);note.setPadding(0,pad/2,0,pad);
+        note.setText(cloud?words("Only for your own Qpeo Modal server. Uploads need separate approval per project and may cost money.","Khusus server Qpeo Modal milikmu. Unggahan perlu izin per proyek dan bisa berbayar."):
+        words("Using Qpeo Runtime? Skip this. Otherwise paste the key shown by Qpeo in Termux. Code can access files and networks available to Termux.","Pakai Qpeo Runtime? Lewati ini. Jika pakai Termux, tempel kunci dari Qpeo di Termux. Kode dapat mengakses file dan jaringan Termux."));card.addView(note);
+        EditText endpoint=new EditText(this),secret=new EditText(this);
+        endpoint.setHint("https://…modal.run");secret.setHint(words("Access key","Kunci akses"));
+        for(EditText field:new EditText[]{endpoint,secret}){
+            if(field==endpoint&&!cloud)continue;
+            field.setSingleLine(true);field.setInputType(field==secret?129:17);field.setSaveEnabled(false);
+            field.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            field.setBackground(StudioStyle.paper(field,Color.WHITE,0xff96bcaf,14));field.setTextColor(StudioStyle.INK);field.setHintTextColor(0xff627574);field.setTextSize(16);
+            field.setPadding(pad,pad*3/4,pad,pad*3/4);card.addView(field);((LinearLayout.LayoutParams)field.getLayoutParams()).bottomMargin=pad/2;
+        }
+        Button save=new Button(this),cancel=new Button(this),remove=new Button(this);
+        save.setText(words("Save connection","Simpan koneksi"));cancel.setText(words("Cancel","Batal"));remove.setText(words("Forget saved key","Hapus kunci tersimpan"));
+        for(Button action:new Button[]{save,cancel,remove}){
+            StudioStyle.action(action,action==save?StudioStyle.GOLD:action==cancel?StudioStyle.MINT:StudioStyle.CREAM);
+            card.addView(action);((LinearLayout.LayoutParams)action.getLayoutParams()).topMargin=pad/2;
+        }
+        remove.setTextColor(0xff923e31);cancel.setOnClickListener(v->dialog.dismiss());
+        save.setOnClickListener(v->{
+            String value=secret.getText().toString().trim();
+            if(value.isEmpty()||(cloud&&endpoint.getText().toString().trim().isEmpty())){secret.setError(words("Complete the fields","Lengkapi isian"));return;}
+            if(cloud)saveRuntime(endpoint.getText().toString().trim(),value,dialog);else saveNative(value,dialog);
+        });
+        remove.setOnClickListener(v->{
+            if(remove.getTag()==null){remove.setTag(true);remove.setText(words("Tap again to forget","Ketuk lagi untuk menghapus"));return;}
+            if(cloud)saveRuntime("","",dialog);else saveNative("",dialog);
+        });
+        dialog.setContentView(scroll);dialog.show();w.setLayout(Math.min(StudioStyle.dp(card,440),getResources().getDisplayMetrics().widthPixels-2*pad),-2);
     }
-    private void saveNative(String key,AlertDialog dialog){
+    private void saveNative(String key,Dialog dialog){
         try{Python.getInstance().getModule("qpeo_android").callAttr("save_native_config",key);dialog.dismiss();view.evaluateJavascript("refresh()",null);}
         catch(Exception e){Toast.makeText(this,"Check pairing key and finish active project first.",Toast.LENGTH_LONG).show();}
     }
-    private void showRuntimeConfig(){
-        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);
-        int pad=Math.round(getResources().getDisplayMetrics().density*18);fields.setPadding(pad,0,pad,0);
-        EditText endpoint=new EditText(this);endpoint.setHint("https://your-runner.modal.run");
-        endpoint.setInputType(17);endpoint.setSingleLine(true);endpoint.setSaveEnabled(false);
-        EditText secret=new EditText(this);secret.setHint("Runtime access key");secret.setInputType(129);secret.setSingleLine(true);
-        secret.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);secret.setSaveEnabled(false);
-        fields.addView(endpoint);fields.addView(secret);
-        AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("External runtime").setMessage("Optional. Enter your deployed Qpeo Modal Runner URL and its access key once. Credentials stay encrypted on this device. Cloud usage may incur charges. Enable uploads separately for each project.")
-            .setView(fields).setPositiveButton("Save",null).setNegativeButton("Cancel",null).setNeutralButton("Forget",null).create();
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
-        dialog.getButton(-1).setOnClickListener(v->saveRuntime(endpoint.getText().toString().trim(),secret.getText().toString().trim(),dialog));
-        dialog.getButton(-3).setOnClickListener(v->saveRuntime("","",dialog));
-    }
-    private void saveRuntime(String url,String key,AlertDialog dialog){
+    private void saveRuntime(String url,String key,Dialog dialog){
         try{
             Python.getInstance().getModule("qpeo_android").callAttr("save_runtime_config",url,key);
             dialog.dismiss();view.evaluateJavascript("refresh()",null);

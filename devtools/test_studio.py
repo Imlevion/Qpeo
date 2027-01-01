@@ -311,6 +311,13 @@ def check(size=None):
       if(a==='settings'){
         await sleep(650);message('Test settings error');auditStack();message('');
         exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
+        if($('extraTools').open||$('manualLinux').getBoundingClientRect().height)throw Error('Manual setup exposed');
+        hit('#linuxGuide');hit('#extraTools summary').click();await sleep(380);
+        hit('#manualLinux');hit('#cloudSetup');auditStack();
+        hit('#extraTools summary').click();await sleep(300);
+        drawHome({...current,runtime:{native_configured:true}});
+        if(!$('linuxGuideTitle').textContent.includes('Open Qpeo Runtime'))throw Error('Missing returning user shortcut');
+        drawHome(current);
         hit('#settingsDiagnostics');hit('#langPicker').click();await sleep(400);
         hit('.dialogOption:nth-child(2)').click();
         if(document.getElementById('lang').value!=='id')throw Error('Language selection failed');

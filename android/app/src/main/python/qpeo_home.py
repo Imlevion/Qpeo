@@ -511,14 +511,14 @@ const access=document.createElement('p');access.id='accessStatus';
 const handoffNote=document.createElement('p');handoffNote.id='handoffNote';
 const visualPreview=document.createElement('a');visualPreview.className='action wide';visualPreview.href='qpeo://visual-preview';visualPreview.textContent=tr('Preview & share visual','Pratinjau & bagikan visual');
 visualPreview.id='visualPreview';visualPreview.style.margin='8px 0';
-const runtimeSettings=document.createElement('div');runtimeSettings.className='panel';
-const runtimeTitle=document.createElement('h2');runtimeTitle.textContent=tr('Execution runtime','Runtime eksekusi');
-const runtimeConfigState=document.createElement('p');runtimeConfigState.id='runtimeConfigState';
-const runtimeConfig=document.createElement('a');runtimeConfig.className='action wide';runtimeConfig.href='qpeo://runtime-config';
-runtimeConfig.textContent=tr('Configure optional cloud runner','Atur cloud runner opsional');
-const nativeConfig=document.createElement("a");nativeConfig.className="action wide";nativeConfig.href="qpeo://native-config";nativeConfig.textContent=tr("Pair on-device Linux companion","Pasangkan companion Linux di HP");
-const managedConfig=document.createElement("a");managedConfig.className="action wide";managedConfig.href="qpeo://native-managed";managedConfig.textContent=tr("Set up Qpeo local Linux runtime","Siapkan runtime Linux lokal Qpeo");
-runtimeSettings.append(runtimeTitle,runtimeConfigState,managedConfig,nativeConfig,runtimeConfig);
+const runtimeSettings=document.createElement('div');runtimeSettings.id='workOptions';
+const managedConfig=localAction('linuxGuide','','qpeo://native-managed');
+const nativeConfig=localAction('manualLinux','','qpeo://native-config');
+const runtimeConfig=localAction('cloudSetup','','qpeo://runtime-config');
+const extraTools=document.createElement('details');extraTools.id='extraTools';
+const extraLabel=document.createElement('summary');extraLabel.textContent=tr('Other ways to run code','Cara lain menjalankan kode');
+extraTools.append(extraLabel,nativeConfig,runtimeConfig);
+runtimeSettings.append(managedConfig,extraTools);
 settings.append(runtimeSettings);
 function runtimeControl(id){
  const wrap=document.createElement('div');wrap.className='panel runtimeControls';
@@ -721,8 +721,12 @@ function drawHome(d){
  const h=d.hub;if(!h)return;
  const configured=!!d.device.configured;
  const rt=d.runtime||{};
- text('runtimeConfigState',rt.cloud_configured?tr('Local runtime first · optional cloud configured.','Runtime lokal utama · cloud opsional sudah diatur.'):tr('Local runtime first · no cloud runner needed.','Runtime lokal utama · tidak perlu cloud runner.'));
- runtimeConfig.hidden=d.phase!=='idle';nativeConfig.hidden=d.phase!=='idle';managedConfig.hidden=d.phase!=='idle';
+ runtimeSettings.hidden=d.phase!=='idle';
+ const paired=!!rt.native_configured;
+ text('linuxGuideTitle',paired?tr('Open Qpeo Runtime','Buka Qpeo Runtime'):tr('Add Linux tools','Tambahkan alat Linux'));
+ text('linuxGuideNote',paired?tr('Key saved. Open to start or reconnect Linux.','Kunci tersimpan. Buka untuk menyalakan atau menyambungkan ulang Linux.'):tr('Optional for Blender and desktop tools. Basic Python and JavaScript are built in.','Opsional untuk Blender dan alat desktop. Python dasar dan JavaScript sudah tersedia.'));
+ text('cloudSetupTitle',rt.cloud_configured?tr('Manage cloud access','Kelola akses cloud'):tr('Use a cloud server','Gunakan server cloud'));
+ $('settingsStart').hidden=!!d.device.configured||d.phase!=='idle';
  for(const id of ['runtimePreparedButton','runtimeActiveButton']){
    const b=$(id),cloud=$(id+'Cloud'),repair=$(id+'Repair');
    b.disabled=locked||!rt.local_available;
@@ -806,6 +810,8 @@ $('start').onclick=()=>runProject();
 
 CONTROLS=r"""
 const iconPaths={
+  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
+  help:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M9 9a3 3 0 1 1 4 3q-1 0-1 2M12 17h.01',
   sky:'M6 17a4 4 0 0 1 .6-8 5.5 5.5 0 0 1 10.7-1.1A4.6 4.6 0 1 1 18 17H6 M9 13l3-3 3 3M12 10v10',
   plane:'M3 9 21 3l-6 18-4-8-8-4ZM11 13 21 3',
   phone:'M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM11 18h2',
@@ -827,6 +833,31 @@ accountTitle.remove();hub.firstElementChild.append(accountBox);
 accountLabel.prepend(glyph('sky'));deviceTitle.prepend(glyph('phone'));
 $('login').prepend(glyph('plane'));$('token').prepend(glyph('key'));
 
+function settingRow(el,kind,title,note){
+ el.className='action prefLink';const block=document.createElement('span'),name=document.createElement('strong'),hint=document.createElement('small');
+ name.id=el.id+'Title';hint.id=el.id+'Note';name.textContent=title;hint.textContent=note;
+ block.append(name,hint);el.replaceChildren(glyph(kind),block);
+}
+const startHelp=document.createElement('button');startHelp.id='settingsStart';startHelp.type='button';
+settingRow(startHelp,'plane',tr('Connect your AI first','Hubungkan AI dulu'),tr('Choose your AI app, then follow the connection steps. You can skip Linux.','Pilih aplikasi AI dan ikuti petunjuknya. Linux boleh dilewati.'));
+startHelp.onclick=()=>{gotoSection('setup');accountBox.open=true};
+settings.querySelector('summary').after(startHelp);
+settingRow(managedConfig,'phone','','');
+settingRow(nativeConfig,'key',tr('Pair with a Termux key','Hubungkan lewat kunci Termux'),tr('Only for a Linux setup you started yourself. Skip if using Qpeo Runtime.','Khusus Linux yang kamu jalankan sendiri di Termux. Lewati jika pakai Qpeo Runtime.'));
+settingRow(runtimeConfig,'sky','',tr('For your own server. Uploads use the internet and may cost money.','Untuk server milikmu. Unggahan memakai internet dan bisa berbayar.'));
+settingRow(manageButton,'folder',tr('Manage projects','Kelola proyek'),tr('Remove folders or restore deleted projects.','Hapus folder atau pulihkan proyek terhapus.'));
+settingRow(settingsDiagnostic,'help',tr('Copy troubleshooting info','Salin info untuk bantuan'),tr('Copy app status without keys or file paths.','Salin status aplikasi tanpa kunci atau lokasi file.'));
+const devicePanel=document.createElement('details'),deviceLabel=document.createElement('summary');
+devicePanel.id='devicePanel';deviceLabel.textContent=tr('Phone details','Detail HP');
+devicePanel.append(deviceLabel,$('deviceInfo'));deviceTitle.replaceWith(devicePanel);
+devicePanel.nextElementSibling?.remove();
+const toolsHeading=document.createElement('h2');toolsHeading.textContent=tr('Tools on this phone','Alat di HP ini');
+runtimeSettings.prepend(toolsHeading);
+$('savePrefs').after(runtimeSettings,manageButton,settingsDiagnostic,devicePanel);
+const scopeText=settings.querySelector('label[for=scope]');
+scopeText.textContent=tr('Project size limit (MiB)','Batas ukuran proyek (MiB)');
+const sizeTip=document.createElement('p');sizeTip.textContent=tr('Keep the default unless your selected files are too large.','Biarkan seperti ini kecuali file pilihanmu terlalu besar.');
+$('scope').after(sizeTip);
 const soundLabel=document.createElement('label'),soundPref=document.createElement('input');
 soundLabel.className='check';soundPref.type='checkbox';soundPref.id='studioSound';soundPref.checked=false;
 soundLabel.append(soundPref,tr('Voice & sound effects','Suara & efek bunyi'));
@@ -1196,3 +1227,18 @@ STYLE += r"""
 .dialogPaper .runtimeControls a.action{display:flex;align-items:center;justify-content:center;color:#12585d;background:#e6f1e9;border-radius:12px;text-decoration:none;padding:10px}
 .dialogPaper .runtimeControls .dialogOption{margin:0}
 """
+
+STYLE += r'''
+#settings .prefLink:not([hidden]){display:grid!important;grid-template-columns:36px minmax(0,1fr) 10px;align-items:center;gap:12px;width:100%;height:auto;white-space:normal;text-align:left;padding:15px 13px;margin:0 0 14px!important;background:#fffef9;border:1px solid #e4d9bf;border-radius:19px;color:#12394c;box-shadow:0 3px 0 #e5d4ad72;text-transform:none;letter-spacing:0;line-height:1.32}
+#settings .prefLink:after{content:"";width:7px;height:7px;border:solid #197270;border-width:2px 2px 0 0;transform:rotate(45deg)}
+#settings .prefLink .sieveIcon{width:36px;height:36px;padding:8px;border-radius:13px;background:#d6f4e8;color:#086660;box-sizing:border-box}
+#settings .prefLink strong,#settings .prefLink small{display:block;overflow-wrap:anywhere;font-size:16px;font-weight:800}
+#settings .prefLink small{font-size:13px;font-weight:500;color:#4b605e;line-height:1.45;margin-top:4px}
+#settings :is(#settingsStart,#linuxGuide){background:#dbf5eb;border-color:#a5d6c5}
+#settings :is(#settingsStart,#linuxGuide) .sieveIcon{background:#ffcd61;color:#12394c}
+#settings #workOptions h2{margin:22px 0 12px}
+#settings :is(#extraTools,#devicePanel)>summary{padding:13px 4px;min-height:46px;color:#116560;font-weight:750;font-size:15px}
+#settings #scope{margin-bottom:4px}
+#settings #scope+p{margin:4px 0 16px;color:#58645b;font-size:13px}
+#settings #deviceInfo{background:#f6eed8;padding:14px;border-radius:16px;font-size:14px}
+'''
