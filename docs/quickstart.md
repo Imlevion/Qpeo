@@ -1,8 +1,8 @@
 # Quickstart — from folder to completed artifact
 
-For RC11, finish running jobs and update Qpeo and Qpeo Runtime in place. Restart the Runtime service so it loads the new companion. Existing imported Debian installations can stay in place. Users of built-in Python, JS and WebView alone only need the main app.
+For RC12, finish running jobs and update Qpeo and Qpeo Runtime in place. Restart the Runtime service so it loads the new companion. Existing imported Debian installations can stay in place. Users of built-in Python, JS and WebView alone only need the main app.
 
-See [log pages, batch examples, playbooks and undo](mobile-efficiency.md).
+See [native jobs and floating previews](native-stress.md), [Blender and CC0 tools](native-effects.md) and [log pages, batch examples, playbooks and undo](mobile-efficiency.md).
 
 ## 1. Connect your AI and choose tools
 
@@ -55,9 +55,9 @@ The AI may also use supported visual feedback for websites, plots, data visualiz
 
 ## 5. Observe and save
 
-### Automatic project previews in RC11
+### Automatic project previews in RC12
 
-Update both apps to RC11 for this workflow. Use the active project in Qpeo and refresh the provider’s tool list if it still shows the RC10 commands.
+Update both apps to RC12 for this workflow. Use the active project in Qpeo and refresh the provider’s tool list if it still shows the RC10 commands.
 
 Grant execution only to a trusted project. After pairing, open **Review Linux access for this project** and allow Linux for Blender. If the connection has expired, turn Linux off for the project, restart and reconnect Runtime, then grant Linux access again. Check the native adapter in `runtime_capabilities` for pairing, project permission, reachability and installed tools.
 

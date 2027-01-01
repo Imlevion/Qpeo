@@ -148,3 +148,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Both packages passed ZIP integrity and v2/v3 verification. The signing certificate matches both RC10 APKs. Physical phone upgrades and live provider reconnection still need device confirmation.
 - Qpeo-0.29.0-rc11-release.apk (30,557,825 bytes), SHA-256 `faad793b83731a73d46879a3f7747681e18c3df8fe42a8fcc8776d5154f996db`.
 - Qpeo-Runtime-0.29.0-rc11-release.apk (2,591,000 bytes), SHA-256 `2a4fd5844e177711b4892458bc6ed714ff4bfe95f08c594fdd471605a3a8ae4f`.
+
+## 0.29.0-rc12
+
+- [Source used for both packages](https://github.com/Imlevion/Qpeo/commit/9997973da11edcf2e9ff0ead72800ccb4dd864d4). [All eight native integration jobs, gate and assembly](https://github.com/Imlevion/Qpeo/actions/runs/53133527354) and [three viewport jobs including Android API 30 and 35](https://github.com/Imlevion/Qpeo/actions/runs/53133527380) passed.
+- The ARM64 PRoot test rendered Blender 3.4.1 with external CPU OIDN and tested the stereo mix. Verified the packaged ARM64 libraries, helper sources, all eight sample hashes and unchanged Debian image digest.
+- Both packages passed ZIP integrity and Android v2/v3 signature checks with the RC11 certificate. Test upgrades, OEM background limits and live provider reconnection on physical hardware.
+- Qpeo-0.29.0-rc12-release.apk (30,574,209 bytes), versionCode 29011, SHA-256 `a508ed9ce865da20e00269f9f85db7cd9ee45d1f3695e04a1b392221a4918442`.
+- Qpeo-Runtime-0.29.0-rc12-release.apk (49,803,536 bytes), versionCode 7, SHA-256 `fd2eb09833efc5a350f78d8c3289cc085a5f70242fc258cc71cfca840ba671d8`.
