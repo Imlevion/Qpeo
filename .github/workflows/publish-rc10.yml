@@ -8,7 +8,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Verify signed release files
@@ -21,3 +21,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create v0.29.0-rc10 --prerelease --target 2eaa892b3b628d739efe62fe81c8cafd32c12d7b --title "Qpeo 0.29.0 RC10" --notes "Update Qpeo and Qpeo Runtime in place. Existing Linux installations can be reused. See docs/verification.md for checksums." Qpeo-0.29.0-rc10-release.apk Qpeo-Runtime-0.29.0-rc10-release.apk
+      - name: Check both public downloads without credentials
+        run: |
+          for file in Qpeo*.apk; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc10/$file"
+            curl -fsSL --retry 4 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
