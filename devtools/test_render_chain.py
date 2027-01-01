@@ -81,6 +81,10 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
             snap=remote("env_snapshot")
             assert snap["blender_build"] and "cycles" in snap["blender_build"]["true"]
             assert snap["filters"]["amix"] and snap["encoders"]["aac"]
+            features=remote("env_snapshot",checks=["deb:bash","cmd:python3","py:json","filter:amix","encoder:aac","blender:cycles","cmd:qpeo-missing-792","blender:unknown_1"])
+            assert features["missing"]==["cmd:qpeo-missing-792"] and features["unknown"]==(["blender:unknown_1"] if Path("/var/lib/dpkg/status").is_file() else ["deb:bash","blender:unknown_1"]),features
+            if Path("/var/lib/dpkg/status").is_file():assert features["checks"]["deb:bash"]
+            assert features["checks"]["blender:cycles"]
             rid=remote("runtime_run",engine="native",script='sleep 1; echo once >> "$QPEO_PACKAGE_DIR/starts"; echo yes > "$QPEO_OUTPUT_DIR/marker.txt"',outputs=["marker.txt"])["job"]
             old=(hub.http_thread,hub.backend.thread)
             hub.http.shutdown();hub.backend.http.shutdown()

@@ -84,7 +84,7 @@ class LocalRuntime(ExternalRuntime):
         with self.lock:
             for jid,row in self.recoveries.items():
                 self.reserve()
-                job={"status":"pending","engine":"native","outputs":row["outputs"],"cancel":threading.Event(),"result":None}
+                job={"status":"pending","phase":"running","metrics":{},"engine":"native","outputs":row["outputs"],"cancel":threading.Event(),"result":None}
                 self.jobs[jid]=job;self.current=jid
                 threading.Thread(target=self._worker,args=(jid,job,"native_recover",row),daemon=True).start()
             self.recoveries.clear();self.recovery=None
@@ -124,7 +124,7 @@ class LocalRuntime(ExternalRuntime):
     def operation(self,name,args):
         if not isinstance(args,dict):raise ValueError("Invalid runtime arguments.")
         if name=="env_snapshot":
-            if set(args)-{"refresh"} or type(args.get("refresh",False))!=bool:raise ValueError("env_snapshot accepts refresh boolean")
+            if set(args)-{"refresh","checks"} or type(args.get("refresh",False))!=bool:raise ValueError("env_snapshot accepts checks and refresh boolean")
             if not self.enabled or not self.native_enabled:raise ValueError("Enable native Linux for this project first.")
             info=self.native.send("env_snapshot",**args)
             if self.resources:
@@ -319,12 +319,12 @@ class LocalRuntime(ExternalRuntime):
                         try:
                             d=self.resources()
                             m.update(ram_available_mb=d["available"],thermal_status=d.get("thermal_status"))
-                            previous=job["metrics"]
+                            previous=job.get("metrics",{})
                             m["min_ram_mb"]=min(previous.get("min_ram_mb",d["available"]),d["available"])
                             if type(d.get("thermal_status")) is int:
                                 m["peak_thermal_status"]=max(previous.get("peak_thermal_status",-1),d["thermal_status"])
                         except Exception:pass
-                    prev=job["metrics"]
+                    prev=job.get("metrics",{})
                     if m.get("frame_progress") and prev.get("frame_progress")!=m["frame_progress"]:
                         now=m.get("raw_duration_s",0)
                         last=job.get("frame_start")

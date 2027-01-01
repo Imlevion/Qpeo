@@ -86,8 +86,11 @@ def tools_env(env):
     env["PATH"]=str(TOOLS/"oidn/bin")+":"+env["PATH"]
     return env
 
+def package_env(packages):
+    return tools_env(dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"]))
+
 def probe_environment(packages):
-    env=tools_env(dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"]))
+    env=package_env(packages)
     deadline=time.monotonic()+23
     def probe(*cmd):
         try:
@@ -114,15 +117,56 @@ def probe_environment(packages):
         if not raw:return None
         return {k:bool(re.search(r"(?m)^\s*\S+\s+"+k+r"\s",raw)) for k in names.split()}
     devices=probe("oidnDenoise","--list_devices")
+    inventory={kind:set(re.findall(r"(?m)^\s*\S+\s+([a-zA-Z0-9_-]+)\s",raw)) if raw else None
+               for kind,raw in (("encoder",enc),("filter",filters))}
     paths={k:shutil.which(k,path=env["PATH"]) for k in ("godot","godot4","godot3","godot3-server","magick","convert","ffprobe","gcc","node","python3","libreoffice")}
-    return dict(arch=platform.machine(),cores=os.cpu_count(),python=python,commands={k:v for k,v in paths.items() if v},
+    return dict(_inventory=inventory,arch=platform.machine(),cores=os.cpu_count(),python=python,commands={k:v for k,v in paths.items() if v},
         blender=version[1] if version else None,oidn_native=oidn[1]=="True" if oidn else None,
         blender_build={str(flag).lower():[k for k,v in features.items() if v==flag] for flag in (True,False)} if opts else None,
         oidn_cpu_cli=bool(re.search(r"CPU",devices,re.I)) if devices else (False if not shutil.which("oidnDenoise",path=env["PATH"]) else None),
         ffmpeg=ff[2] if len(ff)>2 else None,encoders=support(enc,"libx264 libx265 libvpx-vp9 libaom-av1 aac libopus"),
         filters=support(filters,"hqdn3d nlmeans minterpolate zscale loudnorm alimiter amix"),
         apt="Debian /usr/bin/python3: apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select missing packages)",
-        usage="null=unverified. Command presence alone does not guarantee desktop features. Check required features before rendering. Use Cycles OIDN if built in, else native oidnDenoise if verified. Never silently change renderer.")
+        usage="null=unknown. env_snapshot checks=[cmd:name,py:module,blender:feature,encoder:name,filter:name,deb:package]. Presence is not feature parity. Prefer Cycles OIDN then native CLI via $QPEO_TOOLS/qpeo_denoise.py.")
+
+def selected_features(info,checks,packages):
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:raise ValueError("Choose 1-32 feature checks")
+    result={};env=package_env(packages)
+    modules=[];debs=[]
+    for key in checks:
+        if not isinstance(key,str) or not re.fullmatch(r"(cmd|py|deb|blender|encoder|filter):[A-Za-z0-9_][A-Za-z0-9._+-]{0,70}",key):
+            raise ValueError("Expected cmd:, py:, deb:, blender:, encoder: or filter: and a name")
+        kind,name=key.split(":")
+        result[key]=None
+        if kind=="cmd":result[key]=bool(shutil.which(name,path=env["PATH"]))
+        elif kind=="py":
+            if not name.isidentifier():raise ValueError("Choose top-level Python modules")
+            modules.append(name)
+        elif kind=="deb":debs.append(name)
+        elif kind=="blender":
+            if name=="oidn":result[key]=info["oidn_native"]
+            elif name=="oidn_cli":result[key]=info["oidn_cpu_cli"]
+            else:
+                for value,names in (info["blender_build"] or {}).items():
+                    if name in names:result[key]=value=="true"
+        else:
+            known=info["_inventory"][kind]
+            if known is not None:result[key]=name in known
+    if modules:
+        try:
+            raw=subprocess.check_output(["python3","-c","import json,importlib.util as u,sys;print(json.dumps([bool(u.find_spec(x)) for x in sys.argv[1:]]))",*modules],
+                timeout=3,env=env,stderr=subprocess.DEVNULL)
+            for name,value in zip(modules,json.loads(raw)):result["py:"+name]=value
+        except (ValueError,OSError,subprocess.SubprocessError):pass
+    if debs and Path('/var/lib/dpkg/status').is_file():
+        try:
+            rows=subprocess.run(["dpkg-query","-W","-f=${Package}\t${Status}\t${Version}\n",*debs],
+                timeout=3,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            if rows.returncode in (0,1):
+                installed={k:v for k,state,v in (line.split("\t") for line in rows.stdout.splitlines()) if state.endswith(" ok installed")}
+                for name in debs:result["deb:"+name]=installed.get(name,False)
+        except (ValueError,OSError,subprocess.SubprocessError):pass
+    return {"checks":result,"unknown":[k for k,v in result.items() if v is None],"missing":[k for k,v in result.items() if v is False]}
 
 class Session:
     def __init__(self,root,packages):
@@ -367,7 +411,9 @@ class Runner:
                 key=[(str(p),p.stat().st_mtime_ns) for p in paths if p.exists()]
                 if a.get("refresh") is True or not self.cache or self.cache[0]!=key or time.monotonic()-self.cache[1]>300:
                     self.cache=(key,time.monotonic(),probe_environment(self.packages))
-                return dict(self.cache[2],disk_free_bytes=shutil.disk_usage(self.root).free)
+                if "checks" in a:return selected_features(self.cache[2],a["checks"],self.packages)
+                public={k:v for k,v in self.cache[2].items() if not k.startswith("_")}
+                return dict(public,disk_free_bytes=shutil.disk_usage(self.root).free)
         with self.lock:
             if op=="capabilities":return {"protocol":"qpeo-native-v1","architecture":platform.machine(),"system":platform.system(),"execution":bool(shutil.which("bash")),"display":all(shutil.which(x) for x in ("Xvfb","ffmpeg","xdotool","xauth")),"installed":{x:bool(shutil.which(x)) for x in ("python3","bash","blender","godot","godot4","godot3","godot3-server","ffmpeg","gcc","node","libreoffice","Xvfb","xdotool")},"trusted_execution":True,"persistent_package_directory":True,"python_venv":(self.packages/"venv/bin/python").is_file()}
             if op=="packages":

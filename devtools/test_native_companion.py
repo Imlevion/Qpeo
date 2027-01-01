@@ -232,6 +232,7 @@ for f,color in [(1,(1,0,0,1)),(7,(0,0,1,1))]:
             if result["status"]!="pending":break
             time.sleep(.1)
         assert result["status"]=="done" and result["exit_code"]==0,result
+        assert result["raw_duration_s"]>=0 and result["log_bytes"]>=0,result
         assert vault.get("artifacts/recovered.txt")[0].read_text()=="recovered"
         assert transferred==[3],transferred
         native.send=original_send
