@@ -855,7 +855,7 @@ const toolsHeading=document.createElement('h2');toolsHeading.textContent=tr('Too
 runtimeSettings.prepend(toolsHeading);
 $('savePrefs').after(runtimeSettings,manageButton,settingsDiagnostic,devicePanel);
 const scopeText=settings.querySelector('label[for=scope]');
-scopeText.textContent=tr('Project size limit (MiB)','Batas ukuran proyek (MiB)');
+scopeText.textContent=tr('Space for selected files (MiB)','Ruang untuk file pilihan (MiB)');
 const sizeTip=document.createElement('p');sizeTip.textContent=tr('Keep the default unless your selected files are too large.','Biarkan seperti ini kecuali file pilihanmu terlalu besar.');
 $('scope').after(sizeTip);
 const soundLabel=document.createElement('label'),soundPref=document.createElement('input');
@@ -1241,4 +1241,8 @@ STYLE += r'''
 #settings #scope{margin-bottom:4px}
 #settings #scope+p{margin:4px 0 16px;color:#58645b;font-size:13px}
 #settings #deviceInfo{background:#f6eed8;padding:14px;border-radius:16px;font-size:14px}
+'''
+
+STYLE += r'''
+#settings #extraTools:not([open])>.prefLink,#settings #workOptions[hidden],#settings #settingsStart[hidden],#settings #devicePanel:not([open])>#deviceInfo{display:none!important}
 '''

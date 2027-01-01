@@ -88,7 +88,7 @@ public final class SetupActivity extends Activity {
         connect=new Button(this);connect.setText(words("Connect to Qpeo","Hubungkan ke Qpeo"));l.addView(connect);
         connect.setOnClickListener(v->{String key=RuntimeService.pairing;if(key!=null&&callerTrusted()){setResult(RESULT_OK,new Intent().putExtra("pairing",key));finish();}});
         l.removeView(stopButton);l.addView(stopButton);
-        for(Button b:new Button[]{importButton,startButton,connect})decorate(b,0xffffc548);
+        for(Button control:new Button[]{importButton,startButton,connect})decorate(control,0xffffc548);
         decorate(copyDiagnostic,0xffe6eee9);decorate(stopButton,0xfff8e4d8);
         TextView note=new TextView(this);note.setText(words("Only run code you trust. It can use the network and files inside Linux. Stopping Linux interrupts running tasks.","Jalankan kode tepercaya saja. Kode bisa memakai jaringan dan file di dalam Linux. Mematikan Linux menghentikan tugas yang berjalan."));
         note.setTextColor(0xff506967);note.setTextSize(14);note.setPadding(0,dp(20),0,0);l.addView(note);
