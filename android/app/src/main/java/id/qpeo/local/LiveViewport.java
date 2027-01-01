@@ -121,7 +121,13 @@ public final class LiveViewport {
                 if(!inside(s,x,y))return err("Coordinates outside viewport");
                 long now=SystemClock.uptimeMillis();
                 touch(s,now,now,MotionEvent.ACTION_DOWN,x,y);
-                if(action.equals("tap"))touch(s,now,now+1,MotionEvent.ACTION_UP,x,y);
+                if(action.equals("tap")){
+                    // Allow Chromium to process DOWN before UP, even on a busy first frame.
+                    s.inputUntil=SystemClock.elapsedRealtime()+48;
+                    MAIN.postDelayed(()->{
+                        if(session==s&&!s.closed)touch(s,now,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y);
+                    },48);
+                }
                 else {
                     float ex=(float)q.optDouble("end_x",-1),ey=(float)q.optDouble("end_y",-1);
                     if(!inside(s,ex,ey)){touch(s,now,now+1,MotionEvent.ACTION_CANCEL,x,y);return err("End coordinates outside viewport");}

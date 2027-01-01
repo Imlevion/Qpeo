@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Trusted local Linux execution companion. Never bind outside loopback."""
-import argparse,base64,hashlib,hmac,io,json,os,platform,re,secrets,shutil,signal,stat,subprocess,sys,tempfile,threading,time
+import select,argparse,base64,hashlib,hmac,io,json,os,platform,re,secrets,shutil,signal,stat,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
@@ -229,10 +229,10 @@ class Session:
             if self.monitor:self.monitor.stdout.close()
             self.monitor=subprocess.Popen(["parec","-d","preview.monitor","--raw","--format=s16le",
                 "--channels=1","--rate=24000","--latency-msec=40"],env=self.pulse_env,
-                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=sys.stderr if os.environ.get("QPEO_AUDIO_TEST") else subprocess.DEVNULL,start_new_session=True)
             os.set_blocking(self.monitor.stdout.fileno(),False)
         self.monitor_last=time.monotonic()
-        return (os.read(self.monitor.stdout.fileno(),65536) if __import__("select").select([self.monitor.stdout],[],[],0)[0] else b"")[-9600:]
+        return (os.read(self.monitor.stdout.fileno(),65536) if select.select([self.monitor.stdout],[],[],0)[0] else b"")[-9600:]
     def audio_start(self,env):
         # A private FIFO, drained even when the Android viewer is muted.
         # 24 kHz mono signed 16-bit PCM. Keep only the most recent 200 ms.
@@ -245,7 +245,6 @@ class Session:
         env["QPEO_AUDIO_FIFO"]=str(pipe)
         self.pulse_start(env)
         def drain():
-            import select
             try:
                 while not self.audio_stop.is_set():
                     if not select.select([fd],[],[],.15)[0]:continue
@@ -433,7 +432,6 @@ class Session:
                     details=f.read(400).decode("utf-8","replace").strip()
                 return ValueError(reason+(": "+details if details else ""))
             try:
-                import select
                 if not select.select([read],[],[],12)[0]:raise display_error("Virtual display startup timed out")
                 n=os.read(read,16).decode().strip()
                 if not n.isdigit():raise display_error("Virtual display unavailable")

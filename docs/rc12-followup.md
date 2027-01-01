@@ -26,6 +26,8 @@ For a quick geometry inspection, call blender_preview with a staged .py or .blen
 
 For regular Linux apps, install Debian packages once inside the native guest with `apt-get update && apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils libasound2-plugins`. The pinned RC12 Linux image does not include these packages. Open a new native viewport and turn on Linux audio in Preview. The viewport starts its own private PulseAudio sink and routes default ALSA playback through it when the plugin is present. Check env_snapshot for the active route. Programs that explicitly select physical sound cards may need their output changed to default.
 
+Use `paplay effect.wav` for short clips. For FFmpeg playback use `-f pulse -buffer_duration 80 -prebuf 0 default` so short sounds do not remain in the initial playback buffer.
+
 Without PulseAudio, or for explicit streaming, send signed 16-bit little-endian mono PCM at 24 kHz to the private FIFO. For a file, run this alongside the visual program in the same viewport shell.
 
 ```bash

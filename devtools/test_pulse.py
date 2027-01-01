@@ -21,9 +21,20 @@ with tempfile.TemporaryDirectory() as tmp:
             return base64.b64decode(r.call(dict(scope,op="audio_read"))["pcm"])
         read()
         effect=TOOLS/"sfx/rush.ogg"
-        for backend in ("pulse","alsa"):
-            player=subprocess.Popen(["ffmpeg","-nostdin","-v","error","-re","-i",str(effect),
-                "-t","1","-f",backend,"default"],env=env)
+        # Wait for live monitor samples before the first 282 ms sound.
+        limit=time.monotonic()+6
+        while not read():
+            assert s.monitor.poll() is None and time.monotonic()<limit,"No monitor data"
+            time.sleep(.02)
+        wav=Path(tmp)/"rush.wav"
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-i",str(effect),"-ac","1","-ar","24000",str(wav)],check=True)
+        for backend in ("paplay","pulse","alsa"):
+            # FFmpeg does not drain an unfinished PulseAudio prebuffer on exit.
+            # paplay drains even very short clips. Request low latency for streams.
+            cmd=["paplay",str(wav)] if backend=="paplay" else [
+                "ffmpeg","-nostdin","-v","error","-stream_loop","-1","-re","-i",str(wav),
+                "-t","2","-f",backend,*(["-buffer_duration","80","-prebuf","0"] if backend=="pulse" else []),"default"]
+            player=subprocess.Popen(cmd,env=env)
             try:
                 peak=0
                 end=time.monotonic()+9
