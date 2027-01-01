@@ -143,7 +143,8 @@ def blender_preview(project,args):
     from qpeo_assets import valid_asset
     bridge=project.runtime_bridge
     if bridge.active is not bridge.local:raise ValueError("Select local Linux. Blender preview never runs in the cloud.")
-    if set(args)-{'path','frame','assets','seconds','wait_ms'}:raise ValueError("Use path, frame, assets, seconds or wait_ms")
+    if set(args)-{'path','frame','assets','seconds','wait_ms','angles'} or type(args.get("angles",False))!=bool:
+        raise ValueError("Use path, frame, assets, seconds, wait_ms or angles boolean")
     path=args.get('path')
     frame=args.get('frame')
     assets=args.get('assets',[])
@@ -159,6 +160,11 @@ def blender_preview(project,args):
     script=("command -v blender >/dev/null || { echo 'Blender missing in local Linux'; exit 127; }\n"
             "exec blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 "+
             load+" --python-expr "+shlex.quote("FRAME="+repr(frame)+"\n"+_STILL))
+    if args.get("angles"):
+        timeline=""
+        if frame is not None:timeline=" --python-expr "+shlex.quote("import bpy;bpy.context.scene.frame_set("+str(frame)+")")
+        script=('exec blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 '+
+                load+timeline+' -P "$QPEO_TOOLS/qpeo_angles.py"')
     # A failed Blender request must never appear successful because an old
     # HTML viewport happens to be open in this workspace.
     bridge.local.blender_target={"path":path,"frame":frame,"job":None}

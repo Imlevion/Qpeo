@@ -127,6 +127,15 @@ class LocalRuntime(ExternalRuntime):
             if set(args)-{"refresh","checks"} or type(args.get("refresh",False))!=bool:raise ValueError("env_snapshot accepts checks and refresh boolean")
             if not self.enabled or not self.native_enabled:raise ValueError("Enable native Linux for this project first.")
             info=self.native.send("env_snapshot",**args)
+            graphics={}
+            if self.viewport.engine=="native" and self.viewport.revision is not None:
+                try:graphics=self.viewport._call("status").get("graphics") or {}
+                except ValueError:pass
+            renderer=str(graphics.get("renderer","")).splitlines()
+            info["gpu"]=graphics or {"status":"unverified"}
+            if graphics.get("bridge_verified") and graphics.get("hardware_accelerated") is not False:
+                info["hint"]="Active GL: "+(renderer[0][:100] if renderer else "VirGL")+". Prefer GL for interactive 3D; Cycles GPU is separate."
+            else:info["hint"]="GPU unverified or software. Check native viewport GL or Three.js/WebGL2 before choosing CPU."
             if self.resources:
                 d=self.resources()
                 info["device"]={k:d[k] for k in ("available","total","free","low","thermal_status","threshold_mb","cores") if k in d}
@@ -246,6 +255,7 @@ class LocalRuntime(ExternalRuntime):
                 if self.recovery:raise ValueError("Enable Linux to inspect the recoverable native job before starting another.")
                 self._pending_native(jid,revision,seconds,frame,outputs)
             self.jobs[jid]=job;self.current=jid
+            if frame and hasattr(self.project,"visual_started"):self.project.visual_started("render_open")
             threading.Thread(target=self._worker,args=(jid,job,name,(files,revision,script,seconds,engine,packages,frame,assets,outputs)),daemon=True).start()
             return self._text({"job":jid,"status":"pending","mode":"local","next":"runtime_poll","parallel_slots":max(0,self.capacity()-len(self.pending()))})
     def _admit(self,job):

@@ -28,7 +28,33 @@ public final class PreviewActivity extends Activity {
     private TextView status,frameNotice;
     private final PreviewLifecycle lifecycle=new PreviewLifecycle();
     private Button share,refresh,importImage,runtimeFrame;
-    private CheckBox autoShare;
+    private CheckBox autoShare,audio;
+    private final ExecutorService soundWorker=Executors.newSingleThreadExecutor();
+    private volatile int soundGeneration;
+    private void playNative(int generation,String id){
+        android.media.AudioTrack track=null;
+        try{
+            int channel=android.media.AudioFormat.CHANNEL_OUT_MONO;
+            int encoding=android.media.AudioFormat.ENCODING_PCM_16BIT;
+            int min=android.media.AudioTrack.getMinBufferSize(24000,channel,encoding);
+            if(min<=0)throw new IllegalStateException();
+            track=new android.media.AudioTrack(android.media.AudioManager.STREAM_MUSIC,24000,channel,encoding,
+                Math.max(min,9600),android.media.AudioTrack.MODE_STREAM);
+            track.play();
+            boolean initial=true;
+            while(soundGeneration==generation){
+                String pcm=python("visual_audio",id).toString();
+                if(!initial&&!pcm.isEmpty()&&soundGeneration==generation){
+                    byte[] bytes=android.util.Base64.decode(pcm,android.util.Base64.DEFAULT);
+                    if(track.write(bytes,0,bytes.length)<0)throw new IllegalStateException();
+                }
+                initial=false;
+                Thread.sleep(36);
+            }
+        }catch(Exception ex){
+            ui.post(()->{if(generation==soundGeneration){audio.setChecked(false);status.setText("Native audio unavailable. Restart the viewport.");}});
+        }finally{if(track!=null)track.release();}
+    }
     private long nextAutoCapture=0;
     private WebView web;
     private FrameLayout stage;
@@ -38,7 +64,10 @@ public final class PreviewActivity extends Activity {
     private ImageView image;
     private Bitmap imported;
     private volatile String workspace=null,provider="";
+    private volatile String runtimeId="";
     private String entry=null;
+    private boolean resumeOverlay=false;
+    private int canvasWidth=0,canvasHeight=0;
     private int revision=-1,rendered=-1,importedRevision=-1;
     private boolean freshLive=false;
     private boolean connected=false,stopped=true,loading=true,busy=false,importMode=false,runtimeMode=false,liveMode=false,polling=false;
@@ -78,6 +107,11 @@ public final class PreviewActivity extends Activity {
         Button back=button("‹",this::finish);back.setTextSize(23);back.setContentDescription("Back to Qpeo");StudioStyle.action(back,StudioStyle.GOLD);back.setTextSize(22);back.setMinimumWidth(dp(48));top.addView(back,spaced(-2,-2,0,0,0,8,0));
         TextView title=new TextView(this);title.setText("Preview");title.setTextColor(INK);title.setTextSize(21);title.setTypeface(null,android.graphics.Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button rotate=button("⟳",()->setRequestedOrientation(
+            getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE
+            ?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            :android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
+        rotate.setContentDescription("Rotate preview");rotate.setMinimumWidth(dp(44));top.addView(rotate,spaced(dp(48),-2,0,0,0,0,0));
         refresh=button("Web ↻",()->{importMode=false;runtimeMode=false;liveMode=false;freshLive=false;releaseImport();loadEntry();});top.addView(refresh,spaced(-2,-2,0,8,0,0,0));
         topControls.addView(top);
         LinearLayout modes=new LinearLayout(this);
@@ -95,6 +129,8 @@ public final class PreviewActivity extends Activity {
         settings.setJavaScriptEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);
+        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);
+        web.setFocusableInTouchMode(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -110,17 +146,22 @@ public final class PreviewActivity extends Activity {
                 if(id==null||!"GET".equals(r.getMethod())||!valid(u,id))return blocked();
                 try{
                     String path=u.getPath().substring(id.length()+2);
-                    JSONObject data=new JSONObject(python("visual_file",id,path).toString());
-                    byte[] raw=android.util.Base64.decode(data.getString("data"),android.util.Base64.DEFAULT);
+
+
                     Map<String,String> headers=new HashMap<>();headers.put("Content-Security-Policy",CSP);
                     headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");
+                    String mime=LiveViewport.previewMime(path);
+                    InputStream asset=mime==null?null:LiveViewport.previewAsset(PreviewActivity.this,runtimeId,revision,path);
+                    if(asset!=null)return new WebResourceResponse(mime,null,200,"OK",headers,asset);
+                    JSONObject data=new JSONObject(python("visual_file",id,path).toString());
+                    byte[] raw=android.util.Base64.decode(data.getString("data"),android.util.Base64.DEFAULT);
                     return new WebResourceResponse(data.getString("mime"),"UTF-8",200,"OK",headers,new ByteArrayInputStream(raw));
                 }catch(Exception ex){return blocked();}
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !valid(r.getUrl(),workspace)||!"GET".equals(r.getMethod());}
             @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return !valid(Uri.parse(url),workspace);}
             @Override public void onPageFinished(WebView v,String url){
-                if(!importMode&&valid(Uri.parse(url),workspace)&&String.valueOf(revision).equals(Uri.parse(url).getQueryParameter("rev"))&&rendered==revision&&!loadFailed){loading=false;updateStatus();}
+                if(!importMode&&valid(Uri.parse(url),workspace)&&String.valueOf(revision).equals(Uri.parse(url).getQueryParameter("rev"))&&rendered==revision&&!loadFailed){loading=false;fitCanvas();updateStatus();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){
                 if(r.isForMainFrame()&&!importMode){loadFailed=true;loading=true;status.setText("Preview could not load. Try Refresh or import a real render.");updateButtons();}
@@ -146,6 +187,13 @@ public final class PreviewActivity extends Activity {
         autoShare=new CheckBox(this);
         autoShare.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff126963));autoShare.setText("Auto-share while Preview is open");autoShare.setTextColor(INK);
         autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare,spaced(-1,-2,0,0,6,0,0));
+        audio=new CheckBox(this);audio.setText("Linux audio · QPEO_AUDIO_FIFO");audio.setVisibility(View.GONE);
+        bottomControls.addView(audio);
+        audio.setOnCheckedChangeListener((v,on)->{
+            int generation=++soundGeneration;
+            String id=workspace;
+            if(on&&id!=null)soundWorker.execute(()->playNative(generation,id));
+        });
         autoShare.setOnClickListener(v->{
             if(!autoShare.isChecked())return;
             autoShare.setChecked(false);
@@ -180,7 +228,7 @@ public final class PreviewActivity extends Activity {
     private void updateButtons(){
         share.setEnabled(connected&&workspace!=null&&!busy&&!loading&&!runtimeMode&&(importMode?imported!=null&&importedRevision==revision:entry!=null&&rendered==revision));
         if(runtimeFrame!=null)runtimeFrame.setEnabled(workspace!=null&&!busy);
-        if(floating!=null)floating.setEnabled(workspace!=null&&runtimeMode&&(!liveMode||freshLive)&&!busy);
+        if(floating!=null)floating.setEnabled(workspace!=null&&!busy&&(runtimeMode?(!liveMode||freshLive):(!importMode&&!loading&&entry!=null)));
         refresh.setEnabled(workspace!=null&&!busy);importImage.setEnabled(workspace!=null&&!busy);
         if(autoShare!=null)autoShare.setVisibility(runtimeMode||importMode?View.GONE:View.VISIBLE);
         if(autoShare!=null)autoShare.setEnabled(connected&&workspace!=null&&!importMode&&entry!=null);
@@ -192,7 +240,22 @@ public final class PreviewActivity extends Activity {
         else if(!loadFailed)status.setText((loading?"Rendering…":"Live local preview")+" · revision "+revision+" · "+provider+"\n"+entry);
         updateButtons();
     }
+    private void fitCanvas(){
+        // Fit only a single game canvas. Leave document layouts and drawing buffers intact.
+        web.evaluateJavascript("(()=>{const cs=document.querySelectorAll('canvas');if(cs.length!==1)return null;"+
+            "const c=cs[0];if(!c.width||!c.height)return null;"+
+            "if(!window.__qpeoFit){const fit=()=>{let r=c.getBoundingClientRect();"+
+            "if(r.width>innerWidth+1||r.height>innerHeight+1||c.dataset.qpeoFit){"+
+            "const k=Math.min(innerWidth/c.width,innerHeight/c.height);c.dataset.qpeoFit='1';"+
+            "c.style.setProperty('width',c.width*k+'px','important');c.style.setProperty('height',c.height*k+'px','important');"+
+            "c.style.display='block';c.style.margin='auto'}};window.__qpeoFit=fit;addEventListener('resize',fit)}"+
+            "window.__qpeoFit();return [c.width,c.height]})()",raw->{
+                try{org.json.JSONArray dims=new org.json.JSONArray(raw);canvasWidth=dims.getInt(0);canvasHeight=dims.getInt(1);}
+                catch(Exception ignored){}
+            });
+    }
     private void loadEntry(){
+        canvasWidth=canvasHeight=0;
         frameNotice.setVisibility(View.GONE);loading=true;loadFailed=false;rendered=revision;image.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);
         if(entry==null){web.setVisibility(View.INVISIBLE);updateStatus();return;}
         Uri.Builder u=new Uri.Builder().scheme("https").authority(HOST).appendPath(workspace);
@@ -214,8 +277,11 @@ public final class PreviewActivity extends Activity {
                     if(!connected)autoShare.setChecked(false);
                     boolean first=workspace==null;boolean changed=workspace==null||next!=revision||!Objects.equals(entry,nextEntry);
                     if(!Objects.equals(workspace,id)||!Objects.equals(provider,nextProvider))autoShare.setChecked(false);
-                    workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
-                    if(first&&d.optBoolean("has_runtime_view")&&!importMode)showRuntimeFrame();else if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
+                    boolean soundAvailable=d.optBoolean("native_view")&&(!importMode||liveMode);
+                    audio.setVisibility(soundAvailable?View.VISIBLE:View.GONE);
+                    if(!soundAvailable)audio.setChecked(false);
+                    runtimeId=d.optString("runtime_id");workspace=id;revision=next;entry=nextEntry;provider=nextProvider;
+                    if(first&&(entry==null||d.optBoolean("native_view")||getIntent().getBooleanExtra("render",false))&&d.optBoolean("has_runtime_view")&&!importMode)showRuntimeFrame();else if(changed&&!importMode&&!runtimeMode)loadEntry();else updateStatus();
                     if(autoShare.isChecked()&&!importMode&&share.isEnabled()&&SystemClock.elapsedRealtime()>=nextAutoCapture){
                         nextAutoCapture=SystemClock.elapsedRealtime()+3000;capture();
                     }
@@ -226,26 +292,34 @@ public final class PreviewActivity extends Activity {
         });
     }};
     @Override protected void onStart(){super.onStart();lifecycle.start();stopped=false;if(web!=null)web.onResume();ui.removeCallbacks(poll);ui.post(poll);}
+    @Override protected void onResume(){
+        super.onResume();
+        if(resumeOverlay){
+            resumeOverlay=false;
+            if(android.provider.Settings.canDrawOverlays(this)&&runtimeMode&&!liveMode)floatViewport();
+        }
+    }
     @Override protected void onPause(){autoShare.setChecked(false);super.onPause();}
-    @Override protected void onStop(){lifecycle.stop();stopped=true;ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onStop();}
+    @Override protected void onStop(){lifecycle.stop();stopped=true;audio.setChecked(false);ui.removeCallbacks(poll);if(web!=null)web.onPause();super.onStop();}
     private void floatViewport(){
-        if(!runtimeMode||workspace==null)return;
-        if(!liveMode){
+        if(workspace==null)return;
+        if(runtimeMode&&!liveMode){
             try{
                 if(!android.provider.Settings.canDrawOverlays(this)){
-                    status.setText("Allow floating windows, then tap Float again.");
+                    resumeOverlay=true;status.setText("Allow floating windows, then return to Preview.");
                     startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
                 }else RenderOverlay.open(getApplicationContext(),workspace,(id,job,next)->
                     new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("render_hud",id,job,next).toString()));
             }catch(RuntimeException ex){status.setText("Overlay unavailable. Check floating window access.");}
             return;
         }
-        if(!freshLive)return;
+        if(runtimeMode&&!freshLive)return;
         autoShare.setChecked(false);
         try{
-            int width=imported==null?16:imported.getWidth(),height=imported==null?9:imported.getHeight();
+            int width=imported==null?(canvasWidth>0?canvasWidth:web.getWidth()):imported.getWidth();
+            int height=imported==null?(canvasHeight>0?canvasHeight:web.getHeight()):imported.getHeight();
             double ratio=width/(double)Math.max(1,height);
-            Rational aspect=ratio<1.0/2.39||ratio>2.39?new Rational(16,9):new Rational(width,height);
+            Rational aspect=ratio<1.0/2.39?new Rational(9,21):ratio>2.39?new Rational(21,9):new Rational(width,height);
             if(!enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(aspect).build()))
                 status.setText("Floating window unavailable. Use Android split-screen or stay in Preview.");
         }catch(IllegalStateException|IllegalArgumentException|SecurityException e){
@@ -262,7 +336,7 @@ public final class PreviewActivity extends Activity {
         // including split-screen, PiP, screen-off and return.
         if(lifecycle.visible()){ui.removeCallbacks(poll);ui.post(poll);}
     }
-    @Override protected void onDestroy(){lifecycle.destroy();stopped=true;ui.removeCallbacksAndMessages(null);io.shutdownNow();releaseImport();if(web!=null){stage.removeView(web);web.destroy();}super.onDestroy();}
+    @Override protected void onDestroy(){lifecycle.destroy();stopped=true;soundGeneration++;soundWorker.shutdownNow();ui.removeCallbacksAndMessages(null);io.shutdownNow();releaseImport();if(web!=null){stage.removeView(web);web.destroy();}super.onDestroy();}
     private void releaseImport(){image.setImageDrawable(null);if(imported!=null){imported.recycle();imported=null;}}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);

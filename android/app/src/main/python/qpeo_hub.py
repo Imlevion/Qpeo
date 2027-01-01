@@ -53,7 +53,7 @@ class IdleProject:
     runtime_capable=True
     preview_capable=True
     server_name="Qpeo Local"
-    instructions="Qpeo is connected. The user must activate a local project in Qpeo before using tools."
+    instructions="Activate a local project first. Prefer native/GPU for games, visuals and VFX or Three.js/WebGL2 for interactive 3D. Avoid plain DOM and slow CPU. Batch probes/writes. Inspect multiple 3D angles before completion."
     allow_create=True
     write_enabled=True
     public_host=None

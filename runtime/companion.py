@@ -172,8 +172,41 @@ class Session:
     def __init__(self,root,packages):
         self.packages=packages;self.root=root; self.project=root/"project";self.outputs=root/"outputs";self.renders=root/"renders"
         for p in (self.project,self.outputs,self.renders):p.mkdir(parents=True)
+        self.audio_fd=None
+        self.audio_buffer=bytearray()
+        self.audio_lock=threading.Lock()
+        self.audio_stop=threading.Event()
         self.files={};self.total=0;self.proc=None;self.display=None;self.capture=None;self.frame_cv=threading.Condition();self.latest=None;self.last_delivered=0;self.log=None;self.deadline=0;self.outputs_expected=[];self.result=None;self.export={};self.sequence=0;self.last=time.monotonic()
+    def audio_start(self,env):
+        # A private FIFO, drained even when the Android viewer is muted.
+        # 24 kHz mono signed 16-bit PCM. Keep only the most recent 200 ms.
+        pipe=self.root/"preview.pcm"
+        try:
+            os.mkfifo(pipe,0o600)
+            fd=os.open(pipe,os.O_RDWR|os.O_NONBLOCK|os.O_NOFOLLOW)
+        except OSError:return
+        self.audio_fd=fd
+        env["QPEO_AUDIO_FIFO"]=str(pipe)
+        def drain():
+            import select
+            try:
+                while not self.audio_stop.is_set():
+                    if not select.select([fd],[],[],.15)[0]:continue
+                    chunk=os.read(fd,16384)
+                    with self.audio_lock:
+                        self.audio_buffer.extend(chunk)
+                        del self.audio_buffer[:max(0,len(self.audio_buffer)//2-4800)*2]
+            finally:os.close(fd)
+        threading.Thread(target=drain,daemon=True).start()
+    def audio_read(self):
+        if self.audio_fd is None or self.audio_stop.is_set():raise ValueError("No native audio pipe")
+        with self.audio_lock:
+            size=len(self.audio_buffer)//2*2
+            raw=self.audio_buffer[:size]
+            del self.audio_buffer[:size]
+        return {"pcm":base64.b64encode(raw).decode()}
     def terminate(self):
+        self.audio_stop.set()
         kill(self.proc);kill(self.capture);kill(self.display)
         if self.log:self.log.close();self.log=None
     def close(self):self.terminate();shutil.rmtree(self.root,ignore_errors=True)
@@ -315,6 +348,7 @@ class Session:
                 else:self.graphics["fallback_reason"]="VirGL server unavailable"
 
             self.start_capture(env)
+            self.audio_start(env)
         self.log=(self.root/"run.log").open("w+b")
         env["PYTHONUNBUFFERED"]="1"
         cmd=["bash","-c",script]
@@ -472,6 +506,7 @@ class Runner:
             if op=="cancel":
                 s.reason="cancelled";kill(s.proc);kill(s.display);kill(s.capture)
                 return {"ok":True}
+            if op=="audio_read":return s.audio_read()
             if op=="render_peek":
                 frame=s.render_frame(sequence=True)
                 return {"frame":frame}

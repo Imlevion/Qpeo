@@ -151,6 +151,16 @@ public final class LiveViewport {
         if(n.endsWith(".glb"))return "model/gltf-binary";if(n.endsWith(".bin"))return "application/octet-stream";if(n.endsWith(".wasm"))return "application/wasm";
         if(n.endsWith(".pdf"))return "application/pdf";if(n.endsWith(".csv")||n.endsWith(".tsv")||n.endsWith(".obj")||n.endsWith(".ply")||n.endsWith(".mtl")||n.endsWith(".txt")||n.endsWith(".md"))return "text/plain";if(n.endsWith(".gltf")||n.endsWith(".json"))return "application/json";if(n.endsWith(".svg"))return "image/svg+xml";if(n.endsWith(".xml"))return "application/xml";if(n.endsWith(".html"))return "text/html";if(n.endsWith(".stl")||n.endsWith(".zip")||n.endsWith(".xlsx")||n.endsWith(".docx")||n.endsWith(".pptx")||n.endsWith(".npy")||n.endsWith(".npz")||n.endsWith(".parquet")||n.endsWith(".dat"))return "application/octet-stream";if(n.endsWith(".mp4"))return "video/mp4";if(n.endsWith(".webm"))return "video/webm";if(n.endsWith(".flac"))return "audio/flac";if(n.endsWith(".ogg"))return "audio/ogg";if(n.endsWith(".mp3"))return "audio/mpeg";if(n.endsWith(".wav"))return "audio/wav";if(n.endsWith(".woff"))return "font/woff";if(n.endsWith(".woff2"))return "font/woff2";return null;
     }
+    static InputStream previewAsset(Context c,String id,int rev,String path)throws IOException{
+        if(!safe(path))return null;
+        if(path.equals("_qpeo/scene-state.mjs")||path.equals("_qpeo/artifact.mjs")||path.startsWith("_qpeo/three/"))
+            return c.getAssets().open("viewport-libs/"+path.substring(6));
+        Session s=session;
+        if(s==null||s.closed||!s.id.equals(id)||s.revision!=rev)return null;
+        File file=s.assets.get(path);
+        return file==null?null:new FileInputStream(file);
+    }
+    static String previewMime(String path){String value=mime(path);return value==null?assetMime(path):value;}
     private static boolean valid(Uri u,Session s){return u!=null&&"https".equals(u.getScheme())&&HOST.equals(u.getHost())&&u.getPort()==-1&&u.getUserInfo()==null&&u.getPath()!=null&&u.getPath().startsWith("/"+s.id+"/");}
     private static WebResourceResponse deny(){return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
     private static void addLog(Session s,String msg){if(s.logs.size()>=12)s.logs.removeFirst();s.logs.addLast(msg.substring(0,Math.min(240,msg.length())));}

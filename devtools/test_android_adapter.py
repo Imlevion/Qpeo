@@ -87,6 +87,39 @@ with tempfile.TemporaryDirectory() as d:
     assert (existing/"index.html").read_text()=="<h1>old</h1>" and not (existing/"main.js").exists()
     recent=call("reset")
     assert any(x["path"]==selected["path"] for x in recent["recent"])
+    # Stable identity, conditional/empty reads and an explicit trusted phone folder.
+    def op(tool,**args):
+        return app._panel.project.run({"ops":[{"tool":tool,"args":args}]})
+    w=call("prepare",mode="existing",path=selected["path"])["workspace"]
+    assert not w["trusted"] and w["id"]==project.workspace_id
+    wid=w["id"]
+    call("trust_workspace",workspace=wid,enable=True,confirm=True)
+    def change(sha,old,new):
+        return op("edit",path="index.html",sha256=sha,changes=[dict(old=old,new=new)])
+    sha=op("read",path="index.html",start=20)["results"][0]["result"]["sha256"]
+    app._panel.project.known.clear()
+    assert op("read",path="index.html",if_sha256=sha)["results"][0]["result"]["unchanged"]
+    app._panel.project.known.clear()
+    changed=change(sha,"old","auto")
+    assert not changed["stage_only"] and changed["project_backup"] and not app._panel.project.changed()
+    assert (existing/"index.html").read_text()=="<h1>auto</h1>"
+    try:change(sha,"auto","bad");raise AssertionError("Stale hash accepted")
+    except engine.Fail:pass
+    assert not op("undo",backup=changed["backup"])["stage_only"]
+    assert (existing/"index.html").read_text()=="<h1>old</h1>"
+    call("discard")
+    assert call("prepare",mode="existing",path=selected["path"])["workspace"]["trusted"]
+    (existing/"index.html").write_text("external")
+    assert change(sha,"old","unexpected")["error"] and (existing/"index.html").read_text()=="external"
+    (existing/"index.html").write_text("<h1>old</h1>")
+    call("discard")
+    call("prepare",mode="existing",path=selected["path"])
+    call("trust_workspace",workspace=wid,enable=False)
+    call("discard")
+    other=folder/"Game Project";other.mkdir()
+    duplicate=call("prepare",mode="existing",path=str(other))["workspace"]
+    assert duplicate["id"]!=wid and not duplicate["trusted"] and duplicate["duplicate"], duplicate
+    call("discard")
     # External modifications after preparation cannot be overwritten.
     call("prepare",mode="existing",path=selected["path"])
     project=app._panel.project

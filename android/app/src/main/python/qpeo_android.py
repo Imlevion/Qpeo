@@ -98,6 +98,7 @@ def select_tree(uri):
         name=str(bridge.label())
         slug=re.sub(r"[^A-Za-z0-9 _-]","-",name).strip()[:50] or "Folder"
         path=_home/"Projects"/(slug+"-"+hashlib.sha256(uri.encode()).hexdigest()[:10])
+        path=next((Path(k) for k,v in _links.items() if v["uri"]==uri),path)
         path.mkdir(exist_ok=True)
         _links[str(path)]={**_links.get(str(path),{}),"uri":uri,"label":"Penyimpanan HP / "+name}
         save_links()
@@ -266,6 +267,8 @@ def make_panel(runtime):
             if self.project:
                 d["visual_request"]=getattr(self.project,"visual_request",None)
                 d["workspace"]={"name":Path(d["folder"]).name,"id":getattr(self.project,"workspace_id",""),
+                    "trusted":getattr(self.project,"trusted",False),"duplicate":getattr(self.project,"duplicate",False),
+                    "auto_saved":bool(getattr(self.project,"autosave",None)),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
                     "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
             if self.phase=="idle":
@@ -371,6 +374,13 @@ def make_panel(runtime):
                 previous=Path(json.loads(last.read_text())["path"])
                 if previous.is_relative_to(path):last.unlink()
             except (OSError,ValueError,KeyError,TypeError):pass
+            registry=runtime.BASE/"workspace-ids.json"
+            if registry.exists():
+                from qpeo_drafts import atomic_json
+                ids=json.loads(registry.read_text())
+                location="tree:"+link["uri"] if link else "dir:"+str(path)
+                ids.pop(hashlib.sha256(location.encode()).hexdigest(),None)
+                atomic_json(registry,ids)
             self.recent_cache=[]
             try:
                 if link:shutil.rmtree(moved)
@@ -414,10 +424,23 @@ def make_panel(runtime):
             self.task=""
             self.reconnect_available=False
             self.previous_provider=None;self.restored_draft=False
-            self.project.workspace_id=__import__("secrets").token_hex(8)
             self.configure_project()
             self.checkpoint()
         def configure_project(self):
+            from qpeo_drafts import atomic_json
+            registry=runtime.BASE/"workspace-ids.json"
+            try:ids=json.loads(registry.read_text())
+            except FileNotFoundError:ids={}
+            link=_links.get(str(self.folder))
+            location="tree:"+link["uri"] if link else "dir:"+str(self.folder.resolve())
+            self.identity_key=hashlib.sha256(location.encode()).hexdigest()
+            entry=ids.get(self.identity_key,{})
+            stamp="tree" if link else str(self.folder.stat().st_ino)
+            if entry.get("stamp")!=stamp:entry={}
+            wid=entry.get("id") or getattr(self.project,"workspace_id",None) or os.urandom(8).hex()
+            self.project.workspace_id=wid
+            self.project.trusted=entry.get("trusted") is True and self.project.write_enabled and not self.restored_draft
+            self.project.autosave=None
             self.project.preview_capable=True
             from qpeo_external import ExternalRuntime
             from qpeo_local_runtime import LocalRuntime, RuntimeManager
@@ -431,7 +454,11 @@ def make_panel(runtime):
             label=_links.get(str(self.folder),{}).get("label",self.folder.name)
             if _context is not None:self.project.runtime_bridge.local.resources=device
             self.project.compact_mobile=True
-            self.project.instructions="Qpeo workspace "+json.dumps(label,ensure_ascii=False)+" ["+self.project.workspace_id+"]. Relative paths; staged edits; owner consent for runtime. Stay in this workspace. Batch probes in env_snapshot. Batch file writes and checks. Prefer native for creative, 3D, VFX and video. Use web only on request or when native is truly unavailable. For visual work inspect actual frames via preview, blender_preview or runtime_poll. If blocked, report the missing permission or tool. Do not switch to another sandbox or replace the requested renderer."
+            self.identity_row={"id":wid,"stamp":stamp,"label":label,"trusted":entry.get("trusted",False)}
+            self.project.duplicate=any(k!=self.identity_key and Path(v["label"]).name.strip().casefold()==Path(label).name.strip().casefold() for k,v in ids.items())
+            ids[self.identity_key]=self.identity_row
+            atomic_json(registry,ids)
+            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain DOM and slow CPU. Batch probes/writes. Inspect multiple 3D angles before completion."
             project=self.project
             project.visual_request=None
             def notify(kind):
@@ -449,6 +476,13 @@ def make_panel(runtime):
                           "Open Qpeo Runtime, start Linux, connect and grant access in this project. Installation unknown.")
                     hint+=" Retry runtime_capabilities. Do not substitute another renderer or sandbox."
                 return {"content":[{"type":"text","text":json.dumps({"status":"owner_action","action":kind,"visual_verified":False,"next":hint},separators=(",",":"))}],"isError":False}
+            def visual_started(kind):
+                if _context is not None:
+                    try:
+                        from java import jclass
+                        jclass("id.qpeo.local.Device").workflowNotice(_context,kind)
+                    except Exception:pass
+            project.visual_started=visual_started
             project.owner_action=notify
             def clear_request():
                 project.visual_request=None
@@ -462,9 +496,51 @@ def make_panel(runtime):
             def journaled_run(packet):
                 before=project.preview_revision
                 result=original_run(packet)
-                if project.preview_revision!=before:self.checkpoint()
+                if project.preview_revision!=before:
+                    self.checkpoint()
+                    if project.trusted and not (result.get("error") or result.get("reason") or result.get("stopped_at")):
+                        try:
+                            saved=self.auto_apply(project,result)
+                            if saved:
+                                result.update(stage_only=False,applied_to_project=True,project_backup=saved["backup"])
+                                self.checkpoint()
+                        except Exception as exc:
+                            project.trusted=False
+                            self.notice="Auto-apply paused. Review the draft. "+str(exc)[:110]
+                            result.update(error=self.notice,stage_only=True)
                 return result
             project.run=journaled_run
+        def auto_apply(self,project,result):
+            if project is not self.project or not project.write_enabled:raise runtime.Fail("Workspace changed")
+            rows=result.get("results",[])
+            paths={x["result"]["path"] for x in rows if x["tool"] in ("edit","write") and x["result"].get("verified")}
+            if any(x["tool"]=="undo" for x in rows):
+                paths={x[0] for x in project.changed()}
+            changes=[]
+            for label in sorted(paths):
+                before=project.baseline[label]
+                after=runtime.digest(project.e.data(project.e.path(label))[0])
+                if before==after:continue
+                if self.bridge:
+                    raw=read_doc(self.bridge,label)
+                    if (runtime.digest(raw) if raw is not None else None)!=before:raise runtime.Fail("Original phone file changed")
+                changes.append((label,before,after))
+            if not changes:return
+            saved=project.apply(changes)
+            if not saved.get("verified"):raise runtime.Fail(saved.get("error","Save incomplete"))
+            if self.bridge:
+                from qpeo_saf_recovery import prepare,retry
+                engine=project.original
+                backup=saved["backup"]
+                link=_links[str(self.folder)]
+                self.external_rows=prepare(runtime,engine,backup)
+                link["recovery"]=backup;save_links()
+                retry(runtime,engine,self.bridge,backup,read_doc,encoded)
+                link.pop("recovery");save_links()
+                shutil.rmtree(runtime.BASE/"android-recovery"/backup,ignore_errors=True)
+            for label,_,after in changes:project.baseline[label]=after
+            project.autosave=saved
+            return saved
         def start(self):
             if self.phase!="prepared":raise runtime.Fail("Pilih folder dulu")
             if _context is not None and not device()["configured"]:raise runtime.Fail("Connect ngrok in AI connection first.")
@@ -523,6 +599,19 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="trust_workspace":
+                    p=self.project
+                    if not p or self.phase!="prepared" or a.get("workspace")!=p.workspace_id or not p.write_enabled or type(a.get("enable")) is not bool:
+                        raise runtime.Fail("Select a writable project first")
+                    if a["enable"] and (a.get("confirm") is not True or p.changed()):
+                        raise runtime.Fail("Confirm auto-apply on a clean workspace")
+                    from qpeo_drafts import atomic_json
+                    registry=runtime.BASE/"workspace-ids.json"
+                    ids=json.loads(registry.read_text())
+                    ids[self.identity_key]["trusted"]=a["enable"]
+                    atomic_json(registry,ids)
+                    p.trusted=a["enable"]
+                    return self.status()
                 if name=="draft_prompt":
                     if self.phase!="prepared" or not self.project or a.get("workspace")!=self.project.workspace_id:
                         raise runtime.Fail("Select the project again.")
@@ -682,6 +771,10 @@ def make_panel(runtime):
                 if name=="hub_stop":
                     if self.phase in ("active","connecting","stopping"):raise runtime.Fail("Hentikan akses proyek dahulu")
                     self.hub.stop_event.set();return self.status()
+                if name=="apply" and self.phase=="review" and not self.changes and self.project.autosave:
+                    self.result=self.project.autosave
+                    self.phase="complete";self.temp.cleanup();self.temp=None;self.project=None
+                    return self.status()
                 if self.bridge and a.get("action")=="apply" and self.phase=="review":
                     try:
                         for label,before,after in self.changes:
@@ -834,8 +927,10 @@ def visual_state(expected=None):
     with _panel.lock, _panel.hub.lock:
         p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
-        entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame or (p.runtime_bridge.local.native_enabled and p.runtime_bridge.local.status()["state"]=="pending"))),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
+        viewport=p.runtime_bridge.local.viewport
+        entry=viewport.entry if viewport.entry in entries else ("index.html" if "index.html" in entries else next(iter(entries),None))
+        native_view=viewport.revision is not None and viewport.engine=="native"
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"runtime_id":p.runtime_bridge.local.workspace,"native_view":native_view,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame or (p.runtime_bridge.local.native_enabled and p.runtime_bridge.local.status()["state"]=="pending"))),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")
@@ -908,6 +1003,20 @@ def render_hud(expected,selected="",advance=False):
     with _panel.lock:
         if _visual_project(expected,local_only=True) is not p or not local.enabled or bridge.active is not local or (job.get("engine")=="native" and not local.native_enabled):raise RuntimeError("Workspace changed")
     return json.dumps(info)
+
+def visual_audio(expected):
+    with _panel.lock, _panel.hub.lock:
+        p=_visual_project(expected,local_only=True)
+        local=p.runtime_bridge.local
+        view=local.viewport
+        if not local.native_enabled or view.engine!="native" or view.revision!=p.preview_revision:
+            raise RuntimeError("Native viewport is not active")
+        job=view.native_request.__self__.job
+    reply=local.native.send("audio_read",workspace=local.workspace,job=job)
+    with _panel.lock, _panel.hub.lock:
+        if _visual_project(expected,local_only=True) is not p or view.native_request.__self__.job!=job:
+            raise RuntimeError("Native viewport changed")
+    return reply["pcm"]
 
 def visual_runtime_frame(expected):
     """Local viewer observes the same session without consuming AI's native frames.

@@ -37,6 +37,7 @@ os.umask(0o077)
 class Fail(Exception): pass
 
 def compact(x): return json.dumps(x, ensure_ascii=False, separators=(',',':'), allow_nan=False)
+VISUAL_GUIDANCE='Prefer native/GPU for games, visuals and VFX or Three.js/WebGL2 for interactive 3D. Avoid plain DOM and slow CPU. Batch probes/writes. Inspect multiple 3D angles before completion. Never send secrets.'
 def digest(b): return hashlib.sha256(b).hexdigest()
 def fail(msg): raise Fail(msg)
 def memory():
@@ -676,7 +677,7 @@ class Server:
         if not isinstance(p,dict): return error(-32602,'Invalid params')
         if meth=='initialize':
             v=p.get('protocolVersion'); v=v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25'; self.initialized=True
-            return response({'protocolVersion':v,'capabilities':{'tools':{}},'serverInfo':{'name':'Qpeo Universal','version':VERSION},'instructions':('Use qpeo for bounded local file operations; never send secrets.' if self.e.compact_http else 'Start with context/search; group independent reads with read_batch, known multi-file edits with edit_batch. Use if_sha256 only for content already seen. Use edit for known exact unique text, optional current hash; batch all known edits and validation together. Read logs only on demand. Use memory for short explicit non-secret notes. Workspace-relative paths. Shell is trusted opt-in, not a security sandbox.')})
+            return response({'protocolVersion':v,'capabilities':{'tools':{}},'serverInfo':{'name':'Qpeo Universal','version':VERSION},'instructions':VISUAL_GUIDANCE})
         if meth=='ping': return response({})
         if not self.initialized: return error(-32002,'Initialize first')
         if meth=='tools/list': return response({'tools':compact_catalog(self.e) if self.e.compact_http else self.e.tools})
@@ -1400,7 +1401,7 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False,trial=None):
                     if not isinstance(name,str) or name!=p.get(key):
                         self.reply(400,rpc_error(ident,-32020,'HeaderMismatch')); return
                 if method=='server/discover':
-                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':(getattr(trial,'instructions','Disposable Qpeo fixture; read then exact edit with SHA-256. No private files.') if trial is not None else 'Use qpeo for bounded local file operations; never send secrets.' if e.compact_http else HTTP_INSTRUCTIONS)}}
+                    r={'jsonrpc':'2.0','id':ident,'result':{'supportedVersions':[MODERN_PROTOCOL]+sorted(HTTP_PROTOCOLS),'capabilities':{'tools':{}},'instructions':(getattr(trial,'instructions','Disposable Qpeo fixture; read then exact edit with SHA-256. No private files.') if trial is not None else VISUAL_GUIDANCE)}}
                 elif method=='initialize':
                     r=rpc_error(ident,-32601,'Method not found')
                 else:
@@ -1543,13 +1544,13 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('env_snapshot alone. 1-4 source ops incl writes/checks, runtime_run last; rest alone. '
-                      'Native first for 3D/VFX/video; web only if requested or native unavailable. '
+                desc=('env_snapshot alone. Batch 1-4 source ops; runtime_run last. Others solo. '
+                      'Native/GPU or Three.js/WebGL2. '
                       'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on job imports artifacts/ into native; wait_ms<=3000. '
-                      'runtime_poll job wait_ms<=8000; offset logs. Verify preview/blender_preview images.')
+                      'runtime_poll job wait_ms<=8000; offset logs. Inspect blender_preview angles:true.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
                 props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
-                props['frame']={'type':'integer'}
+                props['frame']={'type':'integer'};props['angles']={'type':'boolean'}
                 if 'edit' in names:names.append('undo')
                 props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})
                 props['image']={'type':'boolean','default':True}
@@ -1821,7 +1822,12 @@ class RemoteProject:
                 if path not in self.baseline:fail('Only selected files are accessible')
                 if name=='edit':
                     if not self.write_enabled:fail('Read-only session')
-                    if not args.get('sha256') or args['sha256']!=self.known.get(path):fail('Read the file first or use its last verified edit SHA-256')
+                    # The staged bytes are authoritative, including after reconnect,
+                    # conditional reads, path aliases and empty read windows.
+                    if not isinstance(args.get('sha256'),str) or not re.fullmatch('[0-9a-f]{64}',args['sha256']):
+                        fail('Read the file first and pass its complete SHA-256')
+                    if not getattr(self,'compact_mobile',False) and args['sha256']!=self.known.get(path):
+                        fail('Read the file first or use its last verified edit SHA-256')
                     target,_,updated=self.e.plan_edit(**args);remote_secret_guard(updated);prior_sizes[path]=target.stat().st_size;growth+=max(0,len(updated.encode())-prior_sizes[path])
         if self.stage_bytes+growth>self.scope_bytes or shutil.disk_usage(self.e.root).free<256*MAX_FILE:fail('Snapshot storage budget reached')
         self.session.rolling_history=getattr(self,'compact_mobile',False)
@@ -1836,7 +1842,7 @@ class RemoteProject:
         for row in result.get('results',[]):
             r=row.get('result',{});path=r.get('path')
             if path in self.baseline:
-                if row['tool']=='read' and r.get('text') and r.get('sha256'):self.known[path]=r['sha256']
+                if row['tool']=='read' and r.get('sha256'):self.known[path]=r['sha256']
                 elif row['tool']=='edit':
                     if r.get('verified') and r.get('sha256'):
                         self.known[path]=r['sha256'];self.preview_revision+=1

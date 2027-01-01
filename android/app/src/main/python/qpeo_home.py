@@ -657,7 +657,14 @@ showDiff=async function(path,offset){
 };
 
 
-$('start').parentElement.before(intro,taskLabel,taskField,runtimePrepared);
+const trust=document.createElement('button');trust.type='button';trust.className='wide';trust.id='trustWorkspace';
+trust.onclick=async()=>{
+ const w=current.workspace;
+ if(!w||w.readonly||locked)return;
+ if(!w.trusted&&!await qpeoConfirm(tr('Apply AI edits directly to this folder on future sessions? Backups stay enabled.','Langsung simpan edit AI ke folder ini juga di sesi berikutnya? Backup tetap aktif.')))return;
+ await act('trust_workspace',{workspace:w.id,enable:!w.trusted,confirm:true});
+};
+$('start').parentElement.before(intro,trust,taskLabel,taskField,runtimePrepared);
 $('activePath').after(access);
 handoffOptions.append(handoffNote);
 $('openNow').after(handoffOptions,visualPreview,runtimeActive);
@@ -705,7 +712,11 @@ function drawHome(d){
    reviewTitle.hidden=!d.changes?.length;
    text('reviewNote',tr('Review and save · ','Tinjau dan simpan · ')+(d.changes?.length||0)+tr(' source files · ',' file source · ')+reviewPending+tr(' outputs to save',' hasil untuk disimpan'));
    $('apply').disabled=locked||reviewPending>0;
-   $('apply').textContent=reviewPending?tr('Save or discard outputs first','Simpan/buang hasil dulu'):tr('Save source changes','Simpan perubahan source');
+   if(d.workspace?.auto_saved&&!d.changes?.length){
+     $('apply').hidden=false;
+     text('reviewNote',tr('Auto-saved. Finish to access rollback for the last batch.','Tersimpan otomatis. Selesaikan untuk membatalkan batch terakhir.'));
+   }
+   $('apply').textContent=reviewPending?tr('Save or discard outputs first','Simpan/buang hasil dulu'):d.workspace?.auto_saved&&!d.changes?.length?tr('Finish','Selesai'):tr('Save source changes','Simpan perubahan source');
  }
 
  draftList.replaceChildren();
@@ -763,7 +774,9 @@ function drawHome(d){
   syncSelectors()
  }
  if(w){
-  text('workspaceScope',h.label+' · '+w.file_count+' '+tr('selected files','file dipilih')+' · '+(w.readonly?tr('read only','baca saja'):tr('edits staged for review','edit masuk tinjauan')));
+  trust.hidden=w.readonly;trust.disabled=locked;
+  trust.textContent=tr('Auto-apply / Trusted workspace','Simpan otomatis / Proyek tepercaya')+' · '+(w.trusted?'ON':'OFF');
+  text('workspaceScope',(w.duplicate?tr('Duplicate name. Check folder. ','Nama sama. Periksa folder. '):'')+w.id+' · '+h.label+' · '+w.file_count+' '+tr('selected files','file dipilih')+' · '+(w.readonly?tr('read only','baca saja'):w.trusted?tr('auto-apply enabled','simpan otomatis aktif'):tr('edits staged for review','edit masuk tinjauan')));
   text('accessStatus',w.access?tr(h.label+' has access to this workspace. Switch AI without losing staged edits.',h.label+' memiliki akses ke proyek ini. Ganti AI tanpa kehilangan edit sementara.'):'');
  }
  text('prepare',mode==='new'?(tr('Create project','Buat proyek')):tr('Review files','Tinjau file'));

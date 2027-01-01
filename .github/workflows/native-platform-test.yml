@@ -1,7 +1,7 @@
 name: Native platform development tests (no APK)
 on:
   push:
-    branches: [runtime-next, fix/native-stress-rc11]
+    branches: [runtime-next, fix/native-stress-rc11, fix/rc12-workspace-preview]
     paths-ignore:
       - 'devtools/oidn/**'
       - '.github/workflows/oidn-arm.yml'
@@ -59,6 +59,10 @@ jobs:
         run: |
           blender -b -t 2 --factory-startup --python-exit-code 1 -P devtools/test_vfx.py
           /usr/bin/python3 devtools/test_sfx.py
+          /usr/bin/python3 devtools/test_preview_audio.py
+          /usr/bin/python3 devtools/test_mobile_budget.py
+          QPEO_RENDER_DIR="$RUNNER_TEMP/angles" xvfb-run -a blender -b -t 2 --factory-startup --python-exit-code 1 -P runtime/tools/qpeo_angles.py
+          test -s "$RUNNER_TEMP/angles/frame.png"
           /usr/bin/python3 devtools/test_render_chain.py
           /usr/bin/python3 devtools/test_local_runtime.py
           /usr/bin/python3 devtools/test_live_viewport.py

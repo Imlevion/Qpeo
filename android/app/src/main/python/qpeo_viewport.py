@@ -63,6 +63,7 @@ class Viewport:
             except Exception as exc:
                 self.close();raise ValueError("Viewport could not open: "+str(exc)[:120]) from None
             self.revision=rev;self.entry=entry;self.open_args=dict(args)
+            if hasattr(self.runtime.project,"visual_started"):self.runtime.project.visual_started("visual_open")
             self.runtime.blender_target=None
             # The native adapter may still be launching. Peek once without
             # consuming the first observation or blocking on the display.

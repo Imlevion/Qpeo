@@ -51,7 +51,19 @@ public final class Device {
     }
     public static void workflowNotice(Context c,String kind) {
         android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
-        if(kind.isEmpty()){nm.cancel(21);return;}
+        if(kind.isEmpty()){nm.cancel(21);nm.cancel(22);return;}
+        if(kind.equals("visual_open")||kind.equals("render_open")){
+            if(Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+            nm.createNotificationChannel(new android.app.NotificationChannel("visual","Project previews",android.app.NotificationManager.IMPORTANCE_LOW));
+            android.app.PendingIntent view=android.app.PendingIntent.getActivity(c,22,
+                new android.content.Intent(c,PreviewActivity.class).putExtra("render",kind.equals("render_open"))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            nm.notify(22,new android.app.Notification.Builder(c,"visual").setSmallIcon(R.drawable.ic_qpeo_status)
+                .setContentTitle("Qpeo · Preview").setContentText("Tap to open the current visual session")
+                .setOnlyAlertOnce(true).setTimeoutAfter(900000).setContentIntent(view).setAutoCancel(true).build());
+            return;
+        }
         String message;
         switch(kind){
             case "preview":message="AI needs visual feedback. Open Qpeo to share a project preview.";break;
