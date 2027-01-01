@@ -1,0 +1,46 @@
+name: Publish signed RC13
+on:
+  push:
+    branches: [publish-apk-rc13]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53168389968
+          name: Qpeo-runtime-candidate-signing-input
+          path: build
+      - name: Restore the privately signed packages and match exact SHA-256 digests
+        run: |
+          python3 delivery.py
+          echo '4ba73d485dcb0a9e3f0b2cc4a4d5078713656fc7b583e6fa0da7d3320111184b  Qpeo-0.29.0-rc13-release.apk' > SHA256SUMS
+          echo '01307344023ade6073258a5d87ce74d43af2a9b44431e87dc08007b0bb43163f  Qpeo-Runtime-0.29.0-rc13-release.apk' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for file in Qpeo*.apk; do
+            unzip -tq "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -F "certificate SHA-256 digest: ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29" "$file.verify"
+            grep -q 'Verified using v2 scheme.*true' "$file.verify"
+            grep -q 'Verified using v3 scheme.*true' "$file.verify"
+          done
+      - name: Publish RC13
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.29.0-rc13 --prerelease --target 45231cbe45645f6f67e7ea35a322d7fda9ceb70d --title "Qpeo 0.29.0 RC13" --notes "Finish running jobs and save work before updating both APKs in place. Keep the existing Debian installation. Restart Qpeo Runtime and reconnect your project. Save changes now includes reviewed MP4 and WebM output under artifacts/. RC13 adds transport recovery, stable workspace IDs, optional trusted edits, interactive HTML and native 3D preview helpers. Native app audio needs optional Debian packages. See [audio setup and limits](https://github.com/Imlevion/Qpeo/blob/v0.29.0-rc13/docs/rc12-followup.md) and [verification](https://github.com/Imlevion/Qpeo/blob/v0.29.0-rc13/docs/verification.md)." Qpeo*.apk SHA256SUMS
+      - name: Compare anonymous downloads byte for byte
+        run: |
+          for file in Qpeo*.apk SHA256SUMS; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc13/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
