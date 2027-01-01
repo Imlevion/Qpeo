@@ -127,7 +127,7 @@ def probe_environment(packages):
         ffmpeg=ff[2] if len(ff)>2 else None,encoders=support(enc,"libx264 libx265 libvpx-vp9 libaom-av1 aac libopus"),
         filters=support(filters,"hqdn3d nlmeans minterpolate zscale loudnorm alimiter amix"),
         apt="Debian /usr/bin/python3: apt-get install -y python3-numpy python3-pil python3-opencv python3-scipy procps (select missing packages)",
-        usage="null=unknown. env_snapshot checks=[cmd:name,py:module,blender:feature,encoder:name,filter:name,deb:package]. Presence is not feature parity. Prefer Cycles OIDN then native CLI via $QPEO_TOOLS/qpeo_denoise.py.")
+        usage="null=unknown. env_snapshot checks=[cmd:name,py:module,blender:feature,encoder:name,filter:name,deb:package]. Presence is not feature parity. Prefer Cycles OIDN then CPU CLI. $QPEO_TOOLS has qpeo_denoise.render, qpeo_vfx.demo and qpeo_sfx.mix (8 CC0 samples).")
 
 def selected_features(info,checks,packages):
     if not isinstance(checks,list) or not 1<=len(checks)<=32:raise ValueError("Choose 1-32 feature checks")
