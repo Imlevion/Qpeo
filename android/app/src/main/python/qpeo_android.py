@@ -494,9 +494,9 @@ def make_panel(runtime):
                     with self.lock:self.notice="Koneksi berhenti: "+str(ex)[:160]
                 finally:
                     # A lost relay is not an owner request to terminate compute.
-                    # Keep in-process job IDs, staged source and artifacts available
-                    # for an explicit reconnect. Expiry or Stop still revoke them.
-                    interrupted=not stop.is_set() and not self.hub.ready
+                    # Expiry revokes MCP even while an already submitted local chain drains.
+                    local_pending=project.runtime_bridge.active is project.runtime_bridge.local and project.runtime_bridge.status()["state"]=="pending"
+                    interrupted=not stop.is_set() and (not self.hub.ready or (attached and local_pending))
                     if attached:self.hub.detach(preserve_runtime=interrupted)
                     if not interrupted:project.runtime_bridge.close()
                     project.session.stop()
@@ -504,7 +504,8 @@ def make_panel(runtime):
                         project.clear_visual_request()
                         self.reconnect_available=interrupted;self.local_resume=False
                         self.endpoint=None;self.key=None
-                        if interrupted:self.notice="Connection interrupted. Staged work retained; reconnect to resume, or stop and review."
+                        if interrupted:
+                            self.notice=("Remote access expired. Submitted local jobs retained." if self.hub.ready else "Connection interrupted. Staged work retained.")+" Reconnect to resume, or stop and review."
                         try:self.changes=project.changed();self.phase="review"
                         except Exception as ex:self.notice="Tinjauan gagal: "+str(ex)[:120];self.result={"error":self.notice};self.phase="complete"
             self.thread=threading.Thread(target=work,daemon=True,name="qpeo-project-session");self.thread.start()
@@ -834,7 +835,7 @@ def visual_state(expected=None):
         p=_visual_project(expected,local_only=True)
         entries=sorted(n for n in p.baseline if n.lower().endswith(".html"))
         entry="index.html" if "index.html" in entries else next(iter(entries),None)
-        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame or (p.runtime_bridge.local.native_enabled and p.runtime_bridge.local.pending()))),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
+        return json.dumps({"id":p.workspace_id,"revision":p.preview_revision,"entry":entry,"has_runtime_view":bool(p.runtime_bridge.enabled and (p.runtime_bridge.local.viewport.revision is not None or p.runtime_bridge.frame or (p.runtime_bridge.local.native_enabled and p.runtime_bridge.local.status()["state"]=="pending"))),"provider":_panel.selected_provider,"connected":_panel.phase=="active" and _panel.hub.ready})
 
 def visual_file(expected,path):
     if not _panel:raise RuntimeError("No active workspace")
@@ -873,7 +874,7 @@ def diagnostics():
     with _panel.lock:
         d=_panel.status();h=d.get("hub",{});r=d.get("runtime",{})
         rows={"version":ANDROID_VERSION,"phase":d.get("phase"),"provider":h.get("provider"),
-              "relay_ready":bool(h.get("ready")),"relay_running":bool(h.get("running")),
+              "last_transport":getattr(_panel.hub,"last_transport","none"),"relay_ready":bool(h.get("ready")),"relay_running":bool(h.get("running")),
               "relay_error":bool(h.get("error")),"credential_warning":bool(h.get("credential_warning")),
               "runtime_mode":r.get("mode"),"runtime_state":r.get("state"),
               "local_enabled":bool(r.get("local_enabled")),"native_enabled":bool(r.get("native_enabled")),
@@ -881,11 +882,13 @@ def diagnostics():
               "recoverable_job":bool(r.get("recoverable_native_job")),"reconnect_available":bool(d.get("reconnect_available")),
               "pending_source_edits":len(d.get("changes",[])),"pending_outputs":sum(not a.get("saved") for a in d.get("artifacts",[])),
               "pending_folder_recoveries":len(d.get("folder_recoveries",[])),"notice_present":bool(d.get("notice"))}
+        if _context is not None:
+            rows["last_service_event"]=str(_context.getSharedPreferences("qpeo_service_health",0).getString("last_event","none"))
         return "Qpeo safe diagnostics\n"+"\n".join(f"{k}: {v}" for k,v in rows.items())
 
 def render_hud(expected,selected="",advance=False):
     """Read-only Android overlay. No MCP frame delivery and no source execution."""
-    with _panel.lock,_panel.hub.lock:
+    with _panel.lock:
         p=_visual_project(expected,local_only=True)
         bridge=p.runtime_bridge
     local=bridge.local
@@ -902,8 +905,8 @@ def render_hud(expected,selected="",advance=False):
     if info["state"]=="running":
         try:info["frame"]=local.native.send("render_peek",workspace=local.workspace,job=selected).get("frame")
         except ValueError:pass
-    with _panel.lock,_panel.hub.lock:
-        if _visual_project(expected,local_only=True) is not p or not local.enabled:raise RuntimeError("Workspace changed")
+    with _panel.lock:
+        if _visual_project(expected,local_only=True) is not p or not local.enabled or bridge.active is not local or (job.get("engine")=="native" and not local.native_enabled):raise RuntimeError("Workspace changed")
     return json.dumps(info)
 
 def visual_runtime_frame(expected):

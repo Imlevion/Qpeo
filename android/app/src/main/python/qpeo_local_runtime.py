@@ -57,7 +57,7 @@ class LocalRuntime(ExternalRuntime):
             base=super().status()
             running=self.pending()
             if running:base.update(state="pending",job=next(iter(running)))
-            base.update(recent_jobs=list(self.receipts)[-5:],active_jobs=[{"job":k,"engine":j["engine"]} for k,j in running.items()],max_parallel=self.capacity())
+            base.update(recent_jobs=list(self.receipts),active_jobs=[{"job":k,"engine":j["engine"],"phase":j.get("phase","running")} for k,j in running.items()],max_parallel=self.capacity())
         return {**base,"mode":"local","engines":["python","javascript"]+(["native"] if self.native_enabled else []),"cloud_compute":False,"viewport_adapters":(["webview"] if self.viewport.web_request else [])+(["native"] if self.native_enabled else []),"viewport_on_demand":True,"artifact_exchange":self.vault is not None,"native_configured":bool(self.native and self.native.config()),"native_enabled":self.native_enabled,"recoverable_native_job":self.recovery["job"] if self.recovery else None}
     def enable(self,value):
         if value and not self.configured():raise ValueError("Local runtime unavailable on this device.")
@@ -227,18 +227,18 @@ class LocalRuntime(ExternalRuntime):
             total=args.get("frame_total")
             if total is not None and (type(total)!=int or not 1<=total<=1000000):raise ValueError("Invalid frame_total")
             heavy=workload=="heavy" or (workload=="auto" and engine=="native" and bool(re.search(r"\b(blender|cycles|bpy|ffmpeg)\b",script,re.I)))
-            if not dep and not heavy and len([j for j in active.values() if j.get("phase")!="queued"])>=self.capacity():raise ValueError("Local capacity reached. Check runtime_status and poll an active job.")
+            if not dep and not heavy and sum(j.get("phase")!="queued" for j in active.values())>=self.capacity():raise ValueError("Local capacity reached. Check runtime_status and poll an active job.")
             if not dep and engine!="native" and any(j["engine"]!="native" for j in active.values()):raise ValueError("Python and JS share one worker. Use an authorized independent Linux job or wait.")
             if any(set(outputs).intersection(j["outputs"]) for j in [*active.values(),*self.recoveries.values()]) or (self.viewport.export_job and set(outputs).intersection(self.viewport.export_job[1])):
                 raise ValueError("Output reserved by another job.")
             files,digest,revision=self.snapshot()
-            if set(assets)&{f["path"] for f in files}:raise ValueError("Asset conflicts with staged source.")
             parent=self.jobs.get(dep)
             if parent and engine=="native":
                 for n in parent.get("outputs",[]):
                     path="artifacts/"+n
                     if path not in assets:assets=[*assets,path]
                 if len(assets)>128:raise ValueError("Dependency asset limit")
+            if set(assets)&{f["path"] for f in files}:raise ValueError("Asset conflicts with staged source.")
             self.reserve()
             jid=secrets.token_hex(8);job={"status":"pending","engine":engine,"outputs":outputs,"cancel":threading.Event(),"result":None}
             job.update(phase="queued",heavy=heavy,parent=parent,frame_total=total,frame_path=frame,revision=revision,metrics={"timeout_s":seconds})
@@ -254,6 +254,7 @@ class LocalRuntime(ExternalRuntime):
             while True:
                 if job["cancel"].is_set() or not self.enabled:raise ValueError("Cancelled")
                 if parent and parent["status"]=="pending":
+                    job["metrics"]["waiting_for"]="dependency"
                     self.changed.wait(.5);continue
                 if parent:
                     result=json.loads(parent["result"]["content"][0]["text"])
@@ -261,14 +262,19 @@ class LocalRuntime(ExternalRuntime):
                         raise ValueError("Dependency failed, command not started")
                 running=[j for j in self.pending().values() if j.get("phase")!="queued"]
                 blocked=len(running)>=self.capacity()
+                reason="slot"
                 if job["engine"]!="native":blocked|=any(j["engine"]!="native" for j in running)
                 if job["heavy"]:
-                    blocked|=any(j.get("heavy",True) for j in running)
+                    if any(j.get("heavy",True) for j in running):
+                        blocked=True;reason="heavy_slot"
                     if self.resources:
                         d=self.resources()
-                        blocked|=d["low"] or d["available"]<768 or (d.get("thermal_status") or 0)>=4
+                        if d["low"] or d["available"]<768:blocked=True;reason="memory"
+                        if (d.get("thermal_status") or 0)>=4:blocked=True;reason="thermal"
                 if not blocked:
+                    job["metrics"].pop("waiting_for",None)
                     job["phase"]="running";return
+                job["metrics"]["waiting_for"]=reason
                 self.changed.wait(1)
     def _worker(self,jid,job,name,payload):
         try:self._execute(jid,job,name,payload)
@@ -308,6 +314,10 @@ class LocalRuntime(ExternalRuntime):
                         try:
                             d=self.resources()
                             m.update(ram_available_mb=d["available"],thermal_status=d.get("thermal_status"))
+                            previous=job["metrics"]
+                            m["min_ram_mb"]=min(previous.get("min_ram_mb",d["available"]),d["available"])
+                            if type(d.get("thermal_status")) is int:
+                                m["peak_thermal_status"]=max(previous.get("peak_thermal_status",-1),d["thermal_status"])
                         except Exception:pass
                     job["metrics"]=m
                 while reply.get("pending"):
@@ -317,8 +327,18 @@ class LocalRuntime(ExternalRuntime):
                         if native_job:
                             reply=request({"op":"poll","workspace":self.workspace,"job":jid})
                             update_metrics(reply)
+                            # Drain a stopped producer before releasing the companion session.
+                            job["metrics"].update(capture(self.project,request,self.workspace,jid,reply,threading.Event()))
                         raise ValueError("Cancelled or local runtime timeout")
-                    reply=request({"op":"poll","workspace":self.workspace,"job":jid})
+                    for retry in range(5):
+                        try:
+                            reply=request({"op":"poll","workspace":self.workspace,"job":jid})
+                            break
+                        except ValueError as ex:
+                            if not native_job or "companion offline" not in str(ex) or retry==4:raise
+                            job["phase"]="reconnecting"
+                            if cancel.wait(2**retry):break
+                    job["phase"]="running"
                 if native_job:update_metrics(reply)
                 if reply.get("error"):raise ValueError(str(reply["error"])[:180])
                 if type(reply.get("exit_code")) is not int:raise ValueError("Invalid local runtime result")
@@ -362,7 +382,10 @@ class LocalRuntime(ExternalRuntime):
             if asset_temp:asset_temp.cleanup()
         if committed:return
         with self.lock:
-            if cancel.is_set():result=self._text({"job":jid,"status":"cancelled","completed_at":time.time(),**job.get("metrics",{}),"kill_reason":"cancelled","output":str(reply.get("output",""))[-2000:] if "reply" in locals() else ""},False)
+            if cancel.is_set():
+                partial=str(reply.get("output",""))[-2000:] if "reply" in locals() else ""
+                result=self._text({"job":jid,"status":"cancelled","completed_at":time.time(),
+                    "output":partial,**job.get("metrics",{}),"kill_reason":"cancelled"},False)
             job["result"]=result;job["status"]="cancelled" if cancel.is_set() else "done"
             self._journal({"workspace":self.workspace,"job":jid,"state":"cancelled" if cancel.is_set() else "error","result":result})
 

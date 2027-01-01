@@ -1,0 +1,106 @@
+"""Local native acceptance test, actual Cycles, live JPEG and FFmpeg. No model."""
+import importlib.util, json, sys, subprocess, tempfile, time, hashlib, wave
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
+from qpeo_native import NativeBridge
+from qpeo_artifacts import ArtifactVault
+from qpeo_assets import AssetResolver
+from qpeo_local_runtime import LocalRuntime, RuntimeManager
+from qpeo_external import ExternalRuntime
+spec=importlib.util.spec_from_file_location("q",ROOT/"qpeo-universal.py")
+q=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    src=root/"src"
+    stage=root/"stage"
+    for folder in (src,stage):folder.mkdir()
+    (src/"scene.py").write_text("""import bpy,os,shutil
+s=bpy.context.scene
+s.render.engine='CYCLES'
+s.cycles.samples=2
+s.cycles.use_denoising=False
+s.render.resolution_x=90
+s.render.resolution_y=160
+s.render.resolution_percentage=100
+s.render.filepath=os.environ['QPEO_RENDER_DIR']+'/frame.png'
+bpy.ops.render.render(write_still=True)
+shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
+""")
+    project=q.RemoteProject(q.Engine(src,root/"original",False),["scene.py"],stage,True)
+    project.compact_mobile=True
+    vault=ArtifactVault(stage/"vault",root)
+    assets=AssetResolver(src,cache=root,vault=vault)
+    runner=subprocess.Popen([sys.executable,str(ROOT/"runtime/companion.py"),"--stop-on-stdin","--root",str(root/"runner")],
+                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    try:
+        key=runner.stdout.readline().strip().split(": ")[1]
+        assert "127.0.0.1" in runner.stdout.readline()
+        native=NativeBridge(lambda:key,root)
+        def denied(_):raise AssertionError("Unexpected adapter")
+        local=LocalRuntime(project,denied,lambda:True,q.remote_secret_guard,None,assets,vault,native,stage/"jobs.json")
+        bridge=project.runtime_bridge=RuntimeManager(local,ExternalRuntime(project,denied,lambda:False,q.remote_secret_guard))
+        bridge.enable(True,"native")
+        def op(tool,**args):
+            result=bridge.operation(tool,args)
+            assert not result["isError"],result
+            return json.loads(result["content"][0]["text"])
+        def start(script,**args):return op("runtime_run",engine="native",script=script,**args)["job"]
+        def wait(j):
+            for _ in range(16):
+                r=op("runtime_poll",job=j,wait_ms=8000)
+                if r["status"]!="pending":return r
+            raise AssertionError("Stalled pipeline")
+        stats=dict(available=500,low=True,cores=8,thermal_status=1)
+        local.resources=lambda:stats
+        render=start('blender -b -t 2 --factory-startup --python-exit-code 1 -P scene.py && sleep 3',outputs=["sample.png"],frame_total=1)
+        assert op("runtime_poll",job=render,wait_ms=100)["waiting_for"]=="memory"
+        stats.update(available=2048,low=False,thermal_status=4)
+        assert op("runtime_poll",job=render,wait_ms=1200)["waiting_for"]=="thermal"
+        stats["thermal_status"]=1
+        mux=start('ffmpeg -loglevel error -loop 1 -framerate 30 -i artifacts/sample.png -f lavfi -i anullsrc -t 5 -c:v libx264 -threads 2 -pix_fmt yuv420p -c:a aac "$QPEO_OUTPUT_DIR/test.mp4"',outputs=["test.mp4"],depends_on=render)
+        verify=start('ffprobe -v error -show_entries stream=codec_type,nb_frames -of json artifacts/test.mp4',depends_on=mux)
+        until=time.monotonic()+45
+        while time.monotonic()<until:
+            try:
+                if native.send("render_peek",workspace=local.workspace,job=render).get("frame"):break
+            except ValueError:pass
+            time.sleep(.2)
+        else:raise AssertionError(op("runtime_poll",job=render))
+        check=wait(verify)
+        assert check["exit_code"]==0,check
+        streams=json.loads(check["output"])["streams"]
+        assert any(s["codec_type"]=="video" and int(s["nb_frames"])==150 for s in streams)
+        assert any(s["codec_type"]=="audio" for s in streams)
+        print("Cycles live JPEG -> FFmpeg -> ffprobe",streams,flush=True)
+        killed=start('(echo partial; sleep 40) | grep partial',seconds=10)
+        report=wait(killed)
+        assert report["kill_reason"]=="timeout" and "partial" in report["output"],report
+        print("Timeout and grep",report,flush=True)
+        cancel=start("echo keep; sleep 30",seconds=0)
+        assert "keep" in op("runtime_poll",job=cancel,wait_ms=1500)["tail"]
+        op("runtime_cancel",job=cancel)
+        assert "keep" in wait(cancel)["output"]
+        print("Manual stop retained output",flush=True)
+        # Stand in for the WebView worker only. Exercise real vault transfer,
+        # native asset staging and ffprobe without exposing raw bytes to MCP.
+        def wasm_fixture(req):
+            if req["op"]!="start":return {}
+            folder=Path(tempfile.mkdtemp(prefix="qpeo-runtime-output-",dir=root))
+            wav=folder/"part-0"
+            with wave.open(str(wav),"wb") as f:
+                f.setparams((1,2,8000,0,"NONE",""))
+                f.writeframes(bytes(16000))
+            data=wav.read_bytes()
+            return dict(exit_code=0,output="",artifacts=[dict(name="sfx.wav",local_path=str(wav),
+                bytes=len(data),sha256=hashlib.sha256(data).hexdigest())])
+        local.request=wasm_fixture
+        first=op("runtime_run",engine="python",script="pass",outputs=["sfx.wav"])
+        probe=start("ffprobe -v error -show_entries stream=sample_rate artifacts/sfx.wav",depends_on=first["job"])
+        assert "8000" in wait(probe)["output"]
+        print("WASM artifact fixture -> native ffprobe PASS")
+
+    finally:
+        runner.stdin.close()
+        runner.wait(timeout=15)

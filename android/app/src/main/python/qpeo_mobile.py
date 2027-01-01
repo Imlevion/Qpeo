@@ -17,6 +17,9 @@ def guard(project,packet,invoke):
     try:meta=json.loads(raw)
     except ValueError:meta={}
     if not isinstance(meta,dict):meta={}
+    ops=packet.get("ops") or []
+    if isinstance(ops,list) and len(ops)==1 and isinstance(ops[0],dict) and ops[0].get("tool")=="runtime_poll" and meta.get("status")=="pending" and not result.get("isError"):
+        return response
     failure=meta.get('error') or meta.get('reason') or meta.get('output') or raw
     error=hashlib.sha256(str(failure).encode()).digest() if result.get('isError') else None
     now=time.monotonic()
@@ -62,7 +65,7 @@ def book(project,args,lookup=False):
         del books[name];status='removed'
     else:
         if name in books or len(books)>=32:raise ValueError("Choose an unused name or remove a playbook first")
-        if set(run)-{'engine','script','script_path','seconds','packages','assets','outputs','frame_path','checks'}:raise ValueError("Invalid playbook arguments")
+        if set(run)-{'engine','script','script_path','seconds','packages','assets','outputs','frame_path','checks','workload','frame_total'}:raise ValueError("Invalid playbook arguments")
         if ('script' in run)==('script_path' in run) or run.get('engine','python') not in ('python','javascript','native'):raise ValueError("Choose one local script and engine")
         if 'script_path' in run and run['script_path'] not in project.baseline:raise ValueError("Select an existing staged script")
         if len(json.dumps(run).encode())>MAX_SCRIPT*2:raise ValueError("Playbook too large")

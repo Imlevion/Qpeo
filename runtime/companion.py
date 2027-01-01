@@ -80,7 +80,6 @@ def graphics_probe(env,profile="software"):
     return result
 
 def probe_environment(packages):
-    import importlib.util
     env=dict(os.environ,PATH=str(packages/"venv/bin")+":"+str(packages/"bin")+":"+os.environ["PATH"])
     def probe(cmd):
         try:
@@ -134,17 +133,32 @@ class Session:
                 out[name]=(candidate,st.st_size,h.hexdigest())
         self.export=out
         return [{"name":n,"bytes":v[1],"sha256":v[2]} for n,v in out.items()]
-    def render_frame(self):
+    def render_frame(self,sequence=False):
+        # A local viewer may follow Blender frame0001.png etc. MCP final
+        # delivery always uses only the declared exact path.
         if not getattr(self,"frame_name",None):return None
         try:
-            data=bounded_file(self.renders,self.frame_name,16*1024*1024)
+            name=self.frame_name;latest=-1
+            if sequence and name=="frame.png" and self.renders.resolve()==self.renders:
+                with os.scandir(self.renders) as files:
+                    for entry in files:
+                        if not re.fullmatch(r"frame(?:[_-]?\d{1,10})?\.(?:png|jpe?g|webp)",entry.name,re.I):continue
+                        if not entry.is_file(follow_symlinks=False):continue
+                        stamp=entry.stat(follow_symlinks=False).st_mtime_ns
+                        if stamp>latest:latest=stamp;name=entry.name
+                if latest!=-1 and getattr(self,"peek_key",None)==(name,latest):return self.peek_frame
+            data=bounded_file(self.renders,name,16*1024*1024)
             from PIL import Image
             with Image.open(io.BytesIO(data)) as image:
                 if image.width*image.height>25_000_000:return None
                 image.thumbnail((640,640))
                 for quality in (80,65,45,30):
                     out=io.BytesIO();image.convert("RGB").save(out,"JPEG",quality=quality)
-                    if len(out.getvalue())<=42000:return base64.b64encode(out.getvalue()).decode()
+                    if len(out.getvalue())<=42000:
+                        encoded=base64.b64encode(out.getvalue()).decode()
+                        if sequence and latest!=-1:
+                            self.peek_key=(name,latest);self.peek_frame=encoded
+                        return encoded
         except (ImportError,OSError,ValueError):pass
         return None
     def metrics(self):
@@ -309,6 +323,8 @@ class Runner:
         with self.lock:
             now=time.monotonic()
             for k,s in list(self.sessions.items()):
+                if s.display and s.deadline and now>s.deadline+30:
+                    s.close();del self.sessions[k];continue
                 if s.proc and s.proc.poll() is None and not s.display:
                     if not s.deadline or now<=s.deadline:continue
                     s.reason="timeout";kill(s.proc);s.last=now
@@ -382,7 +398,7 @@ class Runner:
                 s.reason="cancelled";kill(s.proc);kill(s.display);kill(s.capture)
                 return {"ok":True}
             if op=="render_peek":
-                frame=s.render_frame()
+                frame=s.render_frame(sequence=True)
                 return {"frame":frame}
             if op=="log":
                 offset=a.get("offset")

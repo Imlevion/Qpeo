@@ -38,6 +38,13 @@ def capture(project,request,workspace,jid,reply,cancel):
     return dict(output=tail,output_chars=count,**({'diagnostic':important} if important and important not in tail[-900:] else {}))
 
 def summarize(text):
+    # Blender repeats the same frame and memory prefix on every sample.
+    if "Fra:" in text and "Mem:" in text:
+        rows=text.splitlines()
+        last=next((x for x in reversed(rows) if "Fra:" in x),None)
+        if last:
+            rows=[x for x in rows if "Fra:" not in x or re.search(r"error|fail|warning",x,re.I)]
+            return last[-220:]+"\n"+"\n".join(rows)[-650:]
     lines=[]
     for line,items in itertools.groupby(text.splitlines()):
         n=sum(1 for _ in items)

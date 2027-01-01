@@ -50,6 +50,7 @@ jobs:
           QPEO_REQUIRE_DISPLAY=1 "$proot_bin" -r / -w "$GITHUB_WORKSPACE" /usr/bin/python3 devtools/test_native_companion.py
       - name: Existing runtime regression tests
         run: |
+          /usr/bin/python3 devtools/test_render_chain.py
           /usr/bin/python3 devtools/test_local_runtime.py
           /usr/bin/python3 devtools/test_live_viewport.py
           /usr/bin/python3 devtools/test_artifact_exchange.py

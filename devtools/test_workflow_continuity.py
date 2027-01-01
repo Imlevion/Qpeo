@@ -59,6 +59,13 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads(app.visual_state(project.workspace_id))["id"]==project.workspace_id
     await_phase(panel,"active")
     assert panel.project is project and manager.enabled
+    # Access expiry closes the remote session but must not kill ongoing local work.
+    local.jobs["a"*16]={"status":"pending","engine":"native","cancel":__import__("threading").Event()}
+    project.deadline=time.monotonic()-1
+    await_phase(panel,"review")
+    assert manager.enabled and panel.reconnect_available and not project.session.armed_until
+    assert not local.jobs.pop("a"*16)["cancel"].is_set()
+    panel.action({"action":"resume"});await_phase(panel,"active")
     panel.action({"action":"stop"});await_phase(panel,"review")
     assert not panel.status()["reconnect_available"] and not manager.enabled
     try:app.visual_state(project.workspace_id);raise AssertionError("Stopped workspace still visible")

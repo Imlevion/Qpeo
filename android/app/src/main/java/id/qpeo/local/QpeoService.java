@@ -37,6 +37,10 @@ public class QpeoService extends Service {
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build();
         startForeground(NOTICE, notification);
         worker.execute(() -> {
+            SharedPreferences health=getSharedPreferences("qpeo_service_health",MODE_PRIVATE);
+            long last=health.getLong("started_at",0);
+            if(last!=0) health.edit().putString("last_event","Unclean shutdown after service start "+last).apply();
+            health.edit().putLong("started_at",System.currentTimeMillis()).commit();
             try {
                 if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
                 adapter = Python.getInstance().getModule("qpeo_android");
@@ -45,9 +49,11 @@ public class QpeoService extends Service {
                 url = adapter.callAttr("start", getFilesDir()+"/home", getCacheDir().getAbsolutePath(), tunnel, getApplicationContext()).toString();
                 while (!stopping && adapter.callAttr("running").toBoolean()) Thread.sleep(500);
             } catch (Exception ex) {
-                error = "Qpeo could not start. " + ex.getClass().getSimpleName();
+                error = "Qpeo foreground service interrupted. " + ex.getClass().getSimpleName();
+                health.edit().putString("last_event",System.currentTimeMillis()+" "+error).apply();
             } finally {
                 if (adapter != null) try { adapter.callAttr("stop_and_wait"); } catch (Exception ignored) {}
+                health.edit().remove("started_at").commit();
                 url = null;
                 new Handler(Looper.getMainLooper()).post(this::stopSelf);
             }
@@ -55,7 +61,11 @@ public class QpeoService extends Service {
         return START_NOT_STICKY;
     }
     private void halt() { stopping = true; url = null; }
-    @Override public void onTimeout(int startId, int fgsType) { halt(); stopSelf(); }
+    @Override public void onTimeout(int startId, int fgsType) {
+        getSharedPreferences("qpeo_service_health",MODE_PRIVATE).edit()
+            .putString("last_event",System.currentTimeMillis()+" Android foreground service timeout").apply();
+        halt();stopSelf();
+    }
     @Override public void onDestroy() {
         stopping = true;
         RenderOverlay.dismiss();
