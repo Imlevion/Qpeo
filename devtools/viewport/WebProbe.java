@@ -60,6 +60,17 @@ public final class WebProbe {
         context=host.getApplicationContext();
         android.util.Log.i("QpeoCheck","WEB_PROVIDER "+WebView.getCurrentWebViewPackage());
         try {
+            // The disposable emulator forwards only to the local test fixture.
+            try(java.net.Socket channel=new java.net.Socket("127.0.0.1",37996)){
+                channel.setSoTimeout(20000);
+                java.io.BufferedReader in=new java.io.BufferedReader(new java.io.InputStreamReader(channel.getInputStream(), StandardCharsets.UTF_8));
+                java.io.PrintWriter out=new java.io.PrintWriter(channel.getOutputStream(),true);
+                String request;
+                while((request=in.readLine())!=null){
+                    if(request.equals("done"))break;
+                    out.println(LiveViewport.request(context,request));
+                }
+            }
             test();
         } catch(Throwable e) {
             android.util.Log.e("QpeoCheck","WEB_FAIL",e);

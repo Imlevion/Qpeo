@@ -16,10 +16,15 @@ echo "5d20ed62d9af54c59fc337e112dcf71562ee832b63daece9e1ee8fb28bb2d169  $dir/hos
 sha256sum "$dir/host.apk"
 pkg=org.autojs.autojs6
 adb install "$dir/host.apk"
-trap 'adb uninstall "$pkg" >/dev/null || true' EXIT
+trap 'adb reverse --remove tcp:37996 || true; adb uninstall "$pkg" >/dev/null || true' EXIT
 # The app writes its own cache. No storage permissions or shared files.
 payload=$(base64 -w0 "$dir/dex/classes.dex")
 adb logcat -c
+adb reverse tcp:37996 tcp:37996
+/usr/bin/python3 -u devtools/viewport/android_mcp.py "$dir/ready" &
+client=$!
+for n in {1..50}; do test -f "$dir/ready" && break; sleep .1; done
+test -f "$dir/ready"
 cat > "$dir/probe.js" <<'JS'
 try {
   android.util.Log.i("QpeoCheck","Starting probe");
@@ -36,7 +41,7 @@ script=$(sed "s@PAYLOAD@$payload@" "$dir/probe.js" | tr '\n' ' ')
 printf "%s\n" "am start -n $pkg/org.autojs.autojs.external.open.RunIntentActivity --es script '$script'" | timeout 25 adb shell -T sh
 for i in {1..45}; do
   adb logcat -d -s QpeoCheck:I > "$dir/status"
-  if grep -q ANDROID_WEBVIEW_PASS "$dir/status"; then cat "$dir/status"; exit 0; fi
+  if grep -q ANDROID_WEBVIEW_PASS "$dir/status"; then cat "$dir/status"; wait "$client"; exit 0; fi
   if grep -q WEB_FAIL "$dir/status"; then break; fi
   sleep 1
 done

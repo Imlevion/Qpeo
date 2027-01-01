@@ -79,7 +79,7 @@ class Viewport:
                 try:
                     # WebView drawing and composition are asynchronous.
                     # Bound the first wait and never repeat a launch.
-                    deadline=time.monotonic()+0.85
+                    deadline=time.monotonic()+3.0
                     while True:
                         view=self.operation("viewport_observe",{})
                         if len(view["content"])>1 or self.revision is None:break

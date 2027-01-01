@@ -40,6 +40,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
+      - run: sudo apt-get install -y python3-pil
       - name: Allow runner access to KVM
         run: sudo setfacl -m u:"$(id -un)":rw /dev/kvm
       - name: Exercise production LiveViewport on an Android emulator with standalone DEX
