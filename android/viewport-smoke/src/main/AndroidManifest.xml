@@ -1,6 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="Qpeo viewport smoke">
-        <activity android:name=".SmokeActivity" android:exported="true"/>
-    </application>
-</manifest>

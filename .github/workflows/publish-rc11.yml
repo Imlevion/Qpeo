@@ -1,0 +1,31 @@
+name: Publish signed RC11 APKs
+on:
+  push:
+    branches: [publish-apk-rc11]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify signed release files
+        run: |
+          cat delivery/part-* > Qpeo-0.29.0-rc11-release.apk
+          echo 'faad793b83731a73d46879a3f7747681e18c3df8fe42a8fcc8776d5154f996db  Qpeo-0.29.0-rc11-release.apk' | sha256sum -c -
+          echo '2a4fd5844e177711b4892458bc6ed714ff4bfe95f08c594fdd471605a3a8ae4f  Qpeo-Runtime-0.29.0-rc11-release.apk' | sha256sum -c -
+      - name: Publish verified APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.29.0-rc11 --prerelease --target ae490719e5babc0ae131a3eabe97156be4c56ae1 --title "Qpeo 0.29.0 RC11" --notes "Update Qpeo and Qpeo Runtime in place. Restart Runtime and review Linux access for the active project. Existing Debian installations can be reused. Includes automatic web and Blender previews for compatible AI clients. See docs/verification.md for checksums." Qpeo-0.29.0-rc11-release.apk Qpeo-Runtime-0.29.0-rc11-release.apk
+      - name: Check both public downloads without credentials
+        run: |
+          for file in Qpeo*.apk; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc11/$file"
+            curl -fsSL --retry 4 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
