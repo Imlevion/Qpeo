@@ -119,6 +119,15 @@ class LocalRuntime(ExternalRuntime):
             if self.native_enabled:
                 try:native_caps.update(self.native.capabilities(),available=True)
                 except ValueError:native_caps["offline"]=True
+            if getattr(self.project,"compact_mobile",False):
+                paired=bool(self.native and self.native.config())
+                state=("ready" if native_caps["available"] else "reconnect" if native_caps.get("offline") else "project_permission_required" if paired else "not_linked")
+                native_caps.update(state=state,next={
+                    "ready":"Check requested package before use (Blender: command -v blender).",
+                    "reconnect":"Start Linux and reconnect in Qpeo Runtime, then enable Linux in this project.",
+                    "project_permission_required":"Pairing saved. Enable Linux in this project, then retry runtime_capabilities.",
+                    "not_linked":"Check Qpeo Runtime > Start Linux > Connect to Qpeo, then grant project access. Installation unknown."
+                }[state])
             capabilities={"version":"qpeo-runtime-v3","compute":"device","cloud_fallback":False,"enabled":self.enabled,
                 "adapters":[{"id":"python-wasm","engine":"python","available":bool(self.configured()),"execution":True,"package_registry":"Pyodide 0.27.7","artifact_input":True,"artifact_output":True,"interactive":False},
                             {"id":"javascript-worker","engine":"javascript","available":bool(self.configured()),"execution":True,"artifact_input":True,"artifact_output":True,"interactive":False},
@@ -130,7 +139,7 @@ class LocalRuntime(ExternalRuntime):
                             "interactive_web":{"engine":"webview","viewport":True,"examples":["web applications","document visualization","canvas","video or interactive 3D"],"ready":bool(self.enabled and self.viewport.web_request)},
                             "native_cli":{"engine":"native","viewport":False,"examples":["Linux CLI libraries","document conversion","media processing","headless Blender or Godot","native Python"],"ready":bool(native_caps["available"])},
                             "native_visual":{"engine":"native","viewport":True,"examples":["desktop application UI","3D editor inspection","engine preview","native GUI testing"],"ready":bool(native_caps["available"] and native_caps.get("display"))},
-                            "if_unavailable":"Report the missing local capability; use an explicitly chosen compatible local adapter or request owner approval. Never use cloud automatically."},
+                            "if_unavailable":"Report the blocker and wait for approval before changing workspace or engine. No external sandbox or HTML fallback."},
                 "unsupported":["unverified desktop packages","automatic native installation","unverified GPU drivers"],"limits":{"source_mib":4,"input_mib":64,"output_mib_per_file":8,"output_mib_per_job":16,"native_input_mib":256,"native_input_mib_per_file":128,"native_output_mib_per_file":128,"native_output_mib_per_job":256}}
             if getattr(self.project,"compact_mobile",False):
                 for route in capabilities["routing"].values():
@@ -324,6 +333,7 @@ class RuntimeManager:
         from qpeo_viewport import OPERATIONS
         if name not in OPERATIONS+("runtime_run","runtime_preview","runtime_packages","runtime_artifacts"):return None
         if name.startswith("viewport_") and self.active is not self.local:return "local_runtime"
+        if self.active is self.local and args.get("engine")=="native" and not self.local.native_enabled:return "native_runtime"
         if not self.enabled:return "local_runtime" if self.active is self.local else "cloud_runtime"
         if args.get("engine")=="native" and not self.local.native_enabled:return "native_runtime"
         return None

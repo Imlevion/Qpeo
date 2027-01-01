@@ -63,6 +63,20 @@ class Viewport:
             except Exception as exc:
                 self.close();raise ValueError("Viewport could not open: "+str(exc)[:120]) from None
             self.revision=rev;self.entry=entry
+            # Only for an explicit, authorized mobile web viewport request.
+            # Never start a second engine or capture the phone screen.
+            if engine=="webview" and getattr(self.runtime.project,"compact_mobile",False):
+                try:
+                    view=self.operation("viewport_observe",{})
+                except ValueError:
+                    pass  # WebView may still be loading. Preserve the normal retry.
+                else:
+                    if len(view["content"])>1:
+                        result.update(json.loads(view["content"][0]["text"]))
+                        answer=text({**result,"next":"viewport_observe","libraries":{"three":"0.178.0","scene_state":"_qpeo/scene-state.mjs"}})
+                        answer["content"].append(view["content"][1])
+                        return answer
+                    if self.revision is None:return view
             return text({**result,"entry":entry,"next":"viewport_observe","on_demand":True,"libraries":{"three":"0.178.0","scene_state":"_qpeo/scene-state.mjs"}})
         if self.revision is None:raise ValueError("Call viewport_open first.")
         if self.revision!=self.runtime.project.preview_revision:

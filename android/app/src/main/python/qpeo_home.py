@@ -736,7 +736,8 @@ function drawHome(d){
    cloud.hidden=!rt.cloud_configured;cloud.textContent=rt.cloud_enabled?tr('Disable cloud runtime','Nonaktifkan runtime cloud'):tr('Use cloud runtime instead','Gunakan runtime cloud');
    const activeCount=rt.active_jobs?.length||0;
    const engines=rt.cloud_enabled?'Cloud':rt.native_enabled?'Python · JS · WebView · Linux':rt.local_enabled?'Python · JS · WebView':tr('Local execution off','Eksekusi lokal mati');
-   text(id+'State',engines+(activeCount?' · '+activeCount+tr(' running',' berjalan'):'')+(rt.recoverable_native_job?tr(' · Enable Linux to recover',' · Aktifkan Linux untuk memulihkan'):''));
+   const linuxHint=rt.native_configured&&!rt.native_enabled&&!rt.cloud_enabled?tr(' · Linux paired, not enabled for this project',' · Linux tertaut, belum diizinkan di proyek ini'):'';
+   text(id+'State',engines+linuxHint+(activeCount?' · '+activeCount+tr(' running',' berjalan'):'')+(rt.recoverable_native_job?tr(' · Enable Linux to recover',' · Aktifkan Linux untuk memulihkan'):''));
 
  }
 

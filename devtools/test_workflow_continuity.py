@@ -98,3 +98,37 @@ with tempfile.TemporaryDirectory() as directory:
     assert not any(r.get("draft") for r in panel.status()["recent"])
     panel.close()
 print("Workflow continuity: local modes coexist; relay reconnect retains staged edits; review/reset opens another folder: PASS")
+
+# A stored pairing never implies execution consent, reachability or a package.
+with tempfile.TemporaryDirectory() as directory:
+    base=Path(directory);src=base/"src";src.mkdir()
+    (src/"index.html").write_text("<h1>Preview</h1>")
+    project=q.RemoteProject(q.Engine(src,base/"original",False),["index.html"],base,True)
+    project.compact_mobile=True
+    calls=[]
+    def web(body):
+        calls.append(body["op"])
+        if body["op"]=="observe":return {"frame":"/9j/2Q==","phase":"ready"}
+        return {"phase":"opening"}
+    local=LocalRuntime(project,lambda req:{},lambda:True,q.remote_secret_guard,viewport_request=web)
+    manager=RuntimeManager(local,cloud)
+    def state():
+        response=manager.operation("runtime_capabilities",{})
+        return json.loads(response["content"][0]["text"])["adapters"][-1]["state"]
+    assert state()=="not_linked"
+    local.native=Native()
+    assert state()=="project_permission_required"
+    assert manager.owner_requirement("runtime_run",{"engine":"native"})=="native_runtime"
+    assert manager.owner_requirement("viewport_open",{})=="local_runtime" and not calls
+    manager.enable(True,"native")
+    assert state()=="ready"
+    local.native.capabilities=offline
+    assert state()=="reconnect"
+    manager.enable(False,"native")
+    image=manager.operation("viewport_open",{})
+    assert calls[-2:]==["open","observe"] and image["content"][1]["type"]=="image",image
+    local.viewport.web_request=lambda req:{"phase":"loading"}
+    waiting=manager.operation("viewport_open",{})
+    assert len(waiting["content"])==1 and "viewport_observe" in waiting["content"][0]["text"]
+    manager.close()
+    print("Pairing, consent, reachability and on-demand preview: PASS")

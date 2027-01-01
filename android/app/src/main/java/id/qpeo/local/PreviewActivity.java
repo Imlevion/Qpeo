@@ -144,7 +144,7 @@ public final class PreviewActivity extends Activity {
         bottom.addView(importImage,spaced(0,-2,1,0,0,6,0));
         bottom.addView(share,spaced(0,-2,1.4f,6,0,0,0));bottomControls.addView(bottom);root.addView(bottomScroll,new LinearLayout.LayoutParams(-1,-2));
         autoShare=new CheckBox(this);
-        autoShare.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff126963));autoShare.setText("Auto-share web preview");autoShare.setTextColor(INK);
+        autoShare.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff126963));autoShare.setText("Auto-share while Preview is open");autoShare.setTextColor(INK);
         autoShare.setPadding(dp(8),0,dp(8),dp(6));bottomControls.addView(autoShare,spaced(-1,-2,0,0,6,0,0));
         autoShare.setOnClickListener(v->{
             if(!autoShare.isChecked())return;
@@ -350,7 +350,7 @@ public final class PreviewActivity extends Activity {
                 success=true;
             }catch(Exception ex){}finally{work.recycle();}
             final boolean shared=success;
-            ui.post(()->{busy=false;if(!isDestroyed()){status.setText(shared?"Frame shared. AI can inspect it using Qpeo.":"Frame was not shared. Refresh or check project access.");updateButtons();}});
+            ui.post(()->{busy=false;if(!isDestroyed()){status.setText(shared?"Frame ready for the AI’s next preview request. Nothing is posted to chat.":"Frame was not shared. Refresh or check project access.");updateButtons();}});
         });
     }
 }

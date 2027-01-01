@@ -1546,7 +1546,7 @@ class RemoteTrialServer(Server):
                 desc=('Selected project. Batch 1-4 source ops, runtime_run last. Read before SHA edit; write new separately. Staged until owner saves. '
                       'runtime_run: script or script_path or playbook; checks=required paths, wait_ms<=3000. Parallel per slots. '
                       'runtime_poll: job, offset + output_chars for exact log. Other runtime/viewport ops alone. '
-                      'playbook: {} lists, playbook+script saves, playbook alone removes. undo: backup. Respect owner_action; no cloud fallback.')
+                      'playbook: {} lists, playbook+script saves, playbook alone removes. undo: backup. Respect owner_action. Check runtime_capabilities. Keep requested engine for main effect and scene; no sandbox/HTML substitution. Visual work: viewport_open then viewport_observe if needed; runtime_preview for renders; preview {} for shared frames.')
                 names.append('playbook')
                 if 'edit' in names:names.append('undo')
                 props.update(playbook=st(),backup=st(),checks={'type':'array','items':st()},wait_ms={'type':'integer'},offset={'type':'integer'})
