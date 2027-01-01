@@ -140,3 +140,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - Both APKs passed archive integrity and v2/v3 signature checks with the RC9 certificate. The in-place upgrade and Linux reconnection still need physical device verification.
 - Qpeo-0.29.0-rc10-release.apk (30,549,633 bytes), SHA-256 `1c994e699872c8a286dc66e2dabcfad6ffac25f703bc5bc1a8a39ae57b16e3ae`.
 - Qpeo-Runtime-0.29.0-rc10-release.apk (2,591,000 bytes), SHA-256 `3a0206bcfe6c3aaef271d6602e93d0eb8c78abd8427e7d7be8a0dc5f03e12258`.
+
+## 0.29.0-rc11
+
+- [Native viewport and Android WebView on API 30 and 35](https://github.com/Imlevion/Qpeo/actions/runs/53102976734) passed on 0318787 before the version and documentation changes.
+- [All seven integration jobs](https://github.com/Imlevion/Qpeo/actions/runs/53104421765) passed on [RC11 source](https://github.com/Imlevion/Qpeo/commit/13ca6f60598b0b9ad38710615218451381289eb3) before [packaging both APKs](https://github.com/Imlevion/Qpeo/actions/runs/53104832635).
+- Both packages passed ZIP integrity and v2/v3 verification. The signing certificate matches both RC10 APKs. Physical phone upgrades and live provider reconnection still need device confirmation.
+- Qpeo-0.29.0-rc11-release.apk (30,557,825 bytes), SHA-256 `faad793b83731a73d46879a3f7747681e18c3df8fe42a8fcc8776d5154f996db`.
+- Qpeo-Runtime-0.29.0-rc11-release.apk (2,591,000 bytes), SHA-256 `2a4fd5844e177711b4892458bc6ed714ff4bfe95f08c594fdd471605a3a8ae4f`.

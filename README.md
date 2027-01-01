@@ -12,13 +12,17 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc10 (29009) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc10 (5) | Signed release candidate |
+| Android app | 0.29.0-rc11 (29010) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc11 (6) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53081146643) | Exact candidate code |
-| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53081552074) | Both APKs assembled after the complete gate |
+| Native integration CI | [7/7 passed](https://github.com/Imlevion/Qpeo/actions/runs/53104421765) | Exact candidate code |
+| Candidate packaging | [Passed](https://github.com/Imlevion/Qpeo/actions/runs/53104832635) | Both APKs assembled after the complete gate |
 
-**0.29.0-rc10 — 1 January 2027.** New users can start with **Connect your AI first** in Settings. If Linux is already linked, choose **Open Qpeo Runtime** to start or reconnect it. Runtime skips the archive picker when Linux is installed. Expand **Other ways to run code** for Termux and cloud options.
+**0.29.0-rc11 — 1 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc11/Qpeo-0.29.0-rc11-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc11/Qpeo-Runtime-0.29.0-rc11-release.apk)
+
+Update both apps in place and restart the Runtime service. Keep your existing Debian installation. Check Linux access for the active project, then refresh the AI chat’s tool list. Compatible clients can request current WebView frames, inspect Blender previews and receive the image when a render completes. [Preview setup and troubleshooting](docs/quickstart.md#automatic-project-previews-in-rc11)
+
+New users can start with **Connect your AI first** in Settings. If Linux is already linked, choose **Open Qpeo Runtime** to start or reconnect it. Runtime skips the archive picker when Linux is installed. Expand **Other ways to run code** for Termux and cloud options.
 
 **Mobile workflow.** Run a short multi-step task in one MCP call, reuse named scripts, and request specific log ranges by job ID. Long local logs stay compressed on the phone. Undo staged edits by backup ID or restore a deleted folder from Manage projects. Repeated calls receive an advisory warning. Native commands still run under the existing trust grant without a command allowlist.
 
