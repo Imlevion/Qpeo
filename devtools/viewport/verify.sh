@@ -33,7 +33,7 @@ try {
 } catch(e) {android.util.Log.e("QpeoCheck","WEB_FAIL "+String(e));}
 JS
 script=$(sed "s@PAYLOAD@$payload@" "$dir/probe.js" | tr '\n' ' ')
-adb shell "am start -W -n $pkg/org.autojs.autojs.external.open.RunIntentActivity --es script '$script'"
+printf "%s\n" "am start -n $pkg/org.autojs.autojs.external.open.RunIntentActivity --es script '$script'" | timeout 25 adb shell -T sh
 for i in {1..45}; do
   adb logcat -d -s QpeoCheck:I > "$dir/status"
   if grep -q ANDROID_WEBVIEW_PASS "$dir/status"; then cat "$dir/status"; exit 0; fi
