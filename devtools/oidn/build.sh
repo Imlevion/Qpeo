@@ -8,9 +8,9 @@ tar -xzf inputs/ispc*.tar.gz -C /tmp/ispc --strip-components=1
 tar -xzf inputs/oidn*.tar.gz -C /tmp/oidn --strip-components=1
 export PATH=/tmp/ispc/bin:$PATH
 ispc --version
-cmake -S /tmp/oidn -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/qpeo/oidn -DOIDN_INSTALL_DEPENDENCIES=OFF -DOIDN_DEVICE_CPU=ON -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_HIP=OFF -DOIDN_FILTER_RTLIGHTMAP=OFF
+cmake -S /tmp/oidn -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/qpeo/oidn -DOIDN_INSTALL_DEPENDENCIES=OFF -DOIDN_DEVICE_CPU=ON -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_HIP=OFF -DOIDN_FILTER_RTLIGHTMAP=ON
 cmake --build /tmp/b -j 3
-cmake --install /tmp/b --strip
+cmake --install /tmp/b
 cd /opt/qpeo/oidn
 export LD_LIBRARY_PATH=$PWD/lib
 bin/oidnDenoise --list_devices
@@ -25,6 +25,8 @@ with open('/tmp/test.pfm','wb') as f:
 END
 bin/oidnDenoise -d cpu --hdr /tmp/test.pfm -o /tmp/clean.pfm
 test -s /tmp/clean.pfm
+bin/oidnDenoise -d cpu -f RTLightmap --hdr /tmp/test.pfm -o /tmp/lightmap.pfm
+test -s /tmp/lightmap.pfm
 python3 - <<'END'
 from pathlib import Path
 import struct, statistics, math
@@ -37,10 +39,16 @@ def noise(path):
 a,b=noise('/tmp/test.pfm'),noise('/tmp/clean.pfm')
 assert b < a, (a,b)
 print('OIDN CPU noise sigma',a,'->',b)
+print('RTLightmap finite output, sigma',noise('/tmp/lightmap.pfm'))
 END
-mkdir -p /tmp/pack/oidn/{bin,lib,licenses}
-cp bin/oidnDenoise /tmp/pack/oidn/bin/
-cp -L lib/libOpenImageDenoise.so.2 lib/libOpenImageDenoise_core.so.2.4.1 lib/libOpenImageDenoise_device_cpu.so.2.4.1 /tmp/pack/oidn/lib/
+# Android assets do not preserve symlinks. Include every installed file and
+# materialize library aliases so development headers and linker names work.
+mkdir -p /tmp/pack/oidn/licenses
+cp -aL . /tmp/pack/oidn/
+test -s /tmp/pack/oidn/include/OpenImageDenoise/oidn.h
+test -s /tmp/pack/oidn/lib/libOpenImageDenoise.so
+find . -type f -exec sha256sum {} + > /tmp/installed.sha256
+(cd /tmp/pack/oidn && sha256sum -c /tmp/installed.sha256)
 cp -L /usr/lib/aarch64-linux-gnu/libtbb.so.12 /tmp/pack/oidn/lib/
 cp /usr/share/doc/libtbb12/copyright /tmp/pack/oidn/licenses/oneTBB.txt
 cp -r share/doc/OpenImageDenoise/. /tmp/pack/oidn/licenses/

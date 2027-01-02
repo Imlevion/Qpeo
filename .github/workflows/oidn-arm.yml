@@ -1,7 +1,7 @@
 name: Native OIDN on Debian ARM64
 on:
   push:
-    branches: [fix/native-stress-rc11]
+    branches: [fix/native-stress-rc11, fix/rc13-native-assets]
     paths: ['devtools/oidn/**', '.github/workflows/oidn-arm.yml']
   workflow_dispatch:
   workflow_call:
