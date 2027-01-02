@@ -29,6 +29,7 @@ jobs:
           apksigner sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:android --out Qpeo-Native-Test.apk aligned.apk
           apksigner verify --verbose Qpeo-Native-Test.apk
           aapt dump badging Qpeo-Native-Test.apk | head -15
+          if aapt dump permissions Qpeo-Native-Test.apk | grep -q 'uses-permission'; then exit 1; fi
           sha256sum Qpeo-Native-Test.apk
       - uses: actions/upload-artifact@v4
         with:
