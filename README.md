@@ -12,12 +12,14 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc14 (29013) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc14 (9) | Signed release candidate |
+| Android app | 0.29.0-rc16 (29015) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc16 (11) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Integration and packaging | [RC14 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc14) | Both packages depend on the complete native test suite |
+| Integration and packaging | [RC16 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc16) | Both packages depend on the complete native test suite |
 
-**0.29.0-rc14 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc14/Qpeo-0.29.0-rc14-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc14/Qpeo-Runtime-0.29.0-rc14-release.apk)
+**0.29.0-rc16 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc16/Qpeo-0.29.0-rc16-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc16/Qpeo-Runtime-0.29.0-rc16-release.apk)
+
+RC16 keeps logs on the phone by default. Short jobs can finish in the first call. For longer jobs, mobile polling waits up to eight seconds for a change. Request `runtime_poll` with `offset=0` for details. RC15 also improved session continuity and project saves. See the [changelog](CHANGELOG.md).
 
 RC14 fixes Android cache aliases and Debian Blender 3.4 GLB imports. Native jobs can exchange custom formats through `assets/` and `artifacts/`. Runtime includes both OIDN CPU filters, the installed SDK and the original source archive. See [compatibility details](docs/native-effects.md).
 

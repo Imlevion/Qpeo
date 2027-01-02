@@ -2,6 +2,19 @@
 
 Keep automated integration results, device observations, and roadmap claims separate.
 
+## 0.29.0-rc16 · 2 January 2027
+
+[Source ee9771b](https://github.com/Imlevion/Qpeo/commit/ee9771b61c445e7ac8a9ec74167e70f70f170dfb) passed the [native integration and packaging jobs](https://github.com/Imlevion/Qpeo/actions/runs/53273128464). The mobile budget fixture returned 280 bytes for poll and 292 for read. These measurements describe response sizes. Actual chat token use and tool selection depend on the provider.
+
+[Viewport tests](https://github.com/Imlevion/Qpeo/actions/runs/53273128480) passed native X11 pixel, input, state, watch and artifact checks and Android WebView on APIs 30 and 35. The first API 35 canvas check exceeded eight seconds. The unchanged job passed on retry. Physical phone behavior and provider quotas remain unverified.
+
+[Release checks](https://github.com/Imlevion/Qpeo/actions/runs/53274382333) verify v2 and v3 signatures and compare public downloads with the signed files.
+
+| APK | Version code | SHA-256 |
+|---|---:|---|
+| Qpeo | 29015 | `668650386c8dfd3a2a207291aa4221336a952b8d98ee1da779bad84c1c64b759` |
+| Runtime | 11 | `d131ef6583f9c2946a9823159e1de3390b89cd80490f98d3c40af11faa04fb69` |
+
 ## Historical 0.28 candidate
 
 - App: 0.28.0-rc1. Runtime extension: 0.28.0-rc2 (import fix).
