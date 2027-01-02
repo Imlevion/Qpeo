@@ -18,11 +18,12 @@ public class Main extends Activity {
   super.onCreate(state);
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff101725);
   LinearLayout l=new LinearLayout(this); l.setOrientation(1);l.setPadding(dp(22),dp(52),dp(22),dp(50));scroll.addView(l);
-  label(l,"QPEO   /   NATIVE TEST     01",14).setTextColor(0xff80e1cc);
+  label(l,"QPEO   /   NATIVE TEST     02",14).setTextColor(0xff80e1cc);
   label(l,"Uji baca & isi draf",27);
+  status=label(l,"",17);status.setTextColor(0xff80e1cc);
   label(l,"Aksesibilitas bisa membaca layar. Tes ini hanya mencari kode sekali pakai di aplikasi pilihanmu selama 90 detik. Tanpa internet, tanpa menyimpan chat, tanpa menekan Kirim.",16);
   button(l,"1   Buka Aksesibilitas",v->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-  label(l,"2   Aktifkan Qpeo Native Test, kembali, lalu pilih aplikasi. Prompt uji akan disalin.",16);
+  label(l,"2   Aktifkan Qpeo Native Test 2, kembali, lalu pilih aplikasi. Prompt uji akan disalin.",16);
   for(String name:new String[]{"Claude","ChatGPT","Gemini"})button(l,"Salin prompt • "+name,v->{
    if(Probe.live==null){status.setText("Aktifkan layanan dulu.");return;}
    String code=Probe.live.arm(name);
@@ -30,10 +31,12 @@ public class Main extends Activity {
    refresh();
   });
   label(l,"3   Buka chat baru di aplikasi pilihanmu. Tempel dan kirim prompt. Setelah AI menjawab, ketuk kolom pesan kosong. Draf QPEO OK berarti berhasil. Hapus draf dan matikan layanan setelah tes.",16);
-  status=label(l,"",17);status.setTextColor(0xff80e1cc);
+  
   button(l,"Hentikan dan nonaktifkan layanan",v->{if(Probe.live!=null){Probe.live.stop();Probe.live.disableSelf();}refresh();});
   setContentView(scroll);
  }
  void refresh(){status.setText(Probe.live==null?"Layanan nonaktif":Probe.live.report());}
- protected void onResume(){super.onResume();refresh();}
+ final Runnable tick=new Runnable(){public void run(){refresh();status.postDelayed(this,500);}};
+ protected void onResume(){super.onResume();tick.run();}
+ protected void onPause(){status.removeCallbacks(tick);super.onPause();}
 }
