@@ -1,7 +1,7 @@
-name: Publish signed RC16
+name: Publish signed RC17
 on:
   push:
-    branches: [publish-apk-rc16]
+    branches: [publish-apk-rc17]
 permissions:
   actions: read
   contents: write
@@ -15,14 +15,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53273128464
+          run-id: 53286092423
           name: Qpeo-runtime-candidate-signing-input
           path: build
       - name: Restore the privately signed packages and match exact SHA-256 digests
         run: |
           python3 delivery.py
-          echo '668650386c8dfd3a2a207291aa4221336a952b8d98ee1da779bad84c1c64b759  Qpeo-0.29.0-rc16-release.apk' > SHA256SUMS
-          echo 'd131ef6583f9c2946a9823159e1de3390b89cd80490f98d3c40af11faa04fb69  Qpeo-Runtime-0.29.0-rc16-release.apk' >> SHA256SUMS
+          echo 'f46e902c699df781083e84477bd218931b19846b170b1226a0c35441e5c76192  Qpeo-0.29.0-rc17-release.apk' > SHA256SUMS
+          echo '518d3ee8cbbebb9738b8b3d6cffe43d5049b7ba47abfb6146ce0368dacc11e2f  Qpeo-Runtime-0.29.0-rc17-release.apk' >> SHA256SUMS
           sha256sum -c SHA256SUMS
           for file in Qpeo*.apk; do
             unzip -tq "$file"
@@ -31,13 +31,13 @@ jobs:
             grep -q 'Verified using v2 scheme.*true' "$file.verify"
             grep -q 'Verified using v3 scheme.*true' "$file.verify"
           done
-      - name: Publish RC16
+      - name: Publish RC17
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.29.0-rc16
+          tag=v0.29.0-rc17
           if ! gh release view "$tag"; then
-            gh release create v0.29.0-rc16 --prerelease --target ee9771b61c445e7ac8a9ec74167e70f70f170dfb --title "Qpeo 0.29.0 RC16" --notes "Save work, finish running jobs, then update both APKs in place. Keep your Debian installation and restart Runtime. RC16 returns compact mobile results, waits for short jobs and reduces repeated polling. Use runtime_poll with offset=0 for logs. Runtime HTTP errors and Blender script failures are easier to identify." --verify-tag
+            gh release create v0.29.0-rc17 --prerelease --target 46c47b76493da77d73b8fb249208a5cb8b480e78 --title "Qpeo 0.29.0 RC17" --notes "Save work, finish running jobs, then update both APKs in place. Keep your Debian installation and restart Runtime. RC17 combines read-only discovery calls, reports assets alongside sources in tree when local Runtime is enabled, and shortens successful job logs. Start a new chat with the updated handoff."
           fi
           for f in Qpeo*.apk SHA256SUMS; do
             if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq "$f"; then
@@ -47,7 +47,7 @@ jobs:
       - name: Compare anonymous downloads byte for byte
         run: |
           for file in Qpeo*.apk SHA256SUMS; do
-            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc16/$file"
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc17/$file"
             curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
             cmp "$file" "$RUNNER_TEMP/$file"
             echo "OK $url"

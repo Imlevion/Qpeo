@@ -35,4 +35,5 @@ def restore(name,prior,final):
     final.write_bytes(new)
 if __name__=='__main__':
     for name in ('Qpeo','Qpeo-Runtime'):
-        restore(name,Path('build',name+'-candidate-unsigned.apk'),Path(name+'-0.29.0-rc16-release.apk'))
+        restore(name,Path('build',name+'-candidate-unsigned.apk'),Path(name+'-0.29.0-rc17-release.apk'))
+
