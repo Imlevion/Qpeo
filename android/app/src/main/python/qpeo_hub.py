@@ -102,6 +102,9 @@ class Hub:
         self.provider=None;self.backend=None;self.project=None;self.idle=None
         self.reconnecting=False
         self.last_success=0
+        self.attached_at=None
+        self.stats={}
+        self.loss_at=None
         self.retry_delays=(1,3,8,15,30)
         self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
         self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set();self.diagnostics={};self.failures={};self.inflight=0
@@ -131,16 +134,19 @@ class Hub:
         url=self.resource(p)
         status,headers,raw=self.probe(url,"GET",None,None)
         if status!=401 or not any(k.lower()=="www-authenticate" and v.startswith("Bearer ") for k,v in headers.items()):raise RuntimeError("MCP HTTP "+str(status)+" (auth probe)")
+        self.probe_initialize(p)
+        if p in OAUTH:
+            metadata=self.origin+"/.well-known/oauth-protected-resource"+ROUTES[p]
+            status,_,raw=self.probe(metadata,"GET",None,None)
+            if status!=200 or json.loads(raw).get("resource")!=url:raise RuntimeError("OAuth discovery HTTP "+str(status))
+    def probe_initialize(self,p):
+        url=self.resource(p)
         ident=secrets.token_hex(8)
         body=json.dumps({"jsonrpc":"2.0","id":ident,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Qpeo self-check","version":"1"}}})
         status,headers,raw=self.probe(url,"POST",self.probe_token,body)
         try:value=json.loads(raw)
         except ValueError:raise RuntimeError("MCP HTTP "+str(status)+" (non-JSON)")
         if status!=200 or value.get("id")!=ident or "protocolVersion" not in value.get("result",{}):raise RuntimeError("MCP HTTP "+str(status)+" (initialize)")
-        if p in OAUTH:
-            metadata=self.origin+"/.well-known/oauth-protected-resource"+ROUTES[p]
-            status,_,raw=self.probe(metadata,"GET",None,None)
-            if status!=200 or json.loads(raw).get("resource")!=url:raise RuntimeError("OAuth discovery HTTP "+str(status))
     def terminate_child(self):
         child=self.child;self.child=None
         if child and child.poll() is None:
@@ -191,6 +197,35 @@ class Hub:
             if path.exists() and path.stat().st_size>32768:path.replace(path.with_suffix(".previous"))
             with path.open("a") as f:f.write(str(int(time.time()))+" "+reason+"\n")
         except OSError:pass
+    def age(self):
+        return int(time.monotonic()-self.attached_at) if self.attached_at is not None else None
+    def trace_call(self,body,data):
+        # Keep counters and a digest only. Never persist job IDs, paths or payloads.
+        if not self.stats:return
+        try:
+            req=json.loads(body)
+            if req.get("method")!="tools/call":return
+            args=req["params"]["arguments"]
+            fingerprint=hashlib.sha256(json.dumps(args,sort_keys=True).encode()).digest()
+            self.stats["tool_calls"]+=1
+            if fingerprint==self.last_packet:self.stats["repeated_calls"]+=1
+            self.last_packet=fingerprint
+            if any(x.get("tool")=="runtime_poll" for x in args.get("ops",[])):self.stats["polls"]+=1
+            reply=json.loads(data)
+            if reply.get("error") or reply.get("result",{}).get("isError"):
+                self.stats["tool_errors"]+=1
+                self.stats["last_tool_error_s"]=self.age()
+        except (KeyError,ValueError,TypeError,AttributeError,RecursionError):pass
+    def confirm_loss(self,started):
+        # An unauthenticated GET may fail while the POST transport still works.
+        # The probe credential is accepted only for initialize on the idle backend.
+        if self.stop_event.is_set() or self.inflight or self.last_success>=started:return False
+        try:
+            self.probe_initialize(self.target)
+            self.event("MCP POST healthy after GET failures")
+            return False
+        except Exception:
+            return not self.stop_event.is_set() and not self.inflight and self.last_success<started
     def monitor(self,root):
         failures=0;next_check=time.monotonic()+45
         while not self.stop_event.wait(.5):
@@ -221,6 +256,9 @@ class Hub:
                         failures+=1;self.event("ngrok health failure "+type(ex).__name__)
                 next_check=time.monotonic()+(8 if failures else 45)
                 if failures<3:continue
+                if not self.confirm_loss(started):
+                    failures=0;next_check=time.monotonic()+45;continue
+            self.loss_at=self.age()
             original=self.public_host
             self.event("ngrok disconnected")
             self.reconnecting=True
@@ -236,6 +274,7 @@ class Hub:
                     self.connect_account(root,original)
                     if self.stop_event.is_set():return
                     failures=0;next_check=time.monotonic()+45
+                    if self.stats:self.stats["restores"]+=1
                     self.reconnecting=False;self.event("ngrok restored");break
                 except Exception as ex:
                     self.event("ngrok retry "+type(ex).__name__)
@@ -310,6 +349,11 @@ class Hub:
             if not self.ready or not self.origin or self.stop_event.is_set():raise self.runtime.Fail("Koneksi belum siap")
             if self.backend:raise self.runtime.Fail("Selesaikan proyek aktif dulu")
             project.refresh()
+            self.attached_at=time.monotonic()
+            self.last_success=0
+            self.stats=dict(tool_calls=0,tool_errors=0,polls=0,repeated_calls=0,restores=0,client_disconnects=0)
+            self.last_packet=None
+            self.loss_at=None
             self.backend=Backend(self.runtime,project);self.project=project;self.provider=provider
     def switch_provider(self,provider):
         # dispatch holds this same lock through completion of every forwarded RPC.
@@ -491,7 +535,9 @@ class Hub:
                 self.end_headers()
                 try:
                     if self.command!="HEAD":self.wfile.write(body)
-                except OSError:pass
+                except OSError:
+                    if getattr(self,"diag_provider",None) and hub.stats:
+                        hub.stats["client_disconnects"]+=1
                 self.close_connection=True
             def body(self,typ,limit,gemini_json=False):
                 lengths=self.headers.get_all("Content-Length",[])
@@ -538,7 +584,7 @@ class Hub:
                     target=rec["redirect"]+"?"+urlencode(response)
                     self.reply(303,headers={"Location":target});return
                 link="/auth/"+p+"/wait?"+urlencode({"id":ident})
-                page='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2;url='+html.escape(link,quote=True)+'"><title>Qpeo approval</title><body style="font:18px system-ui;padding:24px;background:#11252f;color:#e8f7f2"><h1>Hubungkan '+PROVIDERS[p]+'</h1><p>Buka Qpeo. Cocokkan kode ini, lalu izinkan koneksi.</p><h2>'+rec["display"]+'</h2><p>Halaman akan lanjut otomatis setelah disetujui.</p></body>'
+                page='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2;url='+html.escape(link,quote=True)+'"><title>Qpeo approval</title><body style="font:18px system-ui;padding:24px;background:#11252f;color:#e8f7f2"><h1>Hubungkan '+PROVIDERS[p]+'</h1><p>Cocokkan kode ini di notifikasi Qpeo lalu pilih Izinkan. Jika notifikasi tidak muncul, buka Qpeo.</p><h2>'+rec["display"]+'</h2><p>Halaman akan lanjut otomatis setelah disetujui.</p></body>'
                 self.reply(200,raw=page.encode(),ctype="text/html; charset=utf-8")
             def record(self,p,code,reason=""):
                 hub.diagnostics[p]=f"MCP POST: HTTP {code}"+reason
@@ -614,9 +660,17 @@ class Hub:
                                         if msg in safe:reason=" — "+msg
                                     except (ValueError,TypeError,AttributeError):pass
                                 if r.status==404 and b"Session not found" in data:reason=" — session expired or changed"
+                                if backend is hub.backend:hub.trace_call(b,data)
                                 self.record(p,r.status,reason)
                                 if r.status in (200,202):hub.checked.add(p);hub.last_success=time.monotonic()
-                            self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
+                            # A slow downstream socket must not block the next MCP request.
+                            # Dispatch and authorization completed before releasing this lock.
+                            hub.lock.release()
+                            try:
+                                self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
+                            except OSError:
+                                self.close_connection=True
+                            finally:hub.lock.acquire()
                         except (OSError,http.client.HTTPException) as ex:
                             self.record(p,504 if isinstance(ex,TimeoutError) else 502," — backend "+type(ex).__name__)
                             self.reply(504 if isinstance(ex,TimeoutError) else 502,{"error":"MCP backend "+type(ex).__name__+". Inspect runtime_status before retrying a job."})

@@ -285,6 +285,20 @@ with tempfile.TemporaryDirectory() as d:
         raise AssertionError("Panel state did not settle")
     call("hub_connect")
     first=wait_for(lambda d:d["hub"]["ready"])["hub"]
+    hub=app._panel.hub
+    for answer in (True,False):
+        ident="one" if answer else "two"
+        hub.pending[ident]=dict(provider="claude",display="C0FFEE",decision=None,until=time.monotonic()+60)
+        notice=json.loads(app.pairing_notice())
+        assert notice["code"]=="C0FFEE" and notice["id"]==ident and notice["ttl"]>0
+        assert not app.decide_pairing("gemini",ident,True)
+        assert not app.decide_pairing("claude",ident,"true")
+        assert app.decide_pairing("claude",ident,answer) and hub.pending[ident]["decision"] is answer
+        assert not app.decide_pairing("claude",ident,not answer) and not app.pairing_notice()
+    hub.pending["expired"]=dict(provider="claude",display="00",decision=None,until=time.monotonic()-1)
+    assert not app.decide_pairing("claude","expired",True)
+    hub.pending.clear()
+    print("Pairing notice decisions, expiry, provider and replay checks PASS")
     session_ids=set()
     for name in ("Hub First","Hub Second"):
         call("prepare",mode="new",name=name,parent="~/Projects")

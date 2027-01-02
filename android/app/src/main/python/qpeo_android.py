@@ -867,6 +867,36 @@ def make_panel(runtime):
     return AndroidPanel()
 
 
+def pairing_notice():
+    """Private service interface. Never return client credentials or redirect URLs."""
+    panel=_panel
+    if not panel or panel.exit_requested:return ""
+    if not panel.lock.acquire(False):return "busy"
+    try:
+        hub=panel.hub
+        if not hub.lock.acquire(False):return "busy"
+        try:
+            state=hub.status(panel.selected_provider)
+            if not state["ready"] or not state["pending"]:return ""
+            item=state["pending"][0]
+            ttl=int((hub.pending[item["id"]]["until"]-__import__("time").monotonic())*1000)
+            if ttl<=0:return ""
+            return json.dumps(dict(item,provider_id=panel.selected_provider,ttl=ttl))
+        finally:hub.lock.release()
+    finally:panel.lock.release()
+
+def decide_pairing(provider,ident,allow):
+    panel=_panel
+    if not panel or type(allow) is not bool:return False
+    with panel.lock,panel.hub.lock:
+        hub=panel.hub
+        if panel.exit_requested or provider!=panel.selected_provider or not hub.ready or hub.stop_event.is_set():return False
+        hub.purge()
+        rec=hub.pending.get(ident)
+        if not rec or rec["provider"]!=provider or rec["decision"] is not None:return False
+        hub.approve(provider,ident,allow)
+        return True
+
 def running():
     return bool(_thread and _thread.is_alive() and not _panel.exit_requested)
 
@@ -1010,6 +1040,8 @@ def diagnostics():
     with _panel.lock:
         d=_panel.status();h=d.get("hub",{});r=d.get("runtime",{})
         rows={"version":ANDROID_VERSION,"phase":d.get("phase"),"provider":h.get("provider"),
+              "workspace_elapsed_s":_panel.hub.age(),"relay_last_loss_s":_panel.hub.loss_at,
+              **dict(_panel.hub.stats),
               "mcp_last_http":h.get("mcp_diagnostic") or "none",
               "mcp_last_failure":_panel.hub.failures.get(h.get("provider"),"none"),
               "relay_reconnecting":bool(h.get("reconnecting")),

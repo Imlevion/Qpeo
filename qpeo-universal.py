@@ -1547,9 +1547,9 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('Start tree {} for files+assets. Batch tree/search/viewport_assets/runtime_artifacts. '
+                desc=('Start tree {} for files+assets. Batch tree/search/viewport_assets/runtime_artifacts/runtime_status/runtime_capabilities. '
                       'Source ops then runtime_run last; others solo. Native 0 or 10-86400s, WASM/JS 10-300. '
-                      'Pass assets by path. runtime_poll job waits 8s; offset=0 logs. No narration, code or logs in chat.')
+                      'Pass assets by path. runtime_poll job waits up to 15s. Stop on repeated failure. No chat logs/code.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
                 props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
                 props['frame']={'type':'integer'};props['angles']={'type':'boolean'}

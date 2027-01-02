@@ -147,7 +147,7 @@ class LocalRuntime(ExternalRuntime):
             return self._text(info)
         if name=="runtime_poll":
             args=dict(args);wait=args.pop("wait_ms",0)
-            if type(wait)!=int or not 0<=wait<=8000:raise ValueError("wait_ms must be 0..8000")
+            if type(wait)!=int or not 0<=wait<=15000:raise ValueError("wait_ms must be 0..15000")
             with self.changed:
                 job=self.jobs.get(args.get("job")) if isinstance(args.get("job"),str) else None
                 if job and self.enabled and set(args)=={"job"} and job["status"]=="pending":
@@ -349,9 +349,13 @@ class LocalRuntime(ExternalRuntime):
                         job["frame_start"]=now
                     if "frame_interval_s" in job:m["frame_interval_s"]=job["frame_interval_s"]
                     job["metrics"]=m
+                polling_since=time.monotonic()
                 while reply.get("pending"):
                     if "log_bytes" in reply:update_metrics(reply)
-                    if cancel.wait(.4) or time.monotonic()>deadline:
+                    # Local checks back off independently of the provider's MCP calls.
+                    elapsed=time.monotonic()-polling_since
+                    interval=.4 if elapsed<5 else (.8 if elapsed<30 else 1.5)
+                    if cancel.wait(interval) or time.monotonic()>deadline:
                         request({"op":"cancel","workspace":self.workspace,"job":jid})
                         if native_job:
                             reply=request({"op":"poll","workspace":self.workspace,"job":jid})
@@ -359,14 +363,14 @@ class LocalRuntime(ExternalRuntime):
                             # Drain a stopped producer before releasing the companion session.
                             job["metrics"].update(capture(self.project,request,self.workspace,jid,reply,threading.Event()))
                         raise ValueError("Cancelled or local runtime timeout")
-                    for retry in range(5):
+                    for retry in range(8):
                         try:
                             reply=request({"op":"poll","workspace":self.workspace,"job":jid})
                             break
                         except ValueError as ex:
-                            if not native_job or "companion offline" not in str(ex) or retry==4:raise
+                            if not native_job or "companion offline" not in str(ex) or retry==7:raise
                             job["phase"]="reconnecting"
-                            if cancel.wait(2**retry):break
+                            if cancel.wait(min(8,2**retry)):break
                     job["phase"]="running"
                 if native_job:update_metrics(reply)
                 if reply.get("error"):raise ValueError(str(reply["error"])[:180])

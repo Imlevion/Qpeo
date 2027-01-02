@@ -18,8 +18,59 @@ public class QpeoService extends Service {
     private PyObject adapter;
     private static final int NOTICE = 10;
 
+    private static final int PAIR_NOTICE = 11;
+    private static final String PAIR = "id.qpeo.local.PAIR_DECISION";
+    private final java.util.concurrent.atomic.AtomicReference<Intent> decision =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private volatile String shown = "";
+
+    private Notification.Action pairingAction(String nonce, boolean allow) {
+        Intent i = new Intent(this, QpeoService.class).setAction(PAIR)
+                .setData(android.net.Uri.parse("qpeo-pair://decision/"+nonce+"/"+(allow?"yes":"no")))
+                .putExtra("nonce",nonce).putExtra("allow",allow);
+        PendingIntent pi = PendingIntent.getService(this, 2, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+        Notification.Action.Builder b = new Notification.Action.Builder(null,allow?"Izinkan":"Tolak",pi);
+        if (Build.VERSION.SDK_INT >= 31) b.setAuthenticationRequired(true);
+        return b.build();
+    }
+    private String requestId="", providerId="";
+    private void syncPairing(NotificationManager nm, PendingIntent open) throws Exception {
+        Intent tap=decision.getAndSet(null);
+        if (tap!=null && !shown.isEmpty() && shown.equals(tap.getStringExtra("nonce"))) {
+            if (!getSystemService(KeyguardManager.class).isDeviceLocked() && !stopping)
+                adapter.callAttr("decide_pairing",providerId,requestId,tap.getBooleanExtra("allow",false));
+            shown=""; nm.cancel(PAIR_NOTICE);
+        }
+        String raw=adapter.callAttr("pairing_notice").toString();
+        if ("busy".equals(raw)) return;
+        if (raw.isEmpty() || stopping || !nm.areNotificationsEnabled()) {
+            if (!shown.isEmpty()) { shown=""; nm.cancel(PAIR_NOTICE); }
+            return;
+        }
+        org.json.JSONObject req=new org.json.JSONObject(raw);
+        if (!shown.isEmpty() && requestId.equals(req.getString("id"))) return;
+        requestId=req.getString("id"); providerId=req.getString("provider_id");
+        String nonce=java.util.UUID.randomUUID().toString();
+        Notification note=new Notification.Builder(this,"pairing")
+                .setSmallIcon(R.drawable.ic_qpeo_status)
+                .setContentTitle("Hubungkan "+req.getString("provider")+" ke Qpeo?")
+                .setContentText("Cocokkan kode "+req.getString("code")+" sebelum mengizinkan.")
+                .setVisibility(Notification.VISIBILITY_SECRET).setTimeoutAfter(req.getLong("ttl"))
+                .setContentIntent(open).setOngoing(true)
+                .addAction(pairingAction(nonce,false)).addAction(pairingAction(nonce,true)).build();
+        nm.notify(PAIR_NOTICE,note);
+        shown=nonce;
+    }
+
     @Override public IBinder onBind(Intent i) { return null; }
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent!=null && PAIR.equals(intent.getAction())) {
+            if (started && !stopping && !shown.isEmpty() && shown.equals(intent.getStringExtra("nonce")))
+                decision.compareAndSet(null,intent);
+            if (!started) stopSelf(id);
+            return START_NOT_STICKY;
+        }
         if ("STOP".equals(intent == null ? "" : intent.getAction())) {
             halt(); return START_NOT_STICKY;
         }
@@ -47,11 +98,20 @@ public class QpeoService extends Service {
                 if (stopping) return;
                 String tunnel = new File(getApplicationInfo().nativeLibraryDir, "libqpeorelay.so").getAbsolutePath();
                 url = adapter.callAttr("start", getFilesDir()+"/home", getCacheDir().getAbsolutePath(), tunnel, getApplicationContext()).toString();
-                while (!stopping && adapter.callAttr("running").toBoolean()) Thread.sleep(500);
+                try {
+                    nm.createNotificationChannel(new NotificationChannel("pairing","Persetujuan MCP",NotificationManager.IMPORTANCE_HIGH));
+                } catch (RuntimeException ignored) { /* In-app consent remains available. */ }
+                while (!stopping && adapter.callAttr("running").toBoolean()) {
+                    try { syncPairing(nm,open); }
+                    catch (Exception ignored) { /* A notification failure must not stop MCP. */ }
+                    Thread.sleep(500);
+                }
             } catch (Exception ex) {
                 error = "Qpeo foreground service interrupted. " + ex.getClass().getSimpleName();
                 health.edit().putString("last_event",System.currentTimeMillis()+" "+error).apply();
             } finally {
+                shown=""; decision.set(null);
+                try { nm.cancel(PAIR_NOTICE); } catch (RuntimeException ignored) {}
                 if (adapter != null) try { adapter.callAttr("stop_and_wait"); } catch (Exception ignored) {}
                 health.edit().remove("started_at").commit();
                 url = null;

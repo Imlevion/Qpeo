@@ -23,7 +23,7 @@ def guard(project,packet,invoke):
     args=op.get("args",{})
     if op.get("tool") in ("runtime_run","runtime_poll","blender_preview") and isinstance(args,dict) and meta.get("job"):
         if meta.get("status")=="pending":
-            meta["next"]="runtime_poll wait_ms=8000"
+            meta["next"]="runtime_poll wait_ms=15000"
             meta.pop("tail",None)
         if not ("offset" in args or "output_chars" in args):
             # Keep detailed telemetry and full logs in the local receipt.
@@ -57,11 +57,11 @@ def guard(project,packet,invoke):
         calls=calls+1 if now-last<30 and prev==key else 1
         errors=errors+1 if now-last<30 and error and error==err else int(bool(error))
         project._repeat=key,error,calls,errors,now
-    if max(calls,errors)>=3:
+    if errors>=2 or calls>=3:
         # Never mutate a cached result or a journal receipt.
         result=dict(result,content=[dict(b) for b in result["content"]])
         response=dict(response,result=result)
-        warning={"warning":"repeat","count":max(calls,errors),"retry_after_ms":750,"next":"Check state or change input."}
+        warning={"warning":"repeat","count":max(calls,errors),"retry_automatically":False,"next":"Stop repeating. Change input or report blocker."}
         if meta:
             result['content'][0]['text']=text({**meta,**warning})['content'][0]['text']
         else:result['content'].append(text(warning)['content'][0])
@@ -79,12 +79,86 @@ def source(r):
     return r
 
 def discover(project,packet):
+    ops=packet["ops"]
+    kinds={op["tool"] for op in ops}
+    runtime={"runtime_status","runtime_capabilities"}
+    if len(ops)==1 or not kinds & runtime:return inventory(project,packet)
+    if not kinds <= runtime | {"tree","search","viewport_assets","runtime_artifacts"}:return None
+    budget=packet.get("budget_bytes",2400)
+    if type(budget)!=int or not 1200<=budget<=6000:raise ValueError("Invalid discovery budget")
+    bridge=project.runtime_bridge
+    for op in ops:
+        name=op["tool"]
+        if name in runtime | {"viewport_assets","runtime_artifacts"}:
+            if op["args"]:raise ValueError(name+" takes no arguments")
+            required=bridge.owner_requirement(name,{})
+            if required:return project.owner_action(required)
+    def length(value):return len(text(value)["content"][0]["text"].encode())
+    # Preserve order and query each adapter once, even if requested twice.
+    cache={}
+    for name in sorted(runtime & kinds):
+        raw=bridge.operation(name,{})
+        if raw.get("isError"):return raw
+        data=json.loads(raw["content"][0]["text"])
+        if name=="runtime_status":
+            keys=("mode","enabled","state","job","active_jobs","native_enabled","native_configured","local_enabled","cloud_enabled")
+            data={k:data[k] for k in keys if k in data}
+        else:
+            data={"compute":data["compute"],"enabled":data["enabled"],"parallel":data["parallel"]["max"],
+                  "adapters":[{k:a[k] for k in ("engine","available","state","installed","display") if k in a} for a in data["adapters"]]}
+            if length(data)>700:
+                for a in data["adapters"]:a.pop("installed",None);a.pop("display",None)
+                data["details"]="runtime_capabilities solo"
+        cache[name]={"tool":name,"result":data}
+    reply={"workspace":getattr(project,"workspace_id",""),"results":[cache[o["tool"]] for o in ops if o["tool"] in runtime]}
+    rest=[o for o in ops if o["tool"] not in runtime]
+    if rest:
+        sub={"ops":rest,"budget_bytes":max(1200,budget-length(reply))}
+        raw=inventory(project,sub)
+        if raw is None:
+            if any(o["tool"]=="viewport_assets" for o in rest):raise ValueError("Asset inventory unavailable")
+            rows=[]
+            for o in rest:
+                if o["tool"]=="runtime_artifacts":
+                    r=bridge.operation(o["tool"],{})
+                    if r.get("isError"):return r
+                    rows.append({"tool":o["tool"],"result":json.loads(r["content"][0]["text"])})
+                else:
+                    r=source(project.run(dict(sub,ops=[o])))
+                    if r.get("reason") or r.get("error"):return text(r,True)
+                    rows.extend(r["results"])
+        else:
+            data=json.loads(raw["content"][0]["text"])
+            if raw.get("isError") or "owner_action" in data:return raw
+            if "results" not in data:
+                if "assets" not in data:return raw
+                rows=[{"tool":"viewport_assets","result":data}]
+            else:
+                rows=data.pop("results")
+                reply.update(data)
+        it=iter(rows)
+        reply["results"]=[cache[o["tool"]] if o["tool"] in runtime else next(it) for o in ops]
+    for index in range(len(reply["results"])-1,-1,-1):
+        row=reply["results"][index]
+        for key in ("hits","artifacts","assets","paths"):
+            values=row["result"].get(key)
+            while values and length(reply)>budget:
+                values.pop()
+                row["result"]["limited"]=True
+                if row["tool"]=="tree":
+                    row["result"].update(more=True,next_offset=ops[index]["args"].get("offset",0)+len(values))
+    if project.session.armed_until<=time.monotonic():raise ValueError("Workspace access expired")
+    if length(reply)>budget:return text({"error":"discovery_budget","next":"Use budget_bytes=6000 or split reads."},True)
+    project.refresh()
+    return text(reply)
+
+def inventory(project,packet):
     """Combine only metadata reads. Never run a command or retry a mutation."""
     ops=packet["ops"]
     kinds={op["tool"] for op in ops}
     if not kinds <= {"tree","search","runtime_artifacts","viewport_assets"}:return None
     bridge=project.runtime_bridge
-    local=bridge.local
+    local=getattr(bridge,"local",None)
     if not getattr(local,"assets",None) or kinds=={"runtime_artifacts"}:return None
     budget=packet.get("budget_bytes",2400)
     if type(budget)!=int or not 1200<=budget<=6000:raise ValueError("Invalid discovery budget")

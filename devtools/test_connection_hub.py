@@ -173,6 +173,13 @@ with tempfile.TemporaryDirectory() as tmp:
         hub.attach("chatgpt",p1)
         assert tool("chatgpt",akey,idle,[{"tool":"tree","args":{}}])[0]==404
         active=init("chatgpt",akey)
+        if os.getenv("QPEO_LONG_SESSION")=="1":
+            started=time.monotonic()
+            for second in (0,30,60,90,120,150,180,203,215):
+                time.sleep(max(0,started+second-time.monotonic()))
+                st,_,result=tool("chatgpt",akey,active,[{"tool":"read","args":{"path":"main.js"}}])
+                assert st==200 and not result["result"]["isError"],result
+                print("Same authenticated MCP session",round(time.monotonic()-started,1),"s",flush=True)
         for _ in range(24):init("chatgpt",akey)
         assert rpc("chatgpt",akey,"tools/list",sid=active)[0]==200
         assert "404" in hub.failures["chatgpt"]
@@ -186,6 +193,8 @@ with tempfile.TemporaryDirectory() as tmp:
         st,_,failure=tool("chatgpt",akey,active,[{"tool":"runtime_status","args":{}}])
         assert st==200 and failure["result"]["isError"] and "RuntimeError" in str(failure) and "private test detail" not in str(failure)
         assert rpc("chatgpt",akey,"tools/list",sid=active)[0]==200
+        assert hub.stats["tool_errors"]>=1 and hub.stats["tool_calls"]>=2
+        assert hub.stats["last_tool_error_s"]>=0
         del p1.runtime_bridge
         st,_,r=tool("chatgpt",akey,active,[{"tool":"read","args":{"path":"main.js"}}]);assert st==200 and not r["result"]["isError"]
         rev=json.loads(r["result"]["content"][0]["text"])["results"][0]["result"]["sha256"]

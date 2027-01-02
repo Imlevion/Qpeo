@@ -34,6 +34,15 @@ with tempfile.TemporaryDirectory() as tmp:
             if p=="invalid":assert hub.error and not hub.ready and not hub.status("claude")["url"]
             else:assert hub.ready and hub.status(p)["url"].endswith("/mcp"),hub.error
             if p=="claude":
+                # POST can be healthy even after multiple failed GET health checks.
+                assert not hub.confirm_loss(time.monotonic())
+                original_probe=hub.probe
+                def disconnected(*args):raise OSError("offline")
+                hub.probe=disconnected
+                assert hub.confirm_loss(time.monotonic())
+                hub.inflight=1
+                assert not hub.confirm_loss(time.monotonic())
+                hub.inflight=0;hub.probe=original_probe
                 # Same host and session after a loss longer than the first four attempts.
                 from types import SimpleNamespace
                 project=SimpleNamespace(deadline=time.monotonic()+20,session=SimpleNamespace(stop=lambda:None))

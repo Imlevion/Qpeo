@@ -25,6 +25,14 @@ with tempfile.TemporaryDirectory() as d:
     def call(k,**v):return batch((k,v))
     def meta(r):return json.loads(r["content"][0]["text"])
     catalog=rpc("tools/list",{})
+    pair=[dict(tool=k,args={}) for k in ("runtime_status","runtime_capabilities")]
+    status=rpc("tools/call",dict(name="qpeo",arguments=dict(ops=pair,budget_bytes=5000)))
+    assert not status["isError"] and [r["tool"] for r in meta(status)["results"]]==[o["tool"] for o in pair],status
+    assert size(status)<1200
+    assert batch(("runtime_status",{}),("runtime_run",{"script":"pass"}))["isError"]
+    assert batch(("runtime_status",{}),("runtime_capabilities",{"wrong":1}))["isError"]
+    assert not batch(("tree",{}),("runtime_status",{}),("runtime_capabilities",{}))["isError"]
+    print("Status + capabilities",size(status))
     jid="a"*16
     out="progress 10%\n"*900+"ERROR: fixture failed\n"
     result=local._text(dict(job=jid,status="done",exit_code=1,output=out,source_revision=0,runtime="local",engine="native",frame_available=False,artifacts=[]),True)
@@ -56,12 +64,14 @@ with tempfile.TemporaryDirectory() as d:
             r=meta(call("runtime_poll",job=jid))
             assert "warning" not in r and "tail" not in r and r["frame_progress"]=="2/150"
             assert mocked.call_args.args[1]["wait_ms"]==8000
+        assert r["next"]=="runtime_poll wait_ms=15000"
         call("runtime_poll",job=jid,wait_ms=100)
         assert mocked.call_args.args[1]["wait_ms"]==100
     assert meta(call("runtime_run",script="print(1)"))["exit_code"]==0
     for i in range(3):last=call("tree")
     assert meta(last)["warning"]=="repeat"
     failures=[call("read",path=str(i)+".py") for i in range(3)]
+    assert json.loads(failures[-1]["content"][-1]["text"])["retry_automatically"] is False
     assert failures[-1]["isError"] and "repeat" in str(failures[-1]),failures
     sha=meta(read)["results"][0]["result"]["sha256"]
     edit=meta(call("edit",path="a.py",sha256=sha,changes=[dict(old="x=1",new="x=2")]))
@@ -101,6 +111,8 @@ with tempfile.TemporaryDirectory() as d:
     local.project=p
     server=q.RemoteTrialServer(p);server.initialized=True
     local.assets=local.viewport.assets=AssetResolver(src,Folder())
+    combined=batch(("tree",{}),("runtime_status",{}),("runtime_capabilities",{}),("viewport_assets",{}))
+    assert not combined["isError"] and len(meta(combined)["results"])==4,combined
     local.native_enabled=True
     request={"ops":[dict(tool=k,args=a) for k,a in [
         ("runtime_artifacts",{}),("viewport_assets",{}),("search",{"query":"model"})]],"budget_bytes":6000}

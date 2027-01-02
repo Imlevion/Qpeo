@@ -1,0 +1,51 @@
+name: RC18 mobile MCP checks without APK
+on:
+  push:
+    branches: [fix/rc18-mcp]
+permissions:
+  contents: read
+jobs:
+  mcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install Pillow==13.0.0
+      - run: python devtools/test_mobile_budget.py
+      - run: python devtools/test_android_adapter.py
+      - run: PYTHONPATH=devtools python -c 'import test_account_relay'
+      - run: QPEO_LONG_SESSION=1 python -u devtools/test_connection_hub.py
+  android-compile-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Validate Android integration source without assembling or packaging any APK
+        working-directory: android
+        run: gradle --no-daemon :app:compileReleaseJavaWithJavac
+      - name: Test preview visibility and generation guard without packaging
+        run: |
+          python3 - <<'PYCODE'
+          import sys
+          sys.path.insert(0,'android/app/src/main/python')
+          from qpeo_version import ANDROID_VERSION, RUNTIME_VERSION
+          for p,v in (('android/app/build.gradle',ANDROID_VERSION),('android/runtime-host/build.gradle',RUNTIME_VERSION)):
+              assert "versionName '"+v+"'" in open(p).read()
+          PYCODE
+          javac -d "$RUNNER_TEMP/preview-tests" android/app/src/main/java/id/qpeo/local/PreviewLifecycle.java devtools/PreviewLifecycleTest.java
+          java -cp "$RUNNER_TEMP/preview-tests" id.qpeo.local.PreviewLifecycleTest
+          javac -d "$RUNNER_TEMP/provider-tests" android/app/src/main/java/id/qpeo/local/ProviderDestination.java devtools/ProviderDestinationTest.java
+          java -ea -cp "$RUNNER_TEMP/provider-tests" id.qpeo.local.ProviderDestinationTest
