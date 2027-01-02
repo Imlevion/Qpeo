@@ -12,12 +12,14 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc16 (29015) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc16 (11) | Signed release candidate |
+| Android app | 0.29.0-rc17 (29016) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc17 (12) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Integration and packaging | [RC16 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc16) | Both packages depend on the complete native test suite |
+| Integration and packaging | [RC17 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc17) | Both packages depend on the complete native test suite |
 
-**0.29.0-rc16 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc16/Qpeo-0.29.0-rc16-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc16/Qpeo-Runtime-0.29.0-rc16-release.apk)
+**0.29.0-rc17 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc17/Qpeo-0.29.0-rc17-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc17/Qpeo-Runtime-0.29.0-rc17-release.apk)
+
+RC17 starts with `tree` to show the workspace ID, selected sources, directories and project assets. Enable local Runtime for asset discovery and native Linux for larger files. The connector can batch `tree`, `search`, `viewport_assets` and `runtime_artifacts` in one read-only request. Oversized files are flagged. Save work before updating both packages.
 
 RC16 keeps logs on the phone by default. Short jobs can finish in the first call. For longer jobs, mobile polling waits up to eight seconds for a change. Request `runtime_poll` with `offset=0` for details. RC15 also improved session continuity and project saves. See the [changelog](CHANGELOG.md).
 

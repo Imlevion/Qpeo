@@ -2,6 +2,19 @@
 
 Keep automated integration results, device observations, and roadmap claims separate.
 
+## 0.29.0-rc17 · 2 January 2027
+
+[Release source](https://github.com/Imlevion/Qpeo/commit/46c47b76493da77d73b8fb249208a5cb8b480e78) passed [native integration and packaging](https://github.com/Imlevion/Qpeo/actions/runs/53286092423), including X11 input and live pixels, the ARM64 root filesystem and VirGL rendering. [Android viewport checks](https://github.com/Imlevion/Qpeo/actions/runs/53286092387) exercised WebView on API 30 and API 35 emulators.
+
+The asset-only fixture used one GLB and three FBX files. A single request combining `runtime_artifacts`, `viewport_assets` and `search` returned all four assets in a 561-byte result. The tests also cover oversized files, an empty directory, access expiry, owner consent, and rejection of mixed inventory and write requests. This measures connector behavior. Real chat token use and physical device behavior remain unverified.
+
+[Publication checks](https://github.com/Imlevion/Qpeo/actions/runs/53287179289) verify the release certificate, v2 and v3 signatures and byte-for-byte anonymous downloads.
+
+| APK | Version code | SHA-256 |
+|---|---:|---|
+| Qpeo | 29016 | `f46e902c699df781083e84477bd218931b19846b170b1226a0c35441e5c76192` |
+| Runtime | 12 | `518d3ee8cbbebb9738b8b3d6cffe43d5049b7ba47abfb6146ce0368dacc11e2f` |
+
 ## 0.29.0-rc16 · 2 January 2027
 
 [Source ee9771b](https://github.com/Imlevion/Qpeo/commit/ee9771b61c445e7ac8a9ec74167e70f70f170dfb) passed the [native integration and packaging jobs](https://github.com/Imlevion/Qpeo/actions/runs/53273128464). The mobile budget fixture returned 280 bytes for poll and 292 for read. These measurements describe response sizes. Actual chat token use and tool selection depend on the provider.
