@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc18 — pairing notifications and MCP reliability
+
+- Match the provider and code before allowing or denying a pending pairing from a notification. In-app approval remains available.
+- Batch runtime_status and runtime_capabilities with discovery calls. Pending jobs suggest a 15-second wait and return early on completion.
+- Check POST connectivity before restarting a live relay after failed GET probes. Diagnostics distinguish tool errors, repeated calls, and detected relay losses.
+- Save work, finish jobs and update Qpeo (29017) and Runtime (13) together.
+
 ## 0.29.0-rc17 — mobile asset discovery
 
 - Start with tree to see the workspace ID, staged sources, directories and eligible project assets when local Runtime is enabled. Oversize files are flagged.
