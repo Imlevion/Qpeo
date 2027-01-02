@@ -164,3 +164,11 @@ Existing verified Debian rootfs SHA-256: `fe91688b2826b233912226f31234c6f97c59f4
 - The Linux guest test used optional PulseAudio packages and observed non-silent PCM for paplay, FFmpeg PulseAudio and ALSA. External speaker latency, upgrades, storage providers, mobile network changes and OEM background behavior still need physical phone tests. See [setup and output limits](rc12-followup.md).
 - Qpeo-0.29.0-rc13-release.apk (30,586,497 bytes), versionCode 29012, SHA-256 `4ba73d485dcb0a9e3f0b2cc4a4d5078713656fc7b583e6fa0da7d3320111184b`.
 - Qpeo-Runtime-0.29.0-rc13-release.apk (49,807,705 bytes), versionCode 8, SHA-256 `01307344023ade6073258a5d87ce74d43af2a9b44431e87dc08007b0bb43163f`.
+
+## 0.29.0-rc14
+
+- [Build source](https://github.com/Imlevion/Qpeo/commit/bbd1502113b0f4e55152ab9d380835790d15d566) passed [native integration, verified packaging and both APK builds](https://github.com/Imlevion/Qpeo/actions/runs/53240080616). The [viewport suite](https://github.com/Imlevion/Qpeo/actions/runs/53238093626) passed before packaging-only adjustments.
+- ARM64 PRoot tests included Blender 3.4.1 glTF mesh import, previous-job asset reuse, MCP previews and VirGL. The GLB fixture was generated for testing. OEM background behavior and upgrades require physical device checks.
+- Verified the signed Runtime archive against the OIDN installation manifest and upstream source SHA-256. PRoot and VirGL binaries match the native test artifacts. Both APKs pass ZIP integrity and Android v2/v3 signature checks with the RC13 certificate.
+- Qpeo-0.29.0-rc14-release.apk (30590593 bytes), versionCode 29013, SHA-256 a4293f0fdc7ef5dc72ba5ad85b666177ab601cdb854d26460e40eda5a9e4e329.
+- Qpeo-Runtime-0.29.0-rc14-release.apk (145779249 bytes), versionCode 9, SHA-256 66525c68bdc3e3cf4b2c96967a6b64bec522bb5ab2daec8bb50b8ea6576d63ba.
