@@ -1,0 +1,36 @@
+name: Native bridge probe
+on:
+  push:
+    branches: [test/native-bridge]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile standalone Android 15 probe
+        working-directory: probe
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir classes dex
+          aapt2 compile --dir res -o resources.zip
+          aapt2 link -o test.apk -I "$jar" --manifest AndroidManifest.xml resources.zip
+          javac --release 8 -cp "$jar" -d classes *.java
+          d8 --min-api 28 --lib "$jar" --output dex classes/id/qpeo/probe/*.class
+          zip -j test.apk dex/classes.dex
+          zipalign -f 4 test.apk aligned.apk
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Qpeo temporary test"
+          apksigner sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:android --out Qpeo-Native-Test.apk aligned.apk
+          apksigner verify --verbose Qpeo-Native-Test.apk
+          aapt dump badging Qpeo-Native-Test.apk | head -15
+          sha256sum Qpeo-Native-Test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qpeo-native-test
+          path: probe/Qpeo-Native-Test.apk
