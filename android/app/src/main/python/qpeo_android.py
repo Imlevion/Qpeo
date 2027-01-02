@@ -1010,6 +1010,10 @@ def diagnostics():
     with _panel.lock:
         d=_panel.status();h=d.get("hub",{});r=d.get("runtime",{})
         rows={"version":ANDROID_VERSION,"phase":d.get("phase"),"provider":h.get("provider"),
+              "mcp_last_http":h.get("mcp_diagnostic") or "none",
+              "mcp_last_failure":_panel.hub.failures.get(h.get("provider"),"none"),
+              "relay_reconnecting":bool(h.get("reconnecting")),
+              "mcp_success_age_s":int(__import__("time").monotonic()-_panel.hub.last_success) if _panel.hub.last_success else None,
               "last_transport":getattr(_panel.hub,"last_transport","none"),"relay_ready":bool(h.get("ready")),"relay_running":bool(h.get("running")),
               "relay_error":bool(h.get("error")),"credential_warning":bool(h.get("credential_warning")),
               "runtime_mode":r.get("mode"),"runtime_state":r.get("state"),

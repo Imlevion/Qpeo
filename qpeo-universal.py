@@ -1294,6 +1294,9 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False,trial=None):
         e.catalog={t['name']:t for t in e.tools}
         e.exec_enabled=False
     sessions={}
+    # Mobile connectors may open a new session per check alongside the working one.
+    # Keep bounded state scoped to this backend. Workspace switches still revoke all.
+    session_limit=128 if getattr(trial,"compact_mobile",False) else 8
     def new_server():return RemoteTrialServer(trial) if trial is not None else Server(e)
     # Deliberately expire old/inactive legacy sessions; no state beyond a
     # handful of tiny JSON-RPC dispatchers. Modern calls are stateless.
@@ -1425,7 +1428,7 @@ def http_server(e,port,token,write_enabled=False,compact_mode=False,trial=None):
                 m={**m,'params':{**p,'protocolVersion':negotiated}}
                 server=new_server(); r=server.message(m)
                 if 'result' not in r: self.reply(400,r); return
-                if len(sessions)>=8:
+                if len(sessions)>=session_limit:
                     oldest=min(sessions,key=lambda k:sessions[k][2]); del sessions[oldest]
                 sid=secrets.token_urlsafe(24); sessions[sid]=(server,negotiated,time.monotonic())
                 self.reply(200,r,session=sid); return
@@ -1612,6 +1615,9 @@ class RemoteTrialServer(Server):
                 if mobile_mode:r=mobile.source(r)
                 return respond({'content':[{'type':'text','text':compact(r)}],'isError':bad})
             except (Fail,OSError,ValueError,TypeError,RecursionError) as ex:return respond({'content':[{'type':'text','text':str(ex)[:180]}],'isError':True})
+            except Exception as ex:
+                # Keep a local adapter fault inside the MCP response. Never replay a write.
+                return respond({'content':[{'type':'text','text':'Qpeo local tool error ('+type(ex).__name__+'). MCP connected. Check job status before retrying.'}],'isError':True})
         return error(-32601,'Method not found')
 
 def tunnel_binary(local_only):

@@ -104,7 +104,7 @@ class Hub:
         self.last_success=0
         self.retry_delays=(1,3,8,15,30)
         self.public_host=None;self.origin=None;self.error=None;self.thread=None;self.ready=False;self.progress="";self.http_thread=None;self.transport=None;self.probe_token=secrets.token_urlsafe(32)
-        self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set();self.diagnostics={}
+        self.stop_event=threading.Event();self.temp=None;self.http=None;self.child=None;self.checked=set();self.diagnostics={};self.failures={};self.inflight=0
     def start(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
@@ -113,7 +113,7 @@ class Hub:
             self.reconnecting=False;self.last_success=0
             self.stop_event.clear();self.error=None;self.origin=None;self.public_host=None;self.ready=False;self.progress="Menyiapkan server lokal…";self.transport=None;self.probe_token=secrets.token_urlsafe(32)
             self.keys={p:secrets.token_urlsafe(32) for p in PROVIDERS}
-            self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear();self.diagnostics.clear()
+            self.manual.clear();self.clients.clear();self.pending.clear();self.codes.clear();self.access.clear();self.refresh.clear();self.windows.clear();self.checked.clear();self.diagnostics.clear();self.failures.clear()
             self.thread=threading.Thread(target=self.serve,daemon=True,name="qpeo-connection-hub");self.thread.start()
     def request_public(self,url,method,token=None,body=None):
         u=urlsplit(url)
@@ -209,14 +209,14 @@ class Hub:
             if self.child and self.child.poll() is None:
                 if time.monotonic()<next_check:continue
                 started=time.monotonic()
-                if started-self.last_success<30:
+                if self.inflight or started-self.last_success<30:
                     failures=0;next_check=started+30;continue
                 try:
                     code,_,_=self.probe(self.resource(self.target),"GET",None,None)
                     if code!=401:raise RuntimeError("MCP auth probe")
                     failures=0
                 except Exception as ex:
-                    if self.last_success>=started:failures=0
+                    if self.inflight or self.last_success>=started:failures=0
                     else:
                         failures+=1;self.event("ngrok health failure "+type(ex).__name__)
                 next_check=time.monotonic()+(8 if failures else 45)
@@ -540,6 +540,11 @@ class Hub:
                 link="/auth/"+p+"/wait?"+urlencode({"id":ident})
                 page='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2;url='+html.escape(link,quote=True)+'"><title>Qpeo approval</title><body style="font:18px system-ui;padding:24px;background:#11252f;color:#e8f7f2"><h1>Hubungkan '+PROVIDERS[p]+'</h1><p>Buka Qpeo. Cocokkan kode ini, lalu izinkan koneksi.</p><h2>'+rec["display"]+'</h2><p>Halaman akan lanjut otomatis setelah disetujui.</p></body>'
                 self.reply(200,raw=page.encode(),ctype="text/html; charset=utf-8")
+            def record(self,p,code,reason=""):
+                hub.diagnostics[p]=f"MCP POST: HTTP {code}"+reason
+                if code>=400:
+                    hub.failures[p]=hub.diagnostics[p]
+                    hub.event("MCP HTTP "+str(code)+reason)
             def dispatch(self):
                 with hub.lock:
                     hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}",hub.public_host}
@@ -559,6 +564,7 @@ class Hub:
                         hub.purge()
                         probe=bool(len(auth)==1 and self.command=="POST" and hmac.compare_digest(auth[0].encode(),("Bearer "+hub.probe_token).encode()))
                         if len(auth)!=1 or not auth[0].startswith("Bearer ") or not (probe or hub.auth(p,auth[0][7:])):
+                            if self.command=="POST":self.record(p,401," — auth required")
                             hdr='Bearer realm="Qpeo Local"'
                             if p in OAUTH:hdr+=', resource_metadata="'+hub.origin+'/.well-known/oauth-protected-resource'+ROUTES[p]+'"'
                             self.reply(401,{"error":"Authorization required"},{"WWW-Authenticate":hdr});return
@@ -567,7 +573,20 @@ class Hub:
                         if not backend:self.reply(503,{"error":"No local backend"});return
                         if self.command not in ("POST","GET","DELETE"):self.reply(405,headers={"Allow":"POST, GET, DELETE"});return
                         if self.command=="POST" and not probe:self.diag_provider=p
-                        b=self.body("application/json",hub.runtime.MAX_REQUEST,gemini_json=p=="gemini" and not probe) if self.command=="POST" else None
+                        b=None
+                        if self.command=="POST":
+                            # Never hold the workspace lock waiting for a client upload.
+                            # Recheck both grant and target before dispatching any bytes.
+                            hub.lock.release()
+                            try:b=self.body("application/json",hub.runtime.MAX_REQUEST,gemini_json=p=="gemini" and not probe)
+                            finally:hub.lock.acquire()
+                            current=hub.backend if not probe and hub.provider==p and hub.project and hub.project.deadline>time.monotonic() else hub.idle
+                            if hub.stop_event.is_set() or current is not backend:
+                                self.record(p,409," — workspace changed")
+                                self.reply(409,{"error":"Workspace changed. Reinitialize MCP."});return
+                            if not (hmac.compare_digest(auth[0][7:],hub.probe_token) if probe else hub.auth(p,auth[0][7:])):
+                                self.record(p,401," — grant expired")
+                                self.reply(401,{"error":"Authorization required"},{"WWW-Authenticate":'Bearer realm="Qpeo Local"'});return
                         if probe:
                             packet=json.loads(b)
                             if not isinstance(packet,dict) or packet.get("method")!="initialize":self.reply(403,{"error":"Probe only"});return
@@ -578,6 +597,7 @@ class Hub:
                             if values:forwarded[name]=values[0]
                         if b is not None:forwarded["Content-Type"]="application/json"
                         c=http.client.HTTPConnection("127.0.0.1",backend.http.server_port,timeout=45)
+                        hub.inflight+=1
                         try:
                             c.request(self.command,"/mcp",body=b,headers=forwarded)
                             r=c.getresponse();data=r.read(262145)
@@ -593,13 +613,15 @@ class Hub:
                                         safe={"Parse error","Invalid request","Protocol version required","New initialization requires no session","Unsupported protocol version","Initialize first; session required","Protocol version mismatch","Request required","HeaderMismatch","Client capabilities required"}
                                         if msg in safe:reason=" — "+msg
                                     except (ValueError,TypeError,AttributeError):pass
-                                hub.diagnostics[p]="MCP POST: HTTP "+str(r.status)+reason
+                                if r.status==404 and b"Session not found" in data:reason=" — session expired or changed"
+                                self.record(p,r.status,reason)
                                 if r.status in (200,202):hub.checked.add(p);hub.last_success=time.monotonic()
                             self.reply(r.status,raw=data,headers=headers,ctype=r.getheader("Content-Type","application/json"))
                         except (OSError,http.client.HTTPException) as ex:
-                            hub.event("MCP forwarding "+type(ex).__name__)
+                            self.record(p,504 if isinstance(ex,TimeoutError) else 502," — backend "+type(ex).__name__)
                             self.reply(504 if isinstance(ex,TimeoutError) else 502,{"error":"MCP backend "+type(ex).__name__+". Inspect runtime_status before retrying a job."})
-                        finally:c.close()
+                        finally:
+                            hub.inflight-=1;c.close()
                         return
                     if self.command=="GET":
                         p=next((p for p in OAUTH if path in ("/.well-known/oauth-protected-resource"+ROUTES[p],"/.well-known/oauth-protected-resource/mcp/"+p)),None)
@@ -640,7 +662,7 @@ class Hub:
                     if p:
                         reason=str(ex)
                         safe={"Invalid request size","Invalid content type","Incomplete request","Invalid chunk framing","Request body timeout","Too many chunks","Duplicate header","Response too large"}
-                        with hub.lock:hub.diagnostics[p]="MCP POST: HTTP 400 — "+(reason if reason in safe else "Transport error")
+                        with hub.lock:self.record(p,400," — "+(reason if reason in safe else "Transport error"))
                     self.reply(400,{"error":"invalid_request","error_description":str(ex)[:120]})
             do_GET=do_POST=do_DELETE=do_OPTIONS=do_HEAD=handle_safe
         return Handler

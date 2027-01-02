@@ -162,16 +162,30 @@ with tempfile.TemporaryDirectory() as tmp:
         # Use valid JPEG marker payloads to check exact transport, independent of rendering.
         encoded=base64.b64encode(b"\xff\xd8"+b"x"*36000+b"\xff\xd9").decode()
         class VisualFixture:
+            def owner_requirement(self,name,args):return None
             def operation(self,name,args):
+                if name=="runtime_status":raise RuntimeError("private test detail")
                 assert name=="viewport_watch"
                 return {"content":[{"type":"image","mimeType":"image/jpeg","data":encoded} for _ in range(4)],"isError":False}
             def close(self):pass
         p1.runtime_bridge=VisualFixture()
+        p1.compact_mobile=True
         hub.attach("chatgpt",p1)
         assert tool("chatgpt",akey,idle,[{"tool":"tree","args":{}}])[0]==404
         active=init("chatgpt",akey)
+        for _ in range(24):init("chatgpt",akey)
+        assert rpc("chatgpt",akey,"tools/list",sid=active)[0]==200
+        assert "404" in hub.failures["chatgpt"]
+        with socket.create_connection(("127.0.0.1",port),timeout=3) as stalled:
+            stalled.sendall((f"POST {qpeo_hub.ROUTES['chatgpt']} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {akey}\r\nContent-Type: application/json\r\nContent-Length: 128\r\n\r\n"+"{").encode())
+            time.sleep(.1)
+            assert rpc("chatgpt",akey,"tools/list",sid=active)[0]==200
+        print("Session survives initialization churn and stalled upload PASS")
         st,_,r=tool("chatgpt",akey,active,[{"tool":"viewport_watch","args":{"count":4}}])
         assert st==200 and len(r["result"]["content"])==4 and all(b["data"]==encoded for b in r["result"]["content"])
+        st,_,failure=tool("chatgpt",akey,active,[{"tool":"runtime_status","args":{}}])
+        assert st==200 and failure["result"]["isError"] and "RuntimeError" in str(failure) and "private test detail" not in str(failure)
+        assert rpc("chatgpt",akey,"tools/list",sid=active)[0]==200
         del p1.runtime_bridge
         st,_,r=tool("chatgpt",akey,active,[{"tool":"read","args":{"path":"main.js"}}]);assert st==200 and not r["result"]["isError"]
         rev=json.loads(r["result"]["content"][0]["text"])["results"][0]["result"]["sha256"]

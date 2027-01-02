@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0-rc15 — MCP continuity and project outputs
+
+- Keep active mobile sessions through repeated connector initialization. Slow uploads no longer hold the workspace lock. Recheck the grant and workspace after reading. Report local adapter failures without dropping HTTP or replaying operations.
+- Safe diagnostics show the most recent HTTP failure, reconnect state and time since the last successful MCP POST.
+- Save to editable project-relative paths. Keep private artifact aliases for chaining and skip unchanged copies of selected project assets by SHA-256. Existing folders and files stay untouched.
+
 ## 0.29.0-rc14 — native asset compatibility
 
 - Update both apps in place (Qpeo 29013 and Runtime 9). Preserve the installed Debian workspace.
