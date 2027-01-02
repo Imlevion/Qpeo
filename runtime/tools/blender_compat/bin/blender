@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep CLI arguments intact. Apply compatibility before the first user script.
+case "${1-}" in
+    --version|-v|--help|-h) exec /usr/bin/blender "$@" ;;
+esac
+exec /usr/bin/blender --python "$QPEO_TOOLS/blender_compat/startup/qpeo_gltf_compat.py" "$@"

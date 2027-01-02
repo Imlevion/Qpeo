@@ -83,12 +83,13 @@ TOOLS=Path(__file__).resolve().parent
 if (TOOLS/"tools").is_dir():TOOLS=TOOLS/"tools"
 def tools_env(env):
     env["QPEO_TOOLS"]=str(TOOLS)
-    # Extra startup script for the Debian glTF importer. Keep distro files,
-    # explicitly configured script paths and standalone Python untouched.
-    importer=Path("/usr/share/blender/scripts/addons/io_scene_gltf2/blender/imp/gltf2_blender_mesh.py")
-    compat=TOOLS/"blender_compat"
-    if importer.is_file() and (compat/"startup/qpeo_gltf_compat.py").is_file():
-        env.setdefault("BLENDER_SYSTEM_SCRIPTS",str(compat))
+    # Blender 3.4 with --factory-startup may skip extra startup folders.
+    # Only the distro executable gets a launcher, never a custom Blender.
+    shim=TOOLS/"blender_compat/bin"
+    if (shutil.which("blender",path=env["PATH"])=="/usr/bin/blender"
+            and Path("/etc/debian_version").is_file() and not Path("/usr/share/blender/scripts/addons_core").is_dir()
+            and os.access(shim/"blender",os.X_OK)):
+        env["PATH"]=str(shim)+os.pathsep+env["PATH"]
     env["PATH"]=str(TOOLS/"oidn/bin")+":"+env["PATH"]
     return env
 

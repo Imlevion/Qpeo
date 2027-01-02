@@ -152,6 +152,9 @@ with tempfile.TemporaryDirectory() as tmp:
             from PIL import Image
             project.compact_mobile=True
             project.preview_capable=True
+            if os.environ.get("QPEO_COMPANION_COMMAND"):
+                detection=wait(call("runtime_run",engine="native",script="command -v blender; ls -l $QPEO_TOOLS/blender_compat/bin; blender --version | head -1"))
+                print("Guest Blender launcher",detection["output"],flush=True)
             # Repeat the three-asset workflow with a project model and a GLB
             # from an earlier native job. All requests share the MCP session.
             export="""blender -b -t 2 --factory-startup --python-exit-code 1 --python-expr 'import bpy,os; bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=5); bpy.ops.export_scene.gltf(filepath=os.environ["QPEO_OUTPUT_DIR"]+"/env.glb",export_format="GLB")'"""
