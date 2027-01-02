@@ -1,7 +1,7 @@
 name: Verify live viewport without APK
 on:
   push:
-    branches: [fix/rc10-linux-preview, fix/native-stress-rc11, release/rc16, fix/rc13-workspace-preview]
+    branches: [fix/rc10-linux-preview, fix/native-stress-rc11, release/rc17, fix/rc13-workspace-preview]
     paths:
       - android/app/build.gradle
       - 'runtime/companion.py'

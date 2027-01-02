@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc17 — mobile asset discovery
+
+- Start with tree to see the workspace ID, staged sources, directories and eligible project assets when local Runtime is enabled. Oversize files are flagged.
+- Combine tree, search, viewport_assets and runtime_artifacts in one read-only request. Existing owner controls still apply.
+- Keep successful job output short by default. Request runtime_poll with offset=0 for full logs.
+- Update Qpeo (29016) and Runtime (12) together after saving work and finishing jobs.
+
 ## 0.29.0-rc16 — compact mobile results and Runtime diagnostics
 
 - Wait up to 1.2 seconds for short local jobs, then return the job ID. Mobile polls default to an event-driven 8-second wait. Explicit wait values still work.
