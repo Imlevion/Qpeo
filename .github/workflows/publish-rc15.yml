@@ -1,0 +1,46 @@
+name: Publish signed RC15
+on:
+  push:
+    branches: [publish-apk-rc15]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53246789389
+          name: Qpeo-runtime-candidate-signing-input
+          path: build
+      - name: Restore the privately signed packages and match exact SHA-256 digests
+        run: |
+          python3 delivery.py
+          echo '92dea7988608c6eb4552adc177c46059655e7380243819af00a659ac7c8dfc59  Qpeo-0.29.0-rc15-release.apk' > SHA256SUMS
+          echo '29ef5e14a8463da5a66c415297e4c9660ccacffb27c5cb7cb59c454f5c2c12ad  Qpeo-Runtime-0.29.0-rc15-release.apk' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for file in Qpeo*.apk; do
+            unzip -tq "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -F "certificate SHA-256 digest: ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29" "$file.verify"
+            grep -q 'Verified using v2 scheme.*true' "$file.verify"
+            grep -q 'Verified using v3 scheme.*true' "$file.verify"
+          done
+      - name: Publish RC15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.29.0-rc15 --prerelease --target f074e2bd41fa38fb79666edc7297a71784c87ebc --title "Qpeo 0.29.0 RC15" --notes "Save work, finish running jobs, then update both APKs in place. Keep your Debian installation and restart Runtime. RC15 improves mobile MCP session retention and stalled uploads. Safe diagnostics now record HTTP failures. Save generated outputs to editable project paths and skip byte-identical copies of selected input assets. Existing copies are left in place." Qpeo*.apk SHA256SUMS
+      - name: Compare anonymous downloads byte for byte
+        run: |
+          for file in Qpeo*.apk SHA256SUMS; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc15/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
