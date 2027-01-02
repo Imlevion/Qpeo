@@ -192,6 +192,7 @@ for f,color in [(1,(1,0,0,1)),(7,(0,0,1,1))]:
             assert "scene.py" in project.baseline
             made=wait(call("runtime_run",engine="native",script="""blender -b --factory-startup --python-exit-code 1 -P scene.py --python-expr 'import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["QPEO_OUTPUT_DIR"],"test.blend"))'""",outputs=["test.blend"],assets=selection))
             assert made.get("exit_code")==0,made
+            print("Blender GLB mesh imported and saved in native scene PASS",flush=True)
             for num,path,dominant in [(1,"scene.py",0),(7,"artifacts/test.blend",2)]:
                 jid=remote_text("blender_preview",path=path,frame=num,assets=selection)["job"]
                 for _ in range(600):

@@ -83,6 +83,12 @@ TOOLS=Path(__file__).resolve().parent
 if (TOOLS/"tools").is_dir():TOOLS=TOOLS/"tools"
 def tools_env(env):
     env["QPEO_TOOLS"]=str(TOOLS)
+    # Extra startup script for the Debian glTF importer. Keep distro files,
+    # explicitly configured script paths and standalone Python untouched.
+    importer=Path("/usr/share/blender/scripts/addons/io_scene_gltf2/blender/imp/gltf2_blender_mesh.py")
+    compat=TOOLS/"blender_compat"
+    if importer.is_file() and (compat/"startup/qpeo_gltf_compat.py").is_file():
+        env.setdefault("BLENDER_SYSTEM_SCRIPTS",str(compat))
     env["PATH"]=str(TOOLS/"oidn/bin")+":"+env["PATH"]
     return env
 
