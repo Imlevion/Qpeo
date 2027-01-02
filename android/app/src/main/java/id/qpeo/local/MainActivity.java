@@ -182,6 +182,16 @@ public class MainActivity extends Activity {
             try {
                 JSONObject data=new JSONObject(Python.getInstance().getModule("qpeo_android").callAttr("project_handoff").toString());
                 String provider=data.getString("provider"),prompt=data.getString("prompt");
+                if(data.has("tag")){
+                    if(NativeChat.live==null){
+                        new AlertDialog.Builder(this).setTitle("Qpeo Native Chat")
+                            .setMessage("Aktifkan Qpeo Native Chat di Aksesibilitas. Kembali dan pilih Lanjut di aplikasi AI. Akses ini dapat membaca layar. Periksa tiap perintah dan draf sebelum mengirim.")
+                            .setNegativeButton("Batal",null)
+                            .setPositiveButton("Aksesibilitas",(dialog,id)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).show();
+                        return true;
+                    }
+                    NativeChat.live.arm(provider,data.getString("tag"));
+                }
                 ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
                 ClipData clip=ClipData.newPlainText("Qpeo project prompt",prompt);
                 if(Build.VERSION.SDK_INT>=33){
@@ -190,7 +200,7 @@ public class MainActivity extends Activity {
                     clip.getDescription().setExtras(extras);
                 }
                 clipboard.setPrimaryClip(clip);
-                Toast.makeText(this,"Project prompt copied. Paste in your existing or a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
+                Toast.makeText(this,data.has("tag")?"Tempel prompt di chat aplikasi AI. Tidak perlu MCP.":"Project prompt copied. Paste in your existing or a new chat with Qpeo enabled.",Toast.LENGTH_LONG).show();
                 if ("qpeo://open-project-web".equals(u.toString())) {
                     String url=ProviderDestination.webChat(provider);
                     if(url!=null)openBrowser(Uri.parse(url));

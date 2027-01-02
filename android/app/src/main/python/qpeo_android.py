@@ -255,7 +255,7 @@ def make_panel(runtime):
             tmp.write_text(json.dumps(self.prefs));tmp.replace(path)
         def status(self):
             d=super().status()
-            d["device"]=device();d["prefs"]=self.prefs;d["reconnect_available"]=self.reconnect_available and self.phase=="review"
+            d["native_chat"]=bool(getattr(self,"chat",None));d["device"]=device();d["prefs"]=self.prefs;d["reconnect_available"]=self.reconnect_available and self.phase=="review"
             d["hub"]=self.hub.status(self.selected_provider)
             d["folder_recoveries"]=[{"path":path,"label":link.get("label","Phone folder")} for path,link in _links.items() if link.get("recovery")]
             d["runtime"]=self.project.runtime_bridge.status() if self.project and hasattr(self.project,"runtime_bridge") else {"configured":_context is not None,"local_available":_context is not None,"cloud_configured":bool(runtime_config()),"native_configured":bool(native_config()),"mode":"local","enabled":False,"state":"idle"}
@@ -272,7 +272,7 @@ def make_panel(runtime):
                     "trusted":getattr(self.project,"trusted",False),"duplicate":getattr(self.project,"duplicate",False),
                     "auto_saved":bool(getattr(self.project,"autosave",None)),
                     "file_count":len(self.project.baseline),"readonly":not self.project.write_enabled,
-                    "provider":self.selected_provider,"access":d["phase"]=="active" and self.hub.provider==self.selected_provider and self.hub.ready}
+                    "provider":self.selected_provider,"access":d["phase"]=="active" and (d["native_chat"] or (self.hub.provider==self.selected_provider and self.hub.ready))}
             if self.phase=="idle":
                 from qpeo_drafts import Draft
                 d["trash"]=self.deleted()
@@ -616,6 +616,40 @@ def make_panel(runtime):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
                 name=a.get("action")
+                if name=="native_chat":
+                    from qpeo_chat import Chat
+                    if (self.phase!="prepared" or not self.project or self.selected_provider=="custom"
+                            or a.get("workspace")!=self.project.workspace_id or a.get("confirm") is not True
+                            or not isinstance(a.get("task"),str) or len(a["task"])>2400):
+                        raise runtime.Fail("Select a workspace and provider first")
+                    if self.project.runtime_bridge.cloud.enabled:
+                        raise runtime.Fail("Disable cloud runtime first")
+                    if self.hub.ready or (self.hub.thread and self.hub.thread.is_alive()):
+                        raise runtime.Fail("Stop MCP relay first")
+                    self.task=a["task"].strip()
+                    self.checkpoint()
+                    self.project.trusted=False
+                    self.project.refresh()
+                    self.chat=Chat(runtime,self)
+                    self.stop_event=stop=threading.Event()
+                    self.phase="active";self.notice="Native chat • local";self.reconnect_available=False
+                    project=self.project
+                    def watch():
+                        while not stop.wait(.3) and self.chat.active(self):pass
+                        with self.lock:
+                            self.chat=None
+                            project.session.stop()
+                            project.runtime_bridge.close()
+                            project.clear_visual_request()
+                            try:self.changes=project.changed();self.phase="review"
+                            except Exception:
+                                self.phase="complete";self.result={"error":"Review failed"}
+                    self.thread=threading.Thread(target=watch,daemon=True)
+                    self.thread.start()
+                    return self.status()
+                if getattr(self,"chat",None) and (name in ("hub_select","hub_connect") or
+                        (name=="runtime_enable" and a.get("mode")=="cloud")):
+                    raise runtime.Fail("Stop Native Chat first")
                 if name=="trust_workspace":
                     p=self.project
                     if not p or self.phase!="prepared" or a.get("workspace")!=p.workspace_id or not p.write_enabled or type(a.get("enable")) is not bool:
@@ -966,6 +1000,9 @@ def project_handoff(draft_task=None):
     with _panel.lock:
         d=_panel.status();w=d.get("workspace",{})
         if not w.get("access") and not (draft_task is not None and d["phase"]=="prepared" and w):raise RuntimeError("Activate a project first")
+        if d.get("native_chat") and w.get("access"):
+            chat=_panel.chat
+            return json.dumps({"provider":chat.provider,"tag":chat.tag,"prompt":chat.prompt(_panel.task)})
         name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
         prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Start with Qpeo tree {} for workspace ID + assets. Work silently. Only final paths or blocker, no code/logs."
         if w["readonly"]:prompt+=" Read only."
@@ -1138,3 +1175,12 @@ def _runtime_viewer_frame(p,bridge):
     meta=json.loads(content[0]["text"])
     return {"phase":"ready","data":content[1]["data"],"live":False,
             "stale":meta.get("source_revision")!=p.preview_revision,"path":meta["path"]}
+
+
+def chat_live(tag):
+    chat=getattr(_panel,"chat",None)
+    return bool(chat and chat.tag==tag and chat.active(_panel))
+
+
+def chat_call(tag,raw):
+    return _panel.chat.call(_panel,tag,raw)

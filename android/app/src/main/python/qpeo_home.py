@@ -705,7 +705,16 @@ startCopy.onclick=async()=>{
  }catch(e){message(e.message)}
 };
 const startRow=$('start').parentElement;
-$('selectedPath').after(startRow,startCopy);
+const nativeChat=document.createElement('button');
+nativeChat.className='wide';nativeChat.type='button';
+nativeChat.textContent=tr('Native chat · no tunnel','Chat native · tanpa tunnel');
+nativeChat.onclick=async()=>{
+ if(locked||current.phase!=='prepared')return;
+ const workspace=current.workspace.id;
+ if(!await qpeoConfirm(tr('Allow Qpeo to read marked requests from the selected AI app? Review each action and send drafts yourself.','Izinkan Qpeo membaca permintaan bertanda di aplikasi AI pilihan? Tinjau tiap aksi dan kirim draf sendiri.')))return;
+ if(await act('native_chat',{task:taskField.value,workspace,confirm:true}))location.href='qpeo://open-project'
+};
+$('selectedPath').after(nativeChat,startRow,startCopy);
 startRow.id='startRow';
 
 const setupHint=document.createElement('p');
@@ -785,7 +794,7 @@ function drawHome(d){
  if(configured&&!h.running&&!h.error&&!h.ready)text('hubStatus',tr('Connect to get your MCP URL.','Hubungkan untuk mendapatkan URL MCP.'));
  $('hubConnect').disabled=h.running&&!h.ready;
  if(!configured)accountBox.open=true;
- setupHint.hidden=configured;
+ nativeChat.hidden=h.provider==='custom';setupHint.hidden=configured||!nativeChat.hidden;
  setupHint.textContent=tr('Set up ngrok in AI connection, then return to Current project.','Atur ngrok di Koneksi AI, lalu kembali ke Proyek saat ini.');
  $('start').hidden=!configured;
  $('hubStop').disabled=['connecting','active','stopping'].includes(d.phase);
@@ -817,6 +826,11 @@ function drawHome(d){
  text('handoffNote',h.provider==='gemini'?tr('Paste into your existing chat to resume work, or start a new chat. Select Qpeo with @ in Gemini.','Tempel ke chat sebelumnya untuk melanjutkan, atau mulai chat baru. Pilih Qpeo dengan @ di Gemini.'):h.provider==='custom'?tr('Paste into your MCP client.','Tempel ke klien MCP.'):tr('Paste into the existing or a new chat and enable the Qpeo connector.','Tempel ke chat sebelumnya atau baru dan aktifkan konektor Qpeo.'));
  text('workHint',tr('Other chats using this connector can also reach this active folder. Return here to stop access and review changes.','Chat lain yang memakai konektor ini juga dapat mengakses folder aktif. Kembali ke sini untuk menghentikan akses dan meninjau perubahan.'));
 
+ if(d.native_chat){
+  select.disabled=true;handoffOptions.hidden=true;
+  text('accessStatus',tr('Native chat · local','Chat native · lokal'));
+  text('workHint',tr('Review actions in chat. Tap the empty input for results.','Tinjau aksi di chat. Ketuk kolom kosong untuk hasil.'));
+ }
  if(d.phase==='active'&&launchProject&&w?.access&&!document.hidden&&!h.pending?.length){
   const pending=launchProject;launchProject=false;
   if(w.id===launchWorkspace?.id&&h.provider===launchWorkspace.provider&&!['settings','setup'].includes(sectionName)){
