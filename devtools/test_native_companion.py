@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory() as tmp:
         line=runner.stdout.readline().strip();assert line.startswith("Qpeo local companion pairing key: "), "Companion did not start: "+runner.stderr.read()[:2000]
         key=line.split(": ",1)[1];assert len(key)==43
         assert "127.0.0.1" in runner.stdout.readline()
-        native=NativeBridge(lambda:key,cache);caps=native.capabilities();assert caps["execution"]
+        alias=root/"android-cache";alias.symlink_to(cache,target_is_directory=True)
+        native=NativeBridge(lambda:key,alias);caps=native.capabilities();assert caps["execution"]
         if os.environ.get("QPEO_COMPANION_COMMAND"):
             assert caps["installed"]["blender"] and caps["installed"]["godot3-server"],caps
         refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())
@@ -40,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:conn.close()
         assert replay_request()==200 and replay_request()==403
         project=q.RemoteProject(q.Engine(src,root/"state",False),["main.py"],stage,True)
-        vault=ArtifactVault(stage/"vault",cache);assets=AssetResolver(src,cache=cache,vault=vault)
+        vault=ArtifactVault(stage/"vault",cache);assets=AssetResolver(src,cache=alias,vault=vault)
         def no_cloud(_):raise AssertionError("No implicit cloud or WASM")
         local=LocalRuntime(project,no_cloud,lambda:True,q.remote_secret_guard,None,assets,vault,native)
         # Close JavaScript/Python mock is swallowed; native only starts on explicit consent.
@@ -145,12 +146,34 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not capabilities["cloud_fallback"]
         print("Provider-facing HTTP tool schema and native capability: PASS",flush=True)
         assert call("runtime_capabilities")["adapters"][-1]["available"]
+        selection=["input.csv"]
         if caps["installed"].get("blender"):
             import base64,io
             from PIL import Image
             project.compact_mobile=True
             project.preview_capable=True
+            # Repeat the three-asset workflow with a project model and a GLB
+            # from an earlier native job. All requests share the MCP session.
+            export="""blender -b -t 2 --factory-startup --python-exit-code 1 --python-expr 'import bpy,os; bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=5); bpy.ops.export_scene.gltf(filepath=os.environ["QPEO_OUTPUT_DIR"]+"/env.glb",export_format="GLB")'"""
+            created=wait(remote_text("runtime_run",engine="native",script=export,outputs=["env.glb"],seconds=120),timeout=150)
+            assert created.get("exit_code")==0,created
+            glb=vault.get("artifacts/env.glb")[0].read_bytes()
+            assert glb[:4]==b"glTF" and len(glb)>49152
+            (src/"model.glb").write_bytes(glb)
+            selection.extend(["model.glb","artifacts/env.glb"])
+            inventory={item["path"] for item in remote_text("viewport_assets")["assets"]}
+            assert set(selection)<=inventory,inventory
+            digest=hashlib.sha256(glb).hexdigest()
+            copied=wait(remote_text("runtime_run",engine="native",assets=selection,
+                script=f"echo '{digest}  model.glb' | sha256sum -c - && cmp model.glb artifacts/env.glb && test -s input.csv"))
+            assert copied.get("exit_code")==0,copied
+            print("MCP native three-asset GLB transfer and previous-job reuse PASS",flush=True)
             scene="""import bpy
+from pathlib import Path
+assert Path("model.glb").read_bytes()==Path("artifacts/env.glb").read_bytes()
+assert Path("input.csv").is_file()
+bpy.ops.import_scene.gltf(filepath=str(Path("model.glb").resolve()))
+assert any(o.type=="MESH" and len(o.data.vertices)>1000 for o in bpy.context.scene.objects)
 s=bpy.context.scene
 s.render.engine='CYCLES'
 s.cycles.samples=2
@@ -167,10 +190,10 @@ for f,color in [(1,(1,0,0,1)),(7,(0,0,1,1))]:
             # Exercise the real HTTP schema, Linux runner, encoder and job poll.
             project.run({"ops":[{"tool":"write","args":{"path":"scene.py","text":scene}}]})
             assert "scene.py" in project.baseline
-            made=wait(call("runtime_run",engine="native",script="""blender -b --factory-startup --python-exit-code 1 -P scene.py --python-expr 'import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["QPEO_OUTPUT_DIR"],"test.blend"))'""",outputs=["test.blend"]))
+            made=wait(call("runtime_run",engine="native",script="""blender -b --factory-startup --python-exit-code 1 -P scene.py --python-expr 'import bpy,os; bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.environ["QPEO_OUTPUT_DIR"],"test.blend"))'""",outputs=["test.blend"],assets=selection))
             assert made.get("exit_code")==0,made
             for num,path,dominant in [(1,"scene.py",0),(7,"artifacts/test.blend",2)]:
-                jid=remote_text("blender_preview",path=path,frame=num)["job"]
+                jid=remote_text("blender_preview",path=path,frame=num,assets=selection)["job"]
                 for _ in range(600):
                     res=remote("runtime_poll",job=jid)
                     info=json.loads(res["content"][0]["text"])
@@ -385,7 +408,9 @@ PYVIS
 """
             project.compact_mobile=True
             project.preview_capable=True
-            remote_text("viewport_open",engine="native",script=script,width=480,height=480,seconds=90)
+            if "model.glb" in selection:
+                script=f"set -e; echo '{digest}  model.glb' | sha256sum -c -; cmp model.glb artifacts/env.glb; test -s input.csv\n"+script
+            remote_text("viewport_open",engine="native",script=script,width=480,height=480,seconds=90,assets=selection)
             import base64,io
             from PIL import Image
             def seen(green=False):
