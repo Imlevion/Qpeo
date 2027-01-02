@@ -1,0 +1,46 @@
+name: Publish signed RC14
+on:
+  push:
+    branches: [publish-apk-rc14]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53240080616
+          name: Qpeo-runtime-candidate-signing-input
+          path: build
+      - name: Restore the privately signed packages and match exact SHA-256 digests
+        run: |
+          python3 delivery.py
+          echo 'a4293f0fdc7ef5dc72ba5ad85b666177ab601cdb854d26460e40eda5a9e4e329  Qpeo-0.29.0-rc14-release.apk' > SHA256SUMS
+          echo '66525c68bdc3e3cf4b2c96967a6b64bec522bb5ab2daec8bb50b8ea6576d63ba  Qpeo-Runtime-0.29.0-rc14-release.apk' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for file in Qpeo*.apk; do
+            unzip -tq "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -F "certificate SHA-256 digest: ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29" "$file.verify"
+            grep -q 'Verified using v2 scheme.*true' "$file.verify"
+            grep -q 'Verified using v3 scheme.*true' "$file.verify"
+          done
+      - name: Publish RC14
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.29.0-rc14 --prerelease --target 70010d03aee04688f27b931c1c4679f35c64a9ab --title "Qpeo 0.29.0 RC14" --notes "Save work, finish running jobs, then update both APKs in place. Keep your Debian installation and restart Runtime. RC14 fixes native asset staging through Android cache aliases, handles Blender 3.4 glTF imports with newer NumPy, and separates import errors from connection failures. Use assets/ for custom sidecar files. Includes the complete installed ARM64 CPU OIDN package, RTLightmap and upstream source, including code for other platforms. This does not add unsupported GPU drivers. [Verification](https://github.com/Imlevion/Qpeo/blob/v0.29.0-rc14/docs/verification.md)." Qpeo*.apk SHA256SUMS
+      - name: Compare anonymous downloads byte for byte
+        run: |
+          for file in Qpeo*.apk SHA256SUMS; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc14/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
