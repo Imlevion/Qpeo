@@ -1,0 +1,54 @@
+name: Publish signed RC19
+on:
+  push:
+    branches: [publish-apk-rc19]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53302274398
+          name: Qpeo-runtime-candidate-signing-input
+          path: build
+      - name: Restore the privately signed packages and match exact SHA-256 digests
+        run: |
+          python3 delivery.py
+          echo '1c8f6c50b573faf28b0216dabb85ee34f7a80c3548ef3dd3cc280fd976d90db3  Qpeo-0.29.0-rc19-release.apk' > SHA256SUMS
+          echo 'c1cd23ad13c3aa39b7740d9a2a83411ffd478573ad2aea7605bd4a0891199acf  Qpeo-Runtime-0.29.0-rc19-release.apk' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for file in Qpeo*.apk; do
+            unzip -tq "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -F "certificate SHA-256 digest: ad9adf646306e1414ff9997c11ea7b7c9eea6ef78630c3c27ca6ff52be13fd29" "$file.verify"
+            grep -q 'Verified using v2 scheme.*true' "$file.verify"
+            grep -q 'Verified using v3 scheme.*true' "$file.verify"
+          done
+      - name: Publish RC19
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v0.29.0-rc19
+          if ! gh release view "$tag"; then
+            gh release create v0.29.0-rc19 --prerelease --target 2e861b61115e0cf05c959b1e0eca9c9330abe2d2 --title "Qpeo 0.29.0 RC19" --notes "Native Chat Android test. Save work and update both APKs in place. Choose Native Chat on a trusted project. Enable Qpeo Native Chat accessibility and keep the selected conversation visible. One session approval permits automatic tool execution and sending project results until Stop. Check the chat if its controls cannot be identified. No native session idle timer. Android and runtime job limits still apply."
+          fi
+          for f in Qpeo*.apk SHA256SUMS; do
+            if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq "$f"; then
+              gh release upload "$tag" "$f"
+            fi
+          done
+      - name: Compare anonymous downloads byte for byte
+        run: |
+          for file in Qpeo*.apk SHA256SUMS; do
+            url="https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc19/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "OK $url"
+          done
