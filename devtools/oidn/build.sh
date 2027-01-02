@@ -55,7 +55,9 @@ cp -r share/doc/OpenImageDenoise/. /tmp/pack/oidn/licenses/
 # Retain the exact upstream distribution, including backends without
 # compatible drivers/toolchains on this host. Never load source as a plugin.
 mkdir -p /tmp/pack/oidn/source
-cp /work/inputs/oidn-2.4.1.src.tar.gz /tmp/pack/oidn/source/
+# AAPT treats a .gz suffix specially. Store the exact upstream bytes as .tgz.
+cp /work/inputs/oidn-2.4.1.src.tar.gz /tmp/pack/oidn/source/oidn-2.4.1.src.tgz
+cmp /work/inputs/oidn-2.4.1.src.tar.gz /tmp/pack/oidn/source/oidn-2.4.1.src.tgz
 (cd /tmp/pack/oidn && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../files.sha256)
 mv /tmp/pack/files.sha256 /tmp/pack/oidn/files.sha256
 tar czf /work/oidn-arm64.tar.gz -C /tmp/pack oidn

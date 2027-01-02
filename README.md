@@ -12,14 +12,16 @@ The goal is a general-purpose creation and development platform: software, websi
 
 | Component | Version | Status |
 |---|---|---|
-| Android app | 0.29.0-rc13 (29012) | Signed release candidate |
-| Qpeo Runtime extension | 0.29.0-rc13 (8) | Signed release candidate |
+| Android app | 0.29.0-rc14 (29013) | Signed release candidate |
+| Qpeo Runtime extension | 0.29.0-rc14 (9) | Signed release candidate |
 | Previous stable source | [0.27.0](https://github.com/Imlevion/Qpeo/tree/stable-0.27.0) | Preserved |
-| Integration and packaging | [RC13 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc13) | Both packages depend on the complete native test suite |
+| Integration and packaging | [RC14 checks](https://github.com/Imlevion/Qpeo/actions/workflows/runtime-candidate.yml?query=branch%3Arelease%2Frc14) | Both packages depend on the complete native test suite |
 
-**0.29.0-rc13 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc13/Qpeo-0.29.0-rc13-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc13/Qpeo-Runtime-0.29.0-rc13-release.apk)
+**0.29.0-rc14 — 2 January 2027.** [Download Qpeo](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc14/Qpeo-0.29.0-rc14-release.apk) · [Download Runtime](https://github.com/Imlevion/Qpeo/releases/download/v0.29.0-rc14/Qpeo-Runtime-0.29.0-rc14-release.apk)
 
-RC13 adds [combined source and video saves, workspace trust, interactive previews and Linux audio](docs/rc12-followup.md). It retains [long native jobs and floating previews](docs/native-stress.md), [Blender assets, CPU denoising and eight CC0 effects](docs/native-effects.md).
+RC14 fixes Android cache aliases and Debian Blender 3.4 GLB imports. Native jobs can exchange custom formats through `assets/` and `artifacts/`. Runtime includes both OIDN CPU filters, the installed SDK and the original source archive. See [compatibility details](docs/native-effects.md).
+
+RC13 introduced [combined source and video saves, workspace trust, interactive previews and Linux audio](docs/rc12-followup.md). It retains [long native jobs and floating previews](docs/native-stress.md), [Blender assets, CPU denoising and eight CC0 effects](docs/native-effects.md).
 
 Update both apps in place and restart the Runtime service. Keep your existing Debian installation. Check Linux access for the active project, then refresh the AI chat’s tool list. Compatible clients can request current WebView frames, inspect Blender previews and receive the image when a render completes. [Preview setup and troubleshooting](docs/quickstart.md#automatic-project-previews-in-rc11)
 

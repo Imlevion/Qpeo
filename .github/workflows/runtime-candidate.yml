@@ -143,6 +143,7 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/package-check"
           unzip -q "$runtime" 'assets/tools/oidn/*' -d "$RUNNER_TEMP/package-check"
+          ls -l "$RUNNER_TEMP/package-check/assets/tools/oidn/source/"
           cmp android/runtime-host/src/main/assets/tools/oidn/files.sha256 "$RUNNER_TEMP/package-check/assets/tools/oidn/files.sha256"
           (cd "$RUNNER_TEMP/package-check/assets/tools/oidn" && sha256sum -c --quiet files.sha256)
           test "$(unzip -Z1 "$runtime" | grep -c '^assets/tools/sfx/.*[.]ogg$')" = 8
