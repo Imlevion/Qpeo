@@ -169,11 +169,11 @@ def check(size=None):
         const fake={...original,phase:'prepared',files:['index.html'],folder:'/Projects/Moon',workspace:{name:'Moon',id:'12345678',file_count:1,readonly:false}};
         render(fake);await sleep(350);
         hit('#projectTask');hit('#start');auditStack();
-        if(!hit('#trustWorkspace').textContent.includes('OFF'))throw Error('Missing default manual mode');
+        exclude('#trustWorkspace','#startCopy','#openWeb','#hubConnect');if(!hit('#start').textContent.includes("Start with"))throw Error("Wrong launch");
         render({...fake,workspace:{...fake.workspace,duplicate:true,trusted:true}});
-        if(!$('trustWorkspace').textContent.includes('ON')||!$('workspaceScope').textContent.includes('12345678'))throw Error('Missing workspace trust or identity');
+        if(!$('workspaceScope').textContent.includes('12345678'))throw Error('Workspace not shown');
         render({...fake,workspace:{...fake.workspace,readonly:true}});
-        if(!$('trustWorkspace').hidden)throw Error('Trust available in read-only mode');
+        if(!$('workspaceScope').textContent.includes('read only'))throw Error('Missing read-only state');
         render({...fake,runtime:{local_available:true,native_configured:true}});await sleep(240);
         const localControl=hit('#runtimePreparedButton');
         if(document.getElementById('runtimePreparedButtonNative')||localControl.parentElement.querySelectorAll('button:not([hidden])').length!==1)throw Error('Duplicate local control');
@@ -215,25 +215,25 @@ def check(size=None):
         render({...active,visual_request:'preview'});await sleep(300);
         if($('workflowRequest').hidden||!$('workflowRequest').textContent.includes('AI needs your approval'))throw Error('Preview request not actionable');
         auditStack();render(active);
-        await sleep(320);hit('#hubProviderPicker');auditStack();
-        if(!$('handoffOptions').open)hit('#handoffOptions summary').click();
-        await sleep(340);auditStack();
-        checkRoute('#copyPrompt','qpeo://copy-project');
-        checkRoute('#openWeb','qpeo://open-project-web');
-        gotoSection('setup');await sleep(400);
-        const readyHub={...active.hub,provider:'claude',label:'Claude',ready:true,oauth:true,bearer:true,url:'https://example.test/mcp',key:'test-key',pending:[]};
-        // Exact reported regression: a restore notice + diagnostics above the pairing controls.
-        render({...active,hub:readyHub,notice:'Draft restored. Runtime consent and connection must be renewed before execution.',prefs:{...active.prefs,auto:true}});
-        clearInterval(pollTimer);pollTimer=null;await sleep(400);
-        hit('#copyDiagnostics');hit('#hubProviderPicker');auditStack();
-        checkRoute('#setupApp','qpeo://open-provider-app');
-        checkRoute('#setupCopyPrompt','qpeo://copy-project');
-        if(!$('hubOpen').textContent.includes('browser')||$('hubOpen').hasAttribute('target'))throw Error('Connector setup destination ambiguous');
-        // Ready-after-pairing must stay on this screen, even with auto-open enabled.
-        launchAI=true;drawSettings(current);await sleep(450);
-        if(launchAI||sectionName!=='setup'||!location.href.includes('#test'))throw Error('Pairing redirected');
-        render({...current,hub:{...readyHub,pending:[{id:'approval1',code:'TEST12',provider:'Claude'}]}});
-        await sleep(400);message('Test approval notice');auditStack();
+        await sleep(320);auditStack();exclude('#handoffOptions','#openWeb','#legacyConnection');
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         render(active);gotoSection('session');clearInterval(pollTimer);pollTimer=null;await sleep(350);
         let completed=false,opened=false;
         const collect=e=>{if(e.data?.action==='provider')completed=true};
@@ -292,9 +292,9 @@ def check(size=None):
         await sleep(650);auditStack();
         checkRoute('#setupApp','qpeo://open-provider-app');
         exclude('#name','#gear','#exit','#langPicker','#hubChat','#openSetup','#scope');
-        hit('#accountBox summary');
+        checkRoute('#chatPermission','qpeo://chat-permission');exclude('#accountBox','#hubConnect','#manualOAuth','#hubDetails');
         hit('#hubProviderPicker').click();await sleep(400);
-        if(document.querySelectorAll('.dialogOption').length!==4)throw Error('Provider count');
+        if(document.querySelectorAll('.dialogOption').length!==3)throw Error('Provider count');
         auditStack($('qpeoDialog'));
         const from=hit('.dialogOption'),to=hit('.dialogOption:nth-child(2)');
         const point=(type,target)=>{
@@ -320,7 +320,7 @@ def check(size=None):
         exclude('#hubProviderPicker','#accountBox','#pickFolder','#prepare','#login','#token','#gear');
         if($('extraTools').open||$('manualLinux').getBoundingClientRect().height)throw Error('Manual setup exposed');
         hit('#linuxGuide');hit('#extraTools summary').click();await sleep(380);
-        hit('#manualLinux');hit('#cloudSetup');auditStack();
+        hit('#manualLinux');exclude('#cloudSetup');auditStack();
         hit('#extraTools summary').click();await sleep(300);
         drawHome({...current,runtime:{native_configured:true}});
         if(!$('linuxGuideTitle').textContent.includes('Open Qpeo Runtime'))throw Error('Missing returning user shortcut');
@@ -394,3 +394,4 @@ def check(size=None):
             if proc.poll() is None:proc.terminate();proc.wait(timeout=8)
             server.shutdown()
 if __name__=='__main__':check()
+

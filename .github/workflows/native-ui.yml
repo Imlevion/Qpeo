@@ -1,0 +1,12 @@
+name: Android native screens
+on:
+  push:
+    branches: [test/native-ui]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: QPEO_REQUIRE_BROWSER=1 python3 devtools/test_studio.py

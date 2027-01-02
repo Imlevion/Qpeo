@@ -2,9 +2,6 @@
 _original=None
 SETTINGS="""<details id="settings" class="panel" style="margin:0 0 16px">
 <summary style="font-size:17px;font-weight:600">Settings &amp; device</summary>
-<h2>ngrok account</h2><p id="accountState"></p>
-<p>Sign in, copy your authtoken, then return here. Only paste it into the secure Android dialog. ngrok handles HTTPS traffic and can see shared data.</p>
-<div class="row"><button type="button" id="login">Sign in</button><button type="button" id="token">Manage token</button></div>
 <label for="lang">Language</label><select id="lang"><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>
 <label class="check"><input type="checkbox" id="auto">Open AI app automatically when project starts</label>
 <label class="check"><input type="checkbox" id="safe">Start projects read-only</label>
@@ -12,15 +9,8 @@ SETTINGS="""<details id="settings" class="panel" style="margin:0 0 16px">
 <h2>This device</h2><div id="deviceInfo" style="white-space:pre-line;line-height:1.7"></div>
 <p>Files and tools run on this phone. Your AI provider runs the model.</p>
 </details>"""
-MANUAL="""<details id="manualOAuth" hidden style="margin-top:14px"><summary>Manual OAuth setup</summary>
-<p>In your AI connector dialog, copy the redirect URI and paste it here. Create credentials, then copy each value into the matching OAuth field. Never paste them into a chat.</p>
-<label for="manualRedirect">Redirect URI</label><input id="manualRedirect" type="url" autocomplete="off" spellcheck="false" placeholder="https://...">
-<button id="createOAuth" class="wide" type="button">Create OAuth credentials</button>
-<div id="manualCredentials" hidden><p id="manualReady">Credentials ready. Use the buttons below.</p>
-<div class="row"><button id="copyClientID" type="button">Copy Client ID</button><button id="copyClientSecret" type="button">Copy Client Secret</button></div></div>
-<p id="oauthWarning" class="notice" hidden></p><p id="mcpDiagnostic" class="notice" hidden></p></details>"""
 SCRIPT=r"""
-let firstSettings=true,launchAI=false,awaitingLogin=false,lastOAuthProvider=null;
+let firstSettings=true;
 function drawSettings(d){
  const m=d.device,p=d.prefs;
  if(!m||!p)return;
@@ -29,38 +19,7 @@ function drawSettings(d){
   $('scope').value=p.scope||64;
  }
  text('s2',d.hub.label);
- const h=d.hub,showManual=h.ready&&['gemini','chatgpt'].includes(h.provider);
- $('manualOAuth').hidden=!showManual;
- if(lastOAuthProvider!==h.provider){$('manualRedirect').value='';$('manualOAuth').open=false;lastOAuthProvider=h.provider;}
- $('manualCredentials').hidden=!h.manual_registered;
- $('oauthWarning').hidden=!h.credential_warning;text('oauthWarning',h.credential_warning);
- $('mcpDiagnostic').hidden=!h.mcp_diagnostic;text('mcpDiagnostic',h.mcp_diagnostic);
- if(!showManual)$('manualOAuth').open=false;
- text('accountState',m.configured?'Authtoken saved on this phone':'No account connected');
- $('token').disabled=d.hub.running;
  text('deviceInfo',m.model+' · Android '+m.android+'\n'+m.cores+' CPU cores available\n'+m.available+' / '+m.total+' MiB RAM available\n'+(m.free/1024).toFixed(1)+' GiB free in app storage');
- if(d.hub.error)launchAI=false;
- if(d.hub.ready&&launchAI){
-  launchAI=false;
-  // Pairing never sends the user away from Qpeo. Connector settings
-  // and the app itself are independent, explicit destinations.
-  // The auto preference applies only when a project becomes active.
- }
-}
-$('createOAuth').onclick=async()=>{
- const redirect=$('manualRedirect').value.trim();
- if(!redirect){message('Paste the redirect URI from the AI setup dialog.');return;}
- await act('hub_manual',{redirect});
-};
-$('copyClientID').onclick=()=>{location.href='qpeo://copy-client-id'};
-$('copyClientSecret').onclick=()=>{location.href='qpeo://copy-client-secret'};
-$('login').onclick=()=>{awaitingLogin=true;location.href='qpeo://account'};
-$('token').onclick=()=>{if(!current.hub.running)location.href='qpeo://token'};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&awaitingLogin){awaitingLogin=false;accountBox.open=true;$('token').focus()}});
-async function accountSaved(saved){await refresh();if(saved){accountBox.open=false;connectAI()}}
-function connectAI(){
- if(!current?.device?.configured){accountBox.open=true;return}
- launchAI=true;act('hub_connect').then(ok=>{if(!ok)launchAI=false});
 }
 $('savePrefs').onclick=async()=>{
  const language=$('lang').value;
@@ -216,12 +175,20 @@ def panel_html(original,language):
     global _original
     if _original is None:_original=original
     s=_original.replace('>Claude</div>','>AI</div>').replace('target="_blank"','target="_self"')
-    s=s.replace('https://chatgpt.com/plugins','https://chatgpt.com').replace('https://gemini.google.com/apps','https://gemini.google.com')
-    s=s.replace("if(d.notice)message(d.notice);","if(d.notice)message(d.notice);")
+    import re
+    # Replace the shared desktop connection sections before translation.
+    s=re.sub(r'<section id="connectionHub".*?</section>',"""<section id="connectionHub" hidden><div class="panel">
+    <h2>Native Chat</h2><p id="localGuide"></p><div class="row"><select id="hubProvider" aria-label="AI">
+    <option value="claude">Claude</option><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini</option></select></div>
+    <p id="chatServiceState"></p><div class="runtimeControls" id="chatSetup"></div></div></section>""",s,flags=re.S)
+    s=re.sub(r'<div class="panel" id="legacyConnection".*?</div><div class="panel"><div id="calls"', '<div class="panel"><div id="calls"',s,flags=re.S)
+    s=re.sub(r'if\(d.hub\)\{const h=d.hub;.*',"""if(d.hub){$('hubProvider').value=d.hub.provider;}""",s)
+    s=re.sub(r"if\(phase==='active'\)\{text\('activePath'.*", """if(phase==='active'){text('activePath',d.folder);text('calls',String(d.calls||0));}""",s)
+    s=re.sub(r"^\$\('(?:copyUrl|hubConnect|hubCopyUrl|hubCopyKey|hubRevoke|hubStop)'\).*","",s,flags=re.M)
+    s=re.sub(r'<p class="notice">Hanya sumber terpilih.*?</p>', '',s)
+    s=s.replace('Siap dihubungkan.', 'Native Chat').replace('Claude siap terhubung.', 'Native Chat')
     s=s.replace("if(phase==='idle'&&changed)", "drawSettings(d);if(phase==='idle'&&changed)")
-    s=s.replace("()=>act('hub_connect')","connectAI")
     s=s.replace("if(!secret)message",SCRIPT+"\nif(!secret)message")
-    s=s.replace('<div id="hubPending"></div>', '<div id="hubPending"></div>'+MANUAL)
     s=s.replace('<div class="stagebar"',SETTINGS+'<div class="stagebar"')
     s=s.replace('Tutup tunnel? URL konektor akan berubah saat dibuka lagi.','Tutup tunnel? URL konektor akan berubah saat dibuka lagi.' if language=='en' else 'Tutup tunnel? Koneksi mungkin perlu izin ulang.')
     if language=='en':s=translate(s,EN).replace('lang="id"','lang="en"')
