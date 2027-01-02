@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
                 if(data.has("tag")){
                     if(NativeChat.live==null){
                         new AlertDialog.Builder(this).setTitle("Qpeo Native Chat")
-                            .setMessage("Aktifkan Qpeo Native Chat di Aksesibilitas. Kembali dan pilih Lanjut di aplikasi AI. Akses ini dapat membaca layar. Periksa tiap perintah dan draf sebelum mengirim.")
+                            .setMessage("Aktifkan Qpeo Native Chat di Aksesibilitas. Kembali dan pilih Lanjut di aplikasi AI. Akses ini dapat membaca layar. Perintah dan hasil dikirim otomatis hingga Stop.")
                             .setNegativeButton("Batal",null)
                             .setPositiveButton("Aksesibilitas",(dialog,id)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).show();
                         return true;

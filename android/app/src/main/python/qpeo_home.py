@@ -711,7 +711,7 @@ nativeChat.textContent=tr('Native chat · no tunnel','Chat native · tanpa tunne
 nativeChat.onclick=async()=>{
  if(locked||current.phase!=='prepared')return;
  const workspace=current.workspace.id;
- if(!await qpeoConfirm(tr('Allow Qpeo to read marked requests from the selected AI app? Review each action and send drafts yourself.','Izinkan Qpeo membaca permintaan bertanda di aplikasi AI pilihan? Tinjau tiap aksi dan kirim draf sendiri.')))return;
+ if(!await qpeoConfirm(tr('Allow automatic tools and sending results to this AI until Stop? Selected files and runtime output may be sent. Only use trusted projects.','Izinkan eksekusi dan kirim hasil otomatis ke AI ini sampai Stop? Isi file terpilih dan output runtime bisa terkirim. Gunakan proyek tepercaya saja.')))return;
  if(await act('native_chat',{task:taskField.value,workspace,confirm:true}))location.href='qpeo://open-project'
 };
 $('selectedPath').after(nativeChat,startRow,startCopy);
@@ -829,7 +829,7 @@ function drawHome(d){
  if(d.native_chat){
   select.disabled=true;handoffOptions.hidden=true;
   text('accessStatus',tr('Native chat · local','Chat native · lokal'));
-  text('workHint',tr('Review actions in chat. Tap the empty input for results.','Tinjau aksi di chat. Ketuk kolom kosong untuk hasil.'));
+  text('workHint',tr('Automatic tools and replies until Stop. Keep this chat visible.','Eksekusi dan balasan otomatis sampai Stop. Biarkan chat ini terlihat.'));
  }
  if(d.phase==='active'&&launchProject&&w?.access&&!document.hidden&&!h.pending?.length){
   const pending=launchProject;launchProject=false;

@@ -629,6 +629,7 @@ def make_panel(runtime):
                     self.task=a["task"].strip()
                     self.checkpoint()
                     self.project.trusted=False
+                    self.project.idle_seconds=float("inf")
                     self.project.refresh()
                     self.chat=Chat(runtime,self)
                     self.stop_event=stop=threading.Event()

@@ -1,21 +1,21 @@
 name: Gated runtime candidate signing input
 on:
   push:
-    branches: [runtime-candidate, release/rc18]
+    branches: [runtime-candidate, release/rc19]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   validation:
-    if: github.ref == 'refs/heads/release/rc18'
+    if: github.ref == 'refs/heads/release/rc19'
     uses: ./.github/workflows/native-platform-test.yml
   gate:
     needs: validation
     if: >-
       always() && !cancelled() &&
       (needs.validation.result == 'success' ||
-       (github.ref != 'refs/heads/release/rc18' && needs.validation.result == 'skipped'))
+       (github.ref != 'refs/heads/release/rc19' && needs.validation.result == 'skipped'))
     runs-on: ubuntu-24.04
     outputs:
       validated_run: ${{ steps.check.outputs.run }}
@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/release/rc18 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/release/rc19 ]]; then
             echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -69,6 +69,7 @@ jobs:
           python devtools/test_external_runtime.py
           python devtools/test_local_runtime.py
           python devtools/test_live_viewport.py
+          python devtools/test_native_chat.py
           python devtools/test_artifact_exchange.py
           node devtools/test_local_worker.cjs
           bash android/build-local-runtime.sh
@@ -162,3 +163,4 @@ jobs:
           name: Qpeo-runtime-candidate-signing-input
           path: signing-input
           if-no-files-found: error
+

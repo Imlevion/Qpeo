@@ -46,6 +46,7 @@ with tempfile.TemporaryDirectory() as d:
     panel.hub.start=lambda: (_ for _ in ()).throw(AssertionError("relay started"))
     d=call("native_chat",task="test",confirm=True,workspace=panel.project.workspace_id)
     assert d["native_chat"] and d["workspace"]["access"]
+    assert panel.project.deadline==float("inf")
     info=json.loads(app.project_handoff())
     tag=info["tag"]
     def run(tool,**args):
@@ -61,6 +62,7 @@ with tempfile.TemporaryDirectory() as d:
         return data["draft"]
     out=run("tree")
     assert "index.html" in out,out
+    assert panel.project.session.armed_until==float("inf")
     assert "saved" in run("read",path="index.html")
     assert "Invalid" in run("unlisted")
     out=run("write",path="sample.txt",text="a\nb")
