@@ -12,8 +12,24 @@ NATIVE_ASSET=128*1024*1024
 NATIVE_TOTAL=256*1024*1024
 
 def safe_part(x):return bool(x and x.isprintable() and not x.startswith(".") and x not in SKIP and "/" not in x and "\\" not in x and not re.search(r"(?i)(credential|secret|password|token|private[_-]?key|auth\.json)",x))
-def valid_asset(p):
-    return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and Path(p).suffix.lower() in ASSET_EXTS
+# Project discovery remains scoped. Native renderers can use sidecars and
+# intermediate data without requiring WebView to recognize their formats.
+NATIVE_FORMATS=set("""
+.exr .hdr .tif .tiff .tga .bmp .dds .psd .avif .jxl .heic .gif .dpx .cin .jp2
+.abc .vdb .bvh .3ds .x3d .wrl .dxf .off .splat .ply .las .laz .gltf .vrm
+.ktx .basis .tx .ies .osl .oso .mtlx .cube .ocio .lut .pfm .ppm .pgm .pnm
+.mov .mkv .avi .m4v .mpeg .mpg .mxf .tsv .mka .opus .aac .m4a .aiff .aif .wma
+.otf .ttf .onnx .safetensors .gguf .h5 .hdf5 .arrow .feather .orc .mat .fits .nc
+""".split())
+def native_data_path(p):
+    # Generated data can have library-specific or no suffix. Never open
+    # private credentials, even inside an artifacts directory.
+    return all(safe_part(part) and not re.search(
+        r"(?i)(^id_(rsa|ed25519|ecdsa|dsa)$|api[_-]?key|[.](pem|key|p12|pfx|jks|keystore|kdbx|env)$)",part)
+        for part in p.split("/"))
+
+def valid_asset(p,native=False):
+    return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and (Path(p).suffix.lower() in ASSET_EXTS or (native and native_data_path(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() in NATIVE_FORMATS)))
 
 class AssetSnapshotError(ValueError):
     """Local staging failed before any user command started."""
@@ -25,7 +41,7 @@ class AssetSnapshotError(ValueError):
 class AssetResolver:
     def __init__(self,root,bridge=None,cache=None,vault=None):
         self.root=Path(root).resolve();self.bridge=bridge;self.cache=Path(cache or tempfile.gettempdir()).resolve();self.vault=vault
-    def _inventory(self,limit=MAX_ASSET):
+    def _inventory(self,limit=MAX_ASSET,native=False):
         rows=[];count=0;truncated=False
         stack=[("",0)]
         while stack:
@@ -51,15 +67,15 @@ class AssetResolver:
                 if len(p)>240:continue
                 if item["dir"]:stack.append((p,depth+1));continue
                 size=item["size"]
-                if valid_asset(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
+                if valid_asset(p,native) and ((native and Path(p).suffix.lower()==".gltf") or p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
         return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
     def inventory(self,native=False):
         limit=NATIVE_ASSET if native else MAX_ASSET
-        info=self._inventory(limit)
+        info=self._inventory(limit,native)
         rows={r["path"]:r for r in info["assets"]}
         if self.vault:
             for r in self.vault.list():
-                if r["bytes"]<=limit:rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
+                if r["bytes"]<=limit and valid_asset(r["path"],native):rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
         return {"assets":sorted(rows.values(),key=lambda r:r["path"]),"limited":info["limited"]}
     def snapshot(self,paths,native=False):
         try:return self._snapshot(paths,native)
@@ -68,7 +84,7 @@ class AssetResolver:
     def _snapshot(self,paths,native=False):
         file_limit=NATIVE_ASSET if native else MAX_ASSET
         total_limit=NATIVE_TOTAL if native else MAX_TOTAL
-        if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
+        if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p,native) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
         if not paths:return None,[]
         allowed={r["path"]:r["bytes"] for r in self.inventory(native)["assets"]}
         for p in paths:

@@ -22,7 +22,7 @@ class LocalRuntime(ExternalRuntime):
                 if not re.fullmatch("[0-9a-f]{32}",row["workspace"]) or row["workspace"]!=saved["workspace"] or not re.fullmatch("[0-9a-f]{16}",row["job"]):raise ValueError("Invalid native job ID.")
                 self.workspace=row["workspace"]
                 if row.get("state")=="pending":
-                    if not isinstance(row.get("outputs"),list) or any(not valid_name(n) for n in row["outputs"]):raise ValueError("Invalid native recovery outputs.")
+                    if not isinstance(row.get("outputs"),list) or any(not valid_name(n,native=True) for n in row["outputs"]):raise ValueError("Invalid native recovery outputs.")
                     self.recoveries[row["job"]]={k:v for k,v in row.items() if k not in ("other_pending","receipts")}
                 elif row.get("state") in ("done","cancelled","error"):
                     self.current=row["job"]
@@ -117,7 +117,7 @@ class LocalRuntime(ExternalRuntime):
         if not valid_render_path(frame):raise ValueError("Invalid render path.")
         assets=args.get("assets",[]);outputs=args.get("outputs",[])
         if not isinstance(assets,list) or len(assets)>128 or any(not isinstance(p,str) for p in assets):raise ValueError("Invalid asset input list.")
-        if not isinstance(outputs,list) or len(outputs)>8 or any(not valid_name(n) for n in outputs) or len(set(outputs))!=len(outputs):raise ValueError("Invalid or duplicate output names.")
+        if not isinstance(outputs,list) or len(outputs)>8 or any(not valid_name(n,engine=="native") for n in outputs) or len(set(outputs))!=len(outputs):raise ValueError("Invalid or duplicate output names.")
         if outputs and (not self.vault or not self.project.write_enabled):raise ValueError("Artifact staging requires a writable workspace.")
         if outputs and any("artifacts/"+n in self.vault.records or "artifacts/"+n in self.project.baseline for n in outputs):raise ValueError("Already staged; choose a new output name.")
         if assets and not self.assets:raise ValueError("Asset input adapter unavailable.")

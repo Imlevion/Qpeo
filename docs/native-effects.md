@@ -43,3 +43,12 @@ qpeo_denoise.render uses embedded Cycles OIDN first. Otherwise the native CPU pr
 The eight [CC0 recordings and effects](../runtime/tools/sfx/sources.json) include provenance and SHA-256 hashes. Use mix(output, cues, frames=150, fps=30) to overwrite a WAV. Each cue is a tuple of sample stem, one-based frame, gain in dB, playback rate, seconds trimmed from the source and stereo balance from -1 to 1. The default rupture preset uses layered transients, low impact, glass, pitch changes, short echoes and a limited tail. Use the individual OGG files for custom editing.
 
 CI exercises a reduced Cycles frame, exports and reopens the asset library, checks animation evaluation and verifies WAV timing and levels. Full resolution and long thermal runs still require device testing.
+
+## Native library compatibility after RC13 (development branch)
+
+Preserve every library feature supported by the target build, including format handlers, developer files and command-line tools. Do not remove a working feature just to reduce package size. For new or upgraded dependencies, record the upstream version and target architecture, check installed features, verify the packaged files and exercise actual input and output. Document missing dependencies, driver requirements and untested capabilities. A successful package import alone does not establish desktop parity.
+
+- The Debian Blender 3.4 launcher restores a missing NumPy alias before running the glTF importer. Standalone NumPy and the source GLB stay unchanged.
+- Native project discovery includes additional interchange formats such as EXR, Alembic, VDB and glTF. For a multi-file asset, include the sidecar files with their relative paths. A file can be transferred even if the installed library cannot decode it.
+- Native jobs can declare custom output suffixes and reuse them under artifacts/. Private files, unsafe paths and links remain excluded. Limits remain 128 MiB per native asset, 256 MiB per job for inputs, 128 input assets and eight outputs. WebView and WASM keep their own format support.
+- The ARM64 OIDN CPU package includes both RT and RTLightmap. Packaging checks the full CMake installation against the staged files. The CPU package does not supply CUDA, HIP or SYCL devices. Blender's built-in denoising feature is checked separately.

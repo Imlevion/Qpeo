@@ -228,6 +228,15 @@ for f,color in [(1,(1,0,0,1)),(7,(0,0,1,1))]:
         r=wait(call("runtime_run",engine="native",script='python3 -c "import pathlib,os; pathlib.Path(os.environ[\'QPEO_OUTPUT_DIR\'],\'report.csv\').write_bytes(pathlib.Path(\'input.csv\').read_bytes()+b\'7\'*100000)"',assets=["input.csv"],outputs=["report.csv"]))
         assert r.get("exit_code")==0,r
         assert vault.get("artifacts/report.csv")[0].read_bytes()==b"x,y\n1,42\n"+b"7"*100000
+        # Native libraries exchange formats outside the WebView catalog.
+        (src/"lighting.exr").write_bytes(b"opaque-data")
+        fmt=wait(call("runtime_run",engine="native",assets=["lighting.exr"],outputs=["scene.customcache"],
+            script='cp lighting.exr "$QPEO_OUTPUT_DIR/scene.customcache"'))
+        assert fmt.get("exit_code")==0,fmt
+        reread=wait(call("runtime_run",engine="native",assets=["artifacts/scene.customcache"],
+            script='cat artifacts/scene.customcache'))
+        assert reread.get("output")=="opaque-data",reread
+        print("Opaque native input, custom suffix output and re-import PASS",flush=True)
         # Exercise actual binary transfer beyond the previous 8 MiB output cap.
         # Simulate app process loss after an accepted native job. Restore from
         # only the durable job identifier; never re-submit the original script.

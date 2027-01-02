@@ -13,7 +13,7 @@ def valid_pairing(key):
 def open_asset(cache,asset_root,name):
     # Android can expose the same trusted cache through different paths.
     # Resolve only the cache, then walk the snapshot without following links.
-    if not valid_asset(name):raise AssetSnapshotError("Invalid project asset name.")
+    if not valid_asset(name,native=True):raise AssetSnapshotError("Invalid project asset name.")
     root=Path(asset_root)
     base=Path(cache or tempfile.gettempdir()).resolve()
     if not root.name.startswith("qpeo-viewport-assets-") or root.parent.resolve()!=base:
@@ -98,7 +98,7 @@ class NativeBridge:
         rows=[];total=0;names=set();identity=[]
         for row in manifest:
             name,size,h=row.get("name"),row.get("bytes"),row.get("sha256")
-            if not valid_name(name) or name in names or type(size) is not int or not 0<size<=128*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
+            if not valid_name(name,native=True) or name in names or type(size) is not int or not 0<size<=128*1024*1024 or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("Invalid native artifact.")
             total+=size;names.add(name)
             if total>256*1024*1024:raise ValueError("Output storage budget exceeded.")
             identity.append({"name":name,"bytes":size,"sha256":h})

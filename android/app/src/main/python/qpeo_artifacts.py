@@ -1,14 +1,14 @@
 """Shared local artifact exchange. Bytes stay on-device, metadata goes over MCP."""
 import hashlib,os,re,shutil,stat,tempfile,threading,json
 from pathlib import Path
-from qpeo_assets import safe_part
+from qpeo_assets import safe_part,native_data_path
 MAX_OUTPUT=128*1024*1024
 MAX_RUN=256*1024*1024
 MAX_SESSION=512*1024*1024
 MAX_ITEMS=32
 EXTENSIONS={".png",".jpg",".jpeg",".webp",".svg",".pdf",".csv",".tsv",".txt",".json",".xml",".html",".md",".blend",".fbx",".usd",".usda",".usdc",".usdz",".dae",".gltf",".glb",".gltf",".obj",".stl",".ply",".mtl",".bin",".ktx2",".wav",".ogg",".mp3",".flac",".mp4",".webm",".zip",".xlsx",".docx",".pptx",".npy",".npz",".parquet",".woff",".woff2",".dat"}
-def valid_name(p):
-    return isinstance(p,str) and 0<len(p)<=180 and all(safe_part(x) for x in p.split("/")) and Path(p).suffix.lower() in EXTENSIONS
+def valid_name(p,native=False):
+    return isinstance(p,str) and 0<len(p)<=180 and all(safe_part(x) for x in p.split("/")) and (Path(p).suffix.lower() in EXTENSIONS or (native and native_data_path(p)))
 
 def sha_file(path):
     with Path(path).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -25,7 +25,7 @@ class ArtifactVault:
             if not isinstance(rows,list) or len(rows)>MAX_ITEMS:raise ValueError("Invalid artifact journal")
             for r in rows:
                 path=r["path"]
-                if not path.startswith("artifacts/") or not valid_name(path.removeprefix("artifacts/")) or path in self.records or type(r["saved"]) is not bool:raise ValueError("Invalid artifact journal")
+                if not path.startswith("artifacts/") or not valid_name(path.removeprefix("artifacts/"),r.get("origin") in ("native","native_viewport")) or path in self.records or type(r["saved"]) is not bool:raise ValueError("Invalid artifact journal")
                 self.records[path]=r;self.get(path)
     def persist(self):
         from qpeo_drafts import atomic_json
@@ -52,7 +52,7 @@ class ArtifactVault:
             per_run=MAX_RUN if origin in ("native","native_viewport") else 16*1024*1024
             for entry in manifest:
                 n=entry["name"];size=entry.get("bytes");h=entry.get("sha256");raw_path=entry.get("local_path")
-                if not valid_name(n) or type(size) is not int or not 0<size<=per_file or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h) or not isinstance(raw_path,str):raise ValueError("Invalid artifact metadata.")
+                if not valid_name(n,origin in ("native","native_viewport")) or type(size) is not int or not 0<size<=per_file or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h) or not isinstance(raw_path,str):raise ValueError("Invalid artifact metadata.")
                 src=Path(raw_path)
                 if not src.is_absolute() or src.resolve()!=src or not src.is_relative_to(self.cache):raise ValueError("Artifact outside local output cache.")
                 rel=src.relative_to(self.cache)
