@@ -185,7 +185,7 @@ class LocalRuntime(ExternalRuntime):
             if getattr(self.project,"compact_mobile",False):
                 for route in capabilities["routing"].values():
                     if isinstance(route,dict):route.pop("examples",None)
-                capabilities["usage"]={"artifacts":"runtime_run accepts script or script_path (staged source); assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Owner saves. Native Bash; no cloud fallback.",
+                capabilities["usage"]={"artifacts":"runtime_run accepts script or script_path (staged source); assets and outputs. Python/native: $QPEO_OUTPUT_DIR/name; JS: writeArtifact(name,data). Use original assets directly. Keep existing project subfolders in output names. artifacts/ is temporary. Never re-export inputs.",
                     "renders":"Poll for automatic image. Native: $QPEO_RENDER_DIR/frame.png, JS/Python: renders/frame.png. For Blender use blender_preview with a project .blend or staged scene .py and optional timeline frame; poll job. For animation inspect multiple frames.",
                     "blender":"Requires trusted Linux. Staged .py executes as Blender Python. Supply assets for linked files. Uses scene camera and renderer. No external sandbox.",
                     "viewport":"WebView entry=staged HTML; native engine=native, script=Bash launch. Observe then input; reopen after source edits.",
@@ -408,7 +408,7 @@ class LocalRuntime(ExternalRuntime):
                                 _,r=self.vault.get("artifacts/"+n)
                                 if r["sha256"]!=manifest[n]["sha256"] or r["revision"]!=revision:raise ValueError("Recovered artifact conflicts with staged output.")
                                 artifact_rows.append(r)
-                        else:artifact_rows=self.vault.ingest(reply.get("artifacts"),outputs,engine,revision)
+                        else:artifact_rows=self.vault.ingest(reply.get("artifacts"),outputs,engine,revision,getattr(asset_temp,"originals",None))
                     if frame and reply["exit_code"]==0:
                         job["frame"]=frame
                         self.last_run_revision=revision;self.last_render_job=jid;self.frame=frame

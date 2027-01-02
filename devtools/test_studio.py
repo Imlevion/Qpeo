@@ -243,9 +243,11 @@ def check(size=None):
         await sleep(1500);
         window.removeEventListener('message',collect);
         if(!completed||!opened||document.body.classList.contains('inStudio'))throw Error('Provider launch animation or handoff failed');
-        const reviewed={...fake,phase:'review',reconnect_available:true,changes:[{path:'index.html',new:false},{path:'style.css',new:true}],artifacts:[{path:'renders/a.png',bytes:4096,saved:false},{path:'renders/b.png',bytes:2048,saved:false}]};
+        const reviewed={...fake,phase:'review',reconnect_available:true,changes:[{path:'index.html',new:false},{path:'style.css',new:true}],artifacts:[{path:'artifacts/renders/a.png',bytes:4096,saved:false},{path:'artifacts/renders/b.png',bytes:2048,saved:false},{path:'artifacts/env.glb',bytes:1024,saved:false,duplicate_of:'models/environment.glb'}]};
         render(reviewed);gotoSection('session');message('Review error test');await sleep(400);auditStack();
         if(document.querySelector('main').getBoundingClientRect().height<innerHeight*.8||$('apply').disabled||!$('apply').textContent.includes('2'))throw Error('Review layout or combined save wrong');
+        const pathInputs=$('reviewArtifacts').querySelectorAll('input');
+        if(pathInputs.length!==2||pathInputs[0].value!=='renders/a.png'||!$('reviewArtifacts').textContent.includes('models/environment.glb'))throw Error('Review paths or duplicate filtering wrong');
         hit('#changes button').click();await sleep(350);
         if($('diffBox').hidden||!$('diff').querySelector('.diffAdded')||!$('diff').querySelector('.diffRemoved'))throw Error('Source diff not displayed');
         hit('#closeDiff').click();await sleep(250);

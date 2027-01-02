@@ -1544,9 +1544,9 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('env_snapshot alone. Batch 1-4 source ops; runtime_run last. Others solo. '
+                desc=('env_snapshot alone. Batch 1-4 source ops; runtime_run last. Rest solo. '
                       'Native/GPU or Three.js/WebGL2. '
-                      'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on job imports artifacts/ into native; wait_ms<=3000. '
+                      'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on imports artifacts/ into native; wait_ms<=3000. Reuse assets. New outputs: project paths. '
                       'runtime_poll job wait_ms<=8000; offset logs. Inspect blender_preview angles:true.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
                 props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})

@@ -10,7 +10,7 @@ const phaseNames={new:['New project','Proyek baru'],folder:['Open folder','Buka 
 const postScene=data=>studioFrame?.contentWindow?.postMessage(data,'*');
 let menuKey='',menuRevision=0;
 const canSuspendProject=d=>['prepared','review'].includes(d.phase)&&d.runtime?.state!=='pending';
-const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&d.runtime?.state!=='pending'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved)&&!d.reconnect_available);
+const canSwitchProject=d=>d.phase==='idle'||d.phase==='complete'||(d.phase==='review'&&d.runtime?.state!=='pending'&&!d.changes?.length&&!d.artifacts?.some(a=>!a.saved&&!a.duplicate_of)&&!d.reconnect_available);
 function sendMenu(menu){
  if(!current||!sceneReady)return;
  studioRows=(current.recent||[]).slice(0,6);
@@ -596,12 +596,17 @@ settingsDiagnostic.id='settingsDiagnostics';settingsDiagnostic.hidden=false;sett
 const originalMessage=message;
 message=function(value){originalMessage(value);diagnosticLink.hidden=!value};
 
+const outputPaths=new Map();
+let outputWorkspace;
+const toSave=a=>!a.saved&&!a.duplicate_of;
+const outputName=a=>a.saved?(a.destination||a.path):(outputPaths.get(a.path)??a.destination??a.path.replace(/^artifacts\//,''));
+const targets=rows=>Object.fromEntries(rows.map(a=>[a.path,outputName(a)]));
 $('apply').onclick=async()=>{
  if(locked||current?.phase!=='review')return;
- const outputs=(current.artifacts||[]).filter(r=>!r.saved).map(r=>r.path);
+ const pending=(current.artifacts||[]).filter(toSave), outputs=pending.map(r=>r.path),destinations=targets(pending);
  const workspace=current.workspace?.id;
- const prompt=outputs.length?tr('Save source changes and these outputs to the project? Existing outputs stay intact.','Simpan perubahan dan hasil ini ke folder proyek? File hasil yang sudah ada tidak ditimpa.')+'\n'+outputs.join('\n'):tr('Finish and save reviewed changes?','Selesaikan dan simpan perubahan?');
- if(await qpeoConfirm(prompt)&&workspace===current?.workspace?.id)await act('apply',{workspace,outputs});
+ const prompt=outputs.length?tr('Save source changes and these outputs to the project? Existing outputs stay intact.','Simpan perubahan dan hasil ini ke folder proyek? File hasil yang sudah ada tidak ditimpa.')+'\n'+Object.values(destinations).join('\n'):tr('Finish and save reviewed changes?','Selesaikan dan simpan perubahan?');
+ if(await qpeoConfirm(prompt)&&workspace===current?.workspace?.id)await act('apply',{workspace,outputs,destinations});
 };
 const reconnectButton=document.createElement('button');
 reconnectButton.type='button';reconnectButton.className='primary wide';reconnectButton.textContent=tr('Reconnect & resume project','Hubungkan & lanjutkan proyek');
@@ -612,24 +617,29 @@ $('stop').parentElement.before(activeArtifacts);
 $('changes').after(reviewArtifacts);
 let lastArtifactKey='';
 function drawArtifacts(d){
+ if(d.workspace?.id!==outputWorkspace||d.phase==='idle'){outputPaths.clear();outputWorkspace=d.workspace?.id}
  const key=JSON.stringify([d.phase,d.workspace?.id,d.artifacts||[]]);if(key===lastArtifactKey)return;lastArtifactKey=key;
  for(const box of [activeArtifacts,reviewArtifacts]){
    const rows=d.artifacts||[];box.hidden=!rows.length||!['active','review'].includes(d.phase);box.replaceChildren();
    if(box.hidden)continue;
    const title=document.createElement('h2');title.textContent=tr('Generated outputs','Hasil runtime');box.append(title);
-   const note=document.createElement('p');note.textContent=tr('Save changes includes the listed outputs under artifacts/. Source rollback keeps saved outputs.','Simpan perubahan juga menyimpan hasil ini di artifacts/. Rollback source tetap menyimpan hasil.');box.append(note);
-   const pending=rows.filter(a=>!a.saved);
+   const note=document.createElement('p');note.textContent=tr('Edit each path relative to the project, e.g. animation/final.mp4. Unchanged inputs are skipped.','Atur lokasi di dalam proyek, misalnya animation/final.mp4. Salinan aset asli dilewati.');box.append(note);
+   const pending=rows.filter(toSave);
    if(pending.length>1){
       const saveAll=document.createElement('button');saveAll.className='primary wide';saveAll.textContent=tr('Save all '+pending.length+' staged files','Simpan '+pending.length+' file sementara');
-      saveAll.onclick=async()=>{if(await qpeoConfirm(tr('Save all listed staged files into the selected project? Existing files will not be overwritten.','Simpan semua file sementara ke proyek? File yang ada tidak akan ditimpa.')+'\n'+pending.map(a=>a.path).join('\n')))await act('artifact_save_all',{confirm:true})};
+      saveAll.onclick=async()=>{const destinations=targets(pending);if(await qpeoConfirm(tr('Save all listed staged files into the selected project? Existing files will not be overwritten.','Simpan semua file sementara ke proyek? File yang ada tidak akan ditimpa.')+'\n'+Object.values(destinations).join('\n')))await act('artifact_save_all',{confirm:true,destinations,workspace:d.workspace?.id})};
       box.append(saveAll);
    }
    for(const a of rows){
-      const p=document.createElement('p');p.textContent=a.path+' · '+(a.bytes/1024).toFixed(1)+' KiB'+(a.saved?' · '+tr('Saved','Tersimpan'):'');box.append(p);
-      if(a.saved)continue;
+      const p=document.createElement('p');p.textContent=(a.duplicate_of?tr('Skipped · same as ','Dilewati · sama dengan ')+a.duplicate_of:outputName(a))+' · '+(a.bytes/1024).toFixed(1)+' KiB'+(a.saved?' · '+tr('Saved','Tersimpan'):'');box.append(p);
+      if(a.saved||a.duplicate_of)continue;
+      const dest=document.createElement('input');dest.type='text';dest.maxLength=180;
+      dest.setAttribute('aria-label',tr('Project output path','Lokasi hasil di proyek'));
+      dest.value=outputName(a);dest.oninput=()=>outputPaths.set(a.path,dest.value);
+      box.append(dest);
       const row=document.createElement('div');row.className='row';
       const save=document.createElement('button');save.textContent=tr('Save file','Simpan file');save.className='primary';
-      save.onclick=async()=>{if(await qpeoConfirm(tr('Create this file in the project? Existing files will not be overwritten.','Buat file ini di proyek? File yang ada tidak akan ditimpa.')+'\n'+a.path))await act('artifact_save',{path:a.path,confirm:true});};
+      save.onclick=async()=>{const destination=dest.value;if(await qpeoConfirm(tr('Create this file in the project? Existing files will not be overwritten.','Buat file ini di proyek? File yang ada tidak akan ditimpa.')+'\n'+destination))await act('artifact_save',{path:a.path,destination,confirm:true,workspace:d.workspace?.id});};
       const drop=document.createElement('button');drop.textContent=tr('Discard output','Buang hasil');
       drop.onclick=async()=>{if(await qpeoConfirm(tr('Discard this staged output?','Buang hasil sementara ini?')+'\n'+a.path))await act('artifact_discard',{path:a.path,confirm:true});};
       row.append(save,drop);box.append(row);
@@ -719,7 +729,7 @@ function drawHome(d){
    if(!list){list=document.createElement('p');list.id='savedOutputPaths';list.style.whiteSpace='pre-wrap';$('completeBody').append(list)}
    list.textContent=tr('Saved outputs','Hasil tersimpan')+'\n'+d.result.outputs.join('\n');
  }
- const reviewPending=(d.artifacts||[]).filter(a=>!a.saved).length;
+ const reviewPending=(d.artifacts||[]).filter(toSave).length;
  if(d.phase==='review'){
    reviewTitle.hidden=!d.changes?.length;
    text('reviewNote',tr('Review and save · ','Tinjau dan simpan · ')+(d.changes?.length||0)+tr(' source files · ',' file source · ')+reviewPending+tr(' outputs to save',' hasil untuk disimpan'));

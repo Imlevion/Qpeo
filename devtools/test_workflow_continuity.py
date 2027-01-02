@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert panel.project.changed()[0][0]=="draft.py"
     assert panel.project.artifacts.get("artifacts/draft.txt")[0].read_bytes()==b"durable artifact"
     panel.action({"action":"artifact_save_all","confirm":True})
-    assert (home/"Projects/Draft/artifacts/draft.txt").read_bytes()==b"durable artifact"
+    assert (home/"Projects/Draft/draft.txt").read_bytes()==b"durable artifact"
     assert panel.action({"action":"resume"})["phase"]=="prepared"
     assert not panel.project.runtime_bridge.enabled
     panel.action({"action":"start"});await_phase(panel,"active")

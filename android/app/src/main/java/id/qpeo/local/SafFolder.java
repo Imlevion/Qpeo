@@ -157,11 +157,12 @@ public final class SafFolder {
     }
     /** Local UI-approved create-only artifact commit. Source is from the project's private vault. */
     public void writeArtifact(String path,String source,String expectedHash,int size)throws Exception{
-        if(!path.startsWith("artifacts/")||size<1||size>128*1024*1024||!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid artifact");
+        parts(path);
+        if(size<1||size>128*1024*1024||!expectedHash.matches("[a-f0-9]{64}"))throw new IOException("Invalid artifact");
         File src=new File(source).getCanonicalFile();String prefix=cache.getCanonicalPath()+File.separator+"qpeo-panel-";
         if(!(src.getPath().startsWith(prefix)||src.getPath().startsWith(drafts.getCanonicalPath()+File.separator))||!src.getPath().contains(File.separator+"artifact-vault"+File.separator)||!src.isFile()||src.length()!=size||!RuntimeArtifactIO.hash(src).equals(expectedHash))throw new IOException("Artifact changed");
         if(file(path)!=null)throw new IOException("Artifact destination already exists; no overwrite");
-        int cut=path.lastIndexOf('/');String id=directory(path.substring(0,cut),true),name=path.substring(cut+1);
+        int cut=path.lastIndexOf('/');String id=directory(cut<0?"":path.substring(0,cut),true),name=path.substring(cut+1);
         if(child(id,name)!=null)throw new IOException("Destination already exists");
         int dot=name.lastIndexOf('.');String mime=dot<0?null:MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot+1).toLowerCase(Locale.ROOT));
         Uri made=DocumentsContract.createDocument(resolver,doc(id),mime==null?"application/octet-stream":mime,name);

@@ -67,6 +67,11 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
         imported=wait(start(command,assets=["environment.glb"],seconds=120))
         assert imported["exit_code"]==0 and "GLB_OK" in imported["output"],imported
         print("Missing asset handled as a job error, then original GLB verified and imported in Blender PASS")
+        renamed=wait(start('cp environment.glb "$QPEO_OUTPUT_DIR/env.glb"',assets=["environment.glb"],outputs=["env.glb"]))
+        assert renamed["artifacts"][0]["duplicate_of"]=="environment.glb" and not vault.pending(),renamed
+        assert wait(start("cmp environment.glb artifacts/env.glb",assets=["environment.glb","artifacts/env.glb"]))["exit_code"]==0
+        assert not (src/"artifacts").exists()
+        print("Renamed GLB remains usable without exporting a duplicate PASS")
         # Monitor a real native task across a loopback listener and backend restart.
         from qpeo_hub import Hub, ROUTES
         import http.client
@@ -142,7 +147,8 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
         copied=wait(start('mkdir -p video; cp artifacts/test.mp4 video/ultimate.mp4; ln -s video/ultimate.mp4 alias.mp4',assets=["artifacts/test.mp4"]))
         assert [r["path"] for r in copied["artifacts"]]==["artifacts/video/ultimate.mp4"],copied
         saved=vault.save("artifacts/video/ultimate.mp4",src)
-        data=subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=codec_type,nb_frames","-of","json",str(src/saved["path"])])
+        assert saved["destination"]=="video/ultimate.mp4" and not (src/"artifacts").exists()
+        data=subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=codec_type,nb_frames","-of","json",str(src/saved["destination"])])
         assert json.loads(data)["streams"]==streams
         print("Undeclared working-directory MP4 saved, input and symlink excluded PASS")
         killed=start('(echo partial; sleep 40) | grep partial',seconds=10)

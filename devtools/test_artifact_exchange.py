@@ -57,9 +57,9 @@ with tempfile.TemporaryDirectory() as tmp:
     call("viewport_open",assets=["artifacts/report.csv"])
     ex=call("viewport_export",outputs=["summary.txt"]);done=call("viewport_export_poll",job=ex["job"])
     assert done["artifacts"][0]["origin"]=="viewport"
-    assert vault.save("artifacts/report.csv",src)["saved"] and (src/"artifacts/report.csv").read_bytes()==result_bytes
-    (src/"artifacts/next.json").write_text("keep existing")
-    refused(lambda:vault.save("artifacts/next.json",src));assert (src/"artifacts/next.json").read_text()=="keep existing"
+    assert vault.save("artifacts/report.csv",src)["saved"] and (src/"report.csv").read_bytes()==result_bytes
+    (src/"next.json").write_text("keep existing")
+    refused(lambda:vault.save("artifacts/next.json",src));assert (src/"next.json").read_text()=="keep existing"
     bad=native_file("bad.csv",b"x");bad["sha256"]="a"*64;refused(lambda:vault.ingest([bad],["bad.csv"],"test",0))
     bridge.close();assert len(vault.list())==3 and len(vault.pending())==2
     vault.discard("artifacts/next.json");assert len(vault.pending())==1

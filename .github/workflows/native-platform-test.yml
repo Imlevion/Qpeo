@@ -1,7 +1,7 @@
 name: Native platform development tests (no APK)
 on:
   push:
-    branches: [fix/rc13-native-assets, runtime-next, fix/native-stress-rc11, fix/rc12-workspace-preview]
+    branches: [fix/project-output-paths, fix/rc13-native-assets, runtime-next, fix/native-stress-rc11, fix/rc12-workspace-preview]
     paths-ignore:
       - 'devtools/oidn/**'
       - '.github/workflows/oidn-arm.yml'

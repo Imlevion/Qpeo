@@ -32,7 +32,7 @@ class ArtifactVault:
         atomic_json(self.index,list(self.records.values()))
     def list(self):
         with self.lock:return [dict(v) for v in self.records.values()]
-    def pending(self):return [r for r in self.list() if not r["saved"]]
+    def pending(self):return [r for r in self.list() if not r["saved"] and not r.get("duplicate_of")]
     def get(self,path):
         with self.lock:
             r=self.records.get(path)
@@ -40,7 +40,7 @@ class ArtifactVault:
             f=self.root/path.removeprefix("artifacts/")
             if not f.is_file() or f.stat().st_size!=r["bytes"] or sha_file(f)!=r["sha256"]:raise ValueError("Staged artifact integrity failure.")
             return f,dict(r)
-    def ingest(self,manifest,expected,origin,revision):
+    def ingest(self,manifest,expected,origin,revision,originals=None):
         if not isinstance(manifest,list) or len(manifest)>8 or len(manifest)!=len(expected):raise ValueError("Runtime did not produce all requested outputs.")
         names=[x.get("name") for x in manifest if isinstance(x,dict)]
         if len(names)!=len(manifest) or set(names)!=set(expected) or len(names)!=len(set(names)):raise ValueError("Unexpected runtime output manifest.")
@@ -63,7 +63,10 @@ class ArtifactVault:
                 if total>per_run or total+sum(r["bytes"] for r in self.records.values())>MAX_SESSION:raise ValueError("Artifact storage budget exceeded.")
                 dest=self.root/n
                 if dest.exists():raise ValueError("Output already exists.")
-                prepared.append((src,dest,{"path":"artifacts/"+n,"bytes":size,"sha256":h,"origin":origin,"revision":revision,"saved":False}))
+                row={"path":"artifacts/"+n,"bytes":size,"sha256":h,"origin":origin,"revision":revision,"saved":False,
+                     "destination":n.removeprefix("artifacts/")}
+                if originals and h in originals:row["duplicate_of"]=originals[h]
+                prepared.append((src,dest,row))
             if shutil.disk_usage(self.root).free<total+64*1024*1024:raise ValueError("Insufficient space for verified output staging.")
             created=[]
             try:
@@ -87,14 +90,17 @@ class ArtifactVault:
             try:self.persist()
             except Exception:self.records[path]=r;raise
             f.unlink()
-    def save(self,path,root,bridge=None):
+    def save(self,path,root,bridge=None,destination=None):
         with self.lock:
             f,r=self.get(path)
             if r["saved"]:return r
+            if r.get("duplicate_of"):raise ValueError("Unchanged input already in project: "+r["duplicate_of"])
+            target_name=destination if destination is not None else r.get("destination",path.removeprefix("artifacts/"))
+            if not valid_name(target_name,native=True):raise ValueError("Invalid project output path.")
             if bridge is not None:
-                bridge.writeArtifact(path,str(f),r["sha256"],r["bytes"])
+                bridge.writeArtifact(target_name,str(f),r["sha256"],r["bytes"])
             else:
-                root=Path(root).resolve();target=root/path
+                root=Path(root).resolve();target=root/target_name
                 if target.resolve()!=target or not target.is_relative_to(root):raise ValueError("Unsafe output destination.")
                 target.parent.mkdir(parents=True,exist_ok=True)
                 if target.parent.resolve()!=target.parent:raise ValueError("Unsafe destination parent.")
@@ -106,6 +112,6 @@ class ArtifactVault:
                 except Exception:
                     if created:target.unlink(missing_ok=True)
                     raise
-            self.records[path]["saved"]=True
+            self.records[path].update(saved=True,destination=target_name)
             self.persist()
             return dict(self.records[path])

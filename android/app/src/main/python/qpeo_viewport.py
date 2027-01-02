@@ -125,7 +125,7 @@ class Viewport:
             try:
                 result=self._call("export_poll",revision=self.revision,job=job)
                 if result.get("pending"):keep=True;return text({"job":job,"status":"pending"})
-                rows=self.runtime.vault.ingest(result.get("artifacts"),names,"native_viewport" if self.engine=="native" else "viewport",self.revision)
+                rows=self.runtime.vault.ingest(result.get("artifacts"),names,"native_viewport" if self.engine=="native" else "viewport",self.revision,getattr(self.asset_temp,"originals",None))
                 return text({"job":job,"status":"done","artifacts":rows})
             finally:
                 if not keep:

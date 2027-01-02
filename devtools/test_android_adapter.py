@@ -57,13 +57,15 @@ with tempfile.TemporaryDirectory() as d:
     w=call("status")["workspace"]["id"]
     try:call("apply",workspace=w,outputs=[]);raise AssertionError("Output omitted")
     except urllib.error.HTTPError as ex:assert ex.code==400
+    try:call("apply",workspace=w,outputs=["artifacts/movie.mp4"],destinations={"artifacts/movie.mp4":"../outside.mp4"});raise AssertionError("Unsafe path")
+    except urllib.error.HTTPError as ex:assert ex.code==400
     assert call("apply",workspace=w,outputs=["artifacts/movie.mp4"])["result"]["verified"]
-    assert hashlib.sha256((folder/"artifacts/movie.mp4").read_bytes()).hexdigest()==video
+    assert hashlib.sha256((folder/"movie.mp4").read_bytes()).hexdigest()==video
     archive=Path(app.export_project())
     with zipfile.ZipFile(archive) as z:
-        assert hashlib.sha256(z.read("artifacts/movie.mp4")).hexdigest()==video
+        assert hashlib.sha256(z.read("movie.mp4")).hexdigest()==video
     archive.unlink()
-    (folder/"artifacts/movie.mp4").unlink()
+    (folder/"movie.mp4").unlink()
     call("reset");call("prepare",mode="existing",path=str(folder))
     # Simulate saved state to test export without making a remote connection.
     with app._panel.lock:
@@ -109,10 +111,11 @@ with tempfile.TemporaryDirectory() as d:
     with app._panel.lock:
         app._panel.changes=project.changed();app._panel.phase="review"
     video=stage_video()
-    saved=call("apply",workspace=project.workspace_id,outputs=["artifacts/movie.mp4"])
-    assert saved["result"]["outputs"]==["artifacts/movie.mp4"]
-    assert hashlib.sha256((existing/"artifacts/movie.mp4").read_bytes()).hexdigest()==video
-    (existing/"artifacts/movie.mp4").unlink()
+    (existing/"animation").mkdir(exist_ok=True)
+    saved=call("apply",workspace=project.workspace_id,outputs=["artifacts/movie.mp4"],destinations={"artifacts/movie.mp4":"animation/movie.mp4"})
+    assert saved["result"]["outputs"]==["animation/movie.mp4"]
+    assert hashlib.sha256((existing/"animation/movie.mp4").read_bytes()).hexdigest()==video
+    (existing/"animation/movie.mp4").unlink()
     print("Combined SAF source and video, video-only save and 17 MiB ZIP PASS")
     assert saved["result"]["verified"] and (existing/"index.html").read_text()=="<h1>new</h1>"
     assert (existing/"main.js").read_text()=="const score=1;"

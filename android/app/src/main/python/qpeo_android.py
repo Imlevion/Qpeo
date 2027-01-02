@@ -461,7 +461,7 @@ def make_panel(runtime):
             self.project.duplicate=any(k!=self.identity_key and Path(v["label"]).name.strip().casefold()==Path(label).name.strip().casefold() for k,v in ids.items())
             ids[self.identity_key]=self.identity_row
             atomic_json(registry,ids)
-            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain HTML/CSS and slow CPU. Batch probes/writes. Check multiple 3D angles before finishing."
+            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain HTML/CSS and slow CPU. Batch probes/writes. Check 3D angles. Reuse original paths. Only output new work in existing project folders."
             project=self.project
             project.visual_request=None
             def notify(kind):
@@ -598,6 +598,20 @@ def make_panel(runtime):
                 self.project.runtime_bridge.close()
                 self.checkpoint()
             self.hub.close()
+        def output_targets(self,rows,targets):
+            from qpeo_artifacts import valid_name
+            if not isinstance(targets,dict) or (targets and set(targets)!={r["path"] for r in rows}):
+                raise runtime.Fail("Output list changed. Review again.")
+            reserved=set(self.project.baseline)|{label for label,_,_ in self.changes}
+            result={}
+            for row in rows:
+                path=row["path"]
+                dest=targets.get(path,row.get("destination",path.removeprefix("artifacts/")))
+                if not valid_name(dest,native=True) or dest in reserved:
+                    raise runtime.Fail("Choose a valid unused project path for "+path)
+                result[path]=dest
+                reserved.add(dest)
+            return result
         def action(self,a):
             with self.lock:
                 if not isinstance(a,dict):return super().action(a)
@@ -705,11 +719,14 @@ def make_panel(runtime):
                     self.checkpoint()
                 if name in ("artifact_save","artifact_discard","artifact_save_all"):
                     if self.phase not in ("active","review") or not self.project or not hasattr(self.project,"artifacts") or not self.project.write_enabled or a.get("confirm") is not True:raise runtime.Fail("Confirm this local artifact action in an active or reviewed writable project.")
+                    if "workspace" in a and a["workspace"]!=self.project.workspace_id:raise runtime.Fail("Workspace changed.")
                     if name=="artifact_save_all":
                         count=0
                         with self.hub.lock:
-                            for artifact in self.project.artifacts.pending():
-                                try:self.project.artifacts.save(artifact["path"],self.folder,self.bridge);count+=1
+                            pending=self.project.artifacts.pending()
+                            targets=self.output_targets(pending,a.get("destinations",{}))
+                            for artifact in pending:
+                                try:self.project.artifacts.save(artifact["path"],self.folder,self.bridge,targets[artifact["path"]]);count+=1
                                 except Exception as ex:
                                     self.notice=f"{count} file(s) saved; {artifact['path']} could not be saved: "+str(ex)[:120]
                                     return self.status()
@@ -720,8 +737,10 @@ def make_panel(runtime):
                     try:
                         with self.hub.lock:
                             if name=="artifact_save":
-                                self.project.artifacts.save(path,self.folder,self.bridge)
-                                self.notice="Saved and verified: "+path
+                                item=self.project.artifacts.records[path]
+                                targets=self.output_targets([item],{path:a["destination"]} if "destination" in a else {})
+                                row=self.project.artifacts.save(path,self.folder,self.bridge,targets[path])
+                                self.notice="Saved and verified: "+row["destination"]
                             else:
                                 self.project.artifacts.discard(path)
                                 self.notice="Discarded staged output: "+path
@@ -738,11 +757,12 @@ def make_panel(runtime):
                             raw=read_doc(self.bridge,label)
                             if (runtime.digest(raw) if raw is not None else None)!=before:
                                 raise runtime.Fail("Original changed. Review before saving: "+label)
+                    targets=self.output_targets(pending,a.get("destinations",{}))
                     for r in pending:
-                        try:project.artifacts.save(r["path"],self.folder,self.bridge)
+                        try:project.artifacts.save(r["path"],self.folder,self.bridge,targets[r["path"]])
                         except Exception as ex:
                             raise runtime.Fail("Save incomplete. Draft retained. "+r["path"]+": "+str(ex)[:120]) from None
-                    saved=[r["path"] for r in project.artifacts.list() if r["saved"]]
+                    saved=[r.get("destination",r["path"]) for r in project.artifacts.list() if r["saved"]]
                     project.runtime_bridge.close()
                     self.reconnect_available=False
                     self.saved_outputs=saved
@@ -996,7 +1016,7 @@ def diagnostics():
               "local_enabled":bool(r.get("local_enabled")),"native_enabled":bool(r.get("native_enabled")),
               "cloud_enabled":bool(r.get("cloud_enabled")),"native_configured":bool(r.get("native_configured")),
               "recoverable_job":bool(r.get("recoverable_native_job")),"reconnect_available":bool(d.get("reconnect_available")),
-              "pending_source_edits":len(d.get("changes",[])),"pending_outputs":sum(not a.get("saved") for a in d.get("artifacts",[])),
+              "pending_source_edits":len(d.get("changes",[])),"pending_outputs":sum(not a.get("saved") and not a.get("duplicate_of") for a in d.get("artifacts",[])),
               "pending_folder_recoveries":len(d.get("folder_recoveries",[])),"notice_present":bool(d.get("notice"))}
         if _context is not None:
             rows["last_service_event"]=str(_context.getSharedPreferences("qpeo_service_health",0).getString("last_event","none"))

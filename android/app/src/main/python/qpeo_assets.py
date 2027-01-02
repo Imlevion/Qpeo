@@ -1,5 +1,5 @@
 """Local-only game asset inventory and snapshot; no raw asset bytes through MCP."""
-import os,re,stat,tempfile,shutil
+import os,re,stat,tempfile,shutil,hashlib
 from pathlib import Path
 import json
 
@@ -96,10 +96,13 @@ class AssetResolver:
         temp=tempfile.TemporaryDirectory(prefix="qpeo-viewport-assets-",dir=self.cache)
         try:
             total=0
+            temp.originals={}
             for p in paths:
                 dest=Path(temp.name)/p;dest.parent.mkdir(parents=True,exist_ok=True)
+                original=p
                 if self.vault and p in self.vault.records:
-                    source,_=self.vault.get(p)
+                    source,row=self.vault.get(p)
+                    original=row.get("duplicate_of") or (row.get("destination",p) if row["saved"] else None)
                     shutil.copyfile(source,dest)
                 elif self.bridge is not None:
                     self.bridge.copyAsset(p,str(dest),min(file_limit,total_limit-total))
@@ -120,6 +123,11 @@ class AssetResolver:
                 actual=dest.stat().st_size
                 if not 0<actual<=file_limit or total+actual>total_limit:raise ValueError("Asset exceeds budget.")
                 if actual!=allowed[p]:raise ValueError(f"Asset size changed during copy: {p}")
+                # Track only inputs actually selected for this job. Keep a staged
+                # alias usable by subsequent jobs without exporting it as new work.
+                if original:
+                    with dest.open("rb") as stream:
+                        temp.originals.setdefault(hashlib.file_digest(stream,"sha256").hexdigest(),original)
                 total+=actual
             return temp,paths
         except Exception:
