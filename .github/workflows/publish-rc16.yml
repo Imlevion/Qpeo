@@ -35,7 +35,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.29.0-rc16 --prerelease --target ee9771b61c445e7ac8a9ec74167e70f70f170dfb --title "Qpeo 0.29.0 RC16" --notes "Save work, finish running jobs, then update both APKs in place. Keep your Debian installation and restart Runtime. RC16 returns compact mobile results, waits for short jobs and reduces repeated polling. Use runtime_poll with offset=0 for logs. Runtime HTTP errors and Blender script failures are easier to identify." Qpeo*.apk SHA256SUMS
+          api="repos/$GITHUB_REPOSITORY/releases/507411491"
+          gh api "$api" > state.json
+          jq '{tag_name,draft,target_commitish,assets:[.assets[]|{name,size,state}]}' state.json
+          jq -e '.tag_name=="v0.29.0-rc16" and .target_commitish=="ee9771b61c445e7ac8a9ec74167e70f70f170dfb"' state.json
+          for f in Qpeo*.apk SHA256SUMS; do
+            digest="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+            jq -e --arg f "$f" --arg d "$digest" '.assets[]|select(.name==$f and .digest==$d and .state=="uploaded")' state.json >/dev/null
+          done
+          if jq -e '.draft' state.json; then
+            for attempt in 1 2 3; do
+              gh api -X PATCH "$api" -F draft=false -F prerelease=true --jq .html_url && break
+              sleep 10
+              gh api "$api" --jq .draft | grep -qx false && break
+            done
+          fi
       - name: Compare anonymous downloads byte for byte
         run: |
           for file in Qpeo*.apk SHA256SUMS; do
