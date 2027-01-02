@@ -64,7 +64,8 @@ jobs:
           python devtools/check.py
           python devtools/test_android_adapter.py
           python devtools/test_connection_hub.py
-          python devtools/test_account_relay.py
+          # The required studio-browser job already ran the full Chromium suite.
+          PYTHONPATH=devtools python -c "import test_account_relay"
           python devtools/test_external_runtime.py
           python devtools/test_local_runtime.py
           python devtools/test_live_viewport.py
@@ -125,7 +126,7 @@ jobs:
           cp candidate-sources/virgl/*.txt "$assets/licenses/"
       - name: Assemble both unsigned packages after gate
         working-directory: android
-        run: gradle --no-daemon :app:assembleRelease :runtime-host:assembleRelease
+        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" :app:assembleRelease :runtime-host:assembleRelease
       - name: Verify packaged runtime and prepare for private same-key signing
         run: |
           app=android/app/build/outputs/apk/release/app-release-unsigned.apk
