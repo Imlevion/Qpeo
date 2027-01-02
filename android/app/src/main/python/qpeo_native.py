@@ -1,13 +1,33 @@
 """Loopback-only authenticated transport to an explicitly trusted local companion."""
-import base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time,shutil,stat
+import os,base64,hashlib,hmac,http.client,json,re,secrets,tempfile,threading,time,shutil,stat
 from pathlib import Path
 from qpeo_artifacts import valid_name
+from qpeo_assets import AssetSnapshotError,valid_asset,NATIVE_ASSET
 
 PORT=38741
 CHUNK=49152
 def valid_pairing(key):
     if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",key):raise ValueError("Invalid companion pairing key.")
     return key
+
+def open_asset(cache,asset_root,name):
+    # Android can expose the same trusted cache through different paths.
+    # Resolve only the cache, then walk the snapshot without following links.
+    if not valid_asset(name):raise AssetSnapshotError("Invalid project asset name.")
+    root=Path(asset_root)
+    base=Path(cache or tempfile.gettempdir()).resolve()
+    if not root.name.startswith("qpeo-viewport-assets-") or root.parent.resolve()!=base:
+        raise AssetSnapshotError("Unexpected asset cache location.")
+    flags=os.O_RDONLY|os.O_NOFOLLOW
+    directory=os.open(base,flags|os.O_DIRECTORY)
+    try:
+        for part in (root.name,*name.split("/")[:-1]):
+            child=os.open(part,flags|os.O_DIRECTORY,dir_fd=directory)
+            os.close(directory)
+            directory=child
+        fd=os.open(name.split("/")[-1],flags|os.O_NONBLOCK,dir_fd=directory)
+    finally:os.close(directory)
+    return os.fdopen(fd,"rb")
 
 class NativeBridge:
     def __init__(self,config,cache=None):
@@ -48,16 +68,22 @@ class NativeBridge:
                     if r.get("offset")!=offset+len(chunk):raise ValueError("Input transfer failed.")
             for f in files:put(f["path"],base64.b64decode(f["data"],validate=True),f["sha256"])
             for name in assets:
-                p=Path(asset_root)/name
-                if p.resolve()!=p or not p.is_file() or not 0<p.stat().st_size<=128*1024*1024:raise ValueError("Invalid asset snapshot.")
-                size=p.stat().st_size
-                with p.open("rb") as f:sha=hashlib.file_digest(f,"sha256").hexdigest()
-                with p.open("rb") as f:
-                    for offset in range(0,size,CHUNK):
-                        chunk=f.read(min(CHUNK,size-offset))
-                        if len(chunk)!=min(CHUNK,size-offset):raise ValueError("Asset snapshot changed.")
-                        r=self.send("put",**scope,path=name,size=size,sha256=sha,offset=offset,data=base64.b64encode(chunk).decode())
-                        if r.get("offset")!=offset+len(chunk):raise ValueError("Input transfer failed.")
+                try:
+                    with open_asset(self.cache,asset_root,name) as f:
+                        st=os.fstat(f.fileno())
+                        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1:
+                            raise AssetSnapshotError(f"Linked or non-regular asset: {name}")
+                        size=st.st_size
+                        if not 0<size<=NATIVE_ASSET:raise AssetSnapshotError(f"Empty or oversized asset ({size} bytes): {name}")
+                        sha=hashlib.file_digest(f,"sha256").hexdigest()
+                        f.seek(0)
+                        for offset in range(0,size,CHUNK):
+                            chunk=f.read(min(CHUNK,size-offset))
+                            if len(chunk)!=min(CHUNK,size-offset):raise AssetSnapshotError(f"Asset changed: {name}")
+                            r=self.send("put",**scope,path=name,size=size,sha256=sha,offset=offset,data=base64.b64encode(chunk).decode())
+                            if r.get("offset")!=offset+len(chunk):raise ValueError("Input transfer failed.")
+                except FileNotFoundError:raise AssetSnapshotError(f"Asset cache file missing: {name}") from None
+                except OSError as exc:raise AssetSnapshotError(f"Cannot open cached asset (errno {exc.errno}): {name}") from None
         except BaseException:
             try:self.send("release",**scope)
             except Exception:pass

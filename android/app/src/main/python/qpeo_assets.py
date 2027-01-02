@@ -15,9 +15,16 @@ def safe_part(x):return bool(x and x.isprintable() and not x.startswith(".") and
 def valid_asset(p):
     return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and Path(p).suffix.lower() in ASSET_EXTS
 
+class AssetSnapshotError(ValueError):
+    """Local staging failed before any user command started."""
+    def report(self):
+        return dict(status="error",error_code="asset_snapshot",phase="asset_import",
+            command_started=False,error=str(self)[:180],
+            next="Check viewport_assets and project access. No MCP reconnect needed.")
+
 class AssetResolver:
     def __init__(self,root,bridge=None,cache=None,vault=None):
-        self.root=Path(root).resolve();self.bridge=bridge;self.cache=cache;self.vault=vault
+        self.root=Path(root).resolve();self.bridge=bridge;self.cache=Path(cache or tempfile.gettempdir()).resolve();self.vault=vault
     def _inventory(self,limit=MAX_ASSET):
         rows=[];count=0;truncated=False
         stack=[("",0)]
@@ -55,12 +62,17 @@ class AssetResolver:
                 if r["bytes"]<=limit:rows[r["path"]]={"path":r["path"],"bytes":r["bytes"],"staged":not r["saved"],"sha256":r["sha256"]}
         return {"assets":sorted(rows.values(),key=lambda r:r["path"]),"limited":info["limited"]}
     def snapshot(self,paths,native=False):
+        try:return self._snapshot(paths,native)
+        except ValueError as exc:raise AssetSnapshotError(str(exc)) from None
+        except Exception:raise AssetSnapshotError("Cannot copy project assets. Check folder access and free storage.") from None
+    def _snapshot(self,paths,native=False):
         file_limit=NATIVE_ASSET if native else MAX_ASSET
         total_limit=NATIVE_TOTAL if native else MAX_TOTAL
         if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
         if not paths:return None,[]
         allowed={r["path"]:r["bytes"] for r in self.inventory(native)["assets"]}
-        if any(p not in allowed for p in paths):raise ValueError("Asset not in local inventory.")
+        for p in paths:
+            if p not in allowed:raise ValueError(f"Asset absent from inventory (limit {file_limit//1048576} MiB/file): {p}")
         size=sum(allowed[p] for p in paths)
         if size>total_limit:raise ValueError("Local asset budget exceeded.")
         if shutil.disk_usage(self.cache or tempfile.gettempdir()).free<size+64*1024*1024:raise ValueError("Insufficient disk for asset snapshot.")
@@ -90,6 +102,7 @@ class AssetResolver:
                             out.write(block)
                 actual=dest.stat().st_size
                 if not 0<actual<=file_limit or total+actual>total_limit:raise ValueError("Asset exceeds budget.")
+                if actual!=allowed[p]:raise ValueError(f"Asset size changed during copy: {p}")
                 total+=actual
             return temp,paths
         except Exception:

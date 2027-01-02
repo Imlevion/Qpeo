@@ -1,5 +1,5 @@
 """Local native acceptance test, actual Cycles, live JPEG and FFmpeg. No model."""
-import importlib.util, json, sys, subprocess, tempfile, time, hashlib, wave
+import shlex, importlib.util, json, sys, subprocess, tempfile, time, hashlib, wave
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"android/app/src/main/python"))
@@ -31,13 +31,14 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
     project=q.RemoteProject(q.Engine(src,root/"original",False),["scene.py"],stage,True)
     project.compact_mobile=True
     vault=ArtifactVault(stage/"vault",root)
-    assets=AssetResolver(src,cache=root,vault=vault)
+    alias=root/"android-cache";alias.symlink_to(root,target_is_directory=True)
+    assets=AssetResolver(src,cache=alias,vault=vault)
     runner=subprocess.Popen([sys.executable,str(ROOT/"runtime/companion.py"),"--stop-on-stdin","--root",str(root/"runner")],
                             stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     try:
         key=runner.stdout.readline().strip().split(": ")[1]
         assert "127.0.0.1" in runner.stdout.readline()
-        native=NativeBridge(lambda:key,root)
+        native=NativeBridge(lambda:key,alias)
         def denied(_):raise AssertionError("Unexpected adapter")
         local=LocalRuntime(project,denied,lambda:True,q.remote_secret_guard,None,assets,vault,native,stage/"jobs.json")
         bridge=project.runtime_bridge=RuntimeManager(local,ExternalRuntime(project,denied,lambda:False,q.remote_secret_guard))
@@ -52,6 +53,20 @@ shutil.copyfile(s.render.filepath,os.environ['QPEO_OUTPUT_DIR']+'/sample.png')
                 r=op("runtime_poll",job=j,wait_ms=8000)
                 if r["status"]!="pending":return r
             raise AssertionError("Stalled pipeline")
+        # An Android cache alias must not be confused with a linked project file.
+        blocked=op("viewport_open",engine="native",script="exit 77",assets=["environment.glb"])
+        assert blocked["error_code"]=="asset_snapshot" and blocked["command_started"] is False,blocked
+        missing=wait(start("exit 77",assets=["environment.glb"]))
+        assert missing["error_code"]=="asset_snapshot" and missing["command_started"] is False,missing
+        subprocess.run(["blender","-b","-t","2","--factory-startup","--python-exit-code","1",
+            "--python-expr","import bpy; bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=5); bpy.ops.export_scene.gltf(filepath='environment.glb',export_format='GLB')"],cwd=src,check=True)
+        glb=(src/"environment.glb").read_bytes()
+        assert glb[:4]==b"glTF" and len(glb)>49152
+        check="import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath='environment.glb'); assert any(o.type=='MESH' and len(o.data.vertices)>1000 for o in bpy.context.scene.objects); print('GLB_OK')"
+        command=f"echo '{hashlib.sha256(glb).hexdigest()}  environment.glb' | sha256sum -c - && blender -b -t 2 --factory-startup --python-exit-code 1 --python-expr {shlex.quote(check)}"
+        imported=wait(start(command,assets=["environment.glb"],seconds=120))
+        assert imported["exit_code"]==0 and "GLB_OK" in imported["output"],imported
+        print("Missing asset handled as a job error, then original GLB verified and imported in Blender PASS")
         # Monitor a real native task across a loopback listener and backend restart.
         from qpeo_hub import Hub, ROUTES
         import http.client

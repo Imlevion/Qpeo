@@ -1,4 +1,5 @@
 """On-demand, persistent viewport contract. Transport adapters are not provider MCP servers."""
+from qpeo_assets import AssetSnapshotError
 import base64,hashlib,json,math,re,secrets,time
 
 OPERATIONS=("viewport_status","viewport_assets","viewport_open","viewport_observe","viewport_watch","viewport_input","viewport_export","viewport_export_poll","viewport_close")
@@ -17,6 +18,7 @@ class Viewport:
     def _call(self,op,**args):
         if not self.request:raise ValueError("Viewport adapter unavailable on this device.")
         try:r=self.request({"op":op,"workspace":self.runtime.workspace,**args})
+        except AssetSnapshotError:raise
         except ValueError as exc:
             if self.engine=="native":raise ValueError(str(exc)[:180]) from None
             raise ValueError("Android viewport adapter failed.") from None
@@ -60,6 +62,10 @@ class Viewport:
                 extra={"asset_root":self.asset_temp.name,"assets":paths} if self.asset_temp else {}
                 if engine=="native":extra.update(script=script,seconds=seconds)
                 result=self._call("open",entry=entry,files=files,revision=rev,width=w,height=h,**extra)
+            except AssetSnapshotError as exc:
+                self.close()
+                if engine=="native":return text(exc.report())
+                raise ValueError(str(exc)) from None
             except Exception as exc:
                 self.close();raise ValueError("Viewport could not open: "+str(exc)[:120]) from None
             self.revision=rev;self.entry=entry;self.open_args=dict(args)

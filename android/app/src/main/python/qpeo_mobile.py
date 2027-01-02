@@ -191,7 +191,8 @@ def auto_preview(project,shared):
             meta=json.loads(outcome["content"][0]["text"])
             meta.update(renderer="blender",scene_path=target["path"],requested_frame=target["frame"])
             if len(outcome["content"])<2:
-                meta.update(visual_verified=False,next="runtime_poll" if meta.get("status")=="pending" else "Check logs and render current source with blender_preview.")
+                meta["visual_verified"]=False
+                meta.setdefault("next","runtime_poll" if meta.get("status")=="pending" else "Check logs and render current source with blender_preview.")
             return {**outcome,"content":[text(meta)["content"][0],*outcome["content"][1:]]}
         viewport=local.viewport
         if bridge.active is local and local.enabled and viewport.revision is not None:

@@ -6,6 +6,7 @@ from qpeo_drafts import atomic_json
 from qpeo_external import ExternalRuntime,valid_render_path,MAX_JOBS,MAX_SCRIPT
 from qpeo_viewport import Viewport
 from qpeo_artifacts import valid_name
+from qpeo_assets import AssetSnapshotError
 
 class LocalRuntime(ExternalRuntime):
     def __init__(self,project,request,configured,secret_guard,viewport_request=None,assets=None,vault=None,native=None,journal=None):
@@ -415,6 +416,8 @@ class LocalRuntime(ExternalRuntime):
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
                     self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
+        except AssetSnapshotError as exc:
+            result=self._text(dict(exc.report(),job=jid,completed_at=time.time()),False)
         except Exception as exc:
             failed=str(exc).startswith("Dependency failed")
             result=self._text({"job":jid,"status":"skipped" if failed else "error","completed_at":time.time(),"error":str(exc)[:180],**job.get("metrics",{})},not failed)

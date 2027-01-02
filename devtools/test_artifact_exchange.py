@@ -64,3 +64,21 @@ with tempfile.TemporaryDirectory() as tmp:
     bridge.close();assert len(vault.list())==3 and len(vault.pending())==2
     vault.discard("artifacts/next.json");assert len(vault.pending())==1
 print("Universal artifact exchange, cross-adapter input, checksum and create-only save: PASS")
+
+# A trusted cache alias is permitted. A link below that cache is not.
+from qpeo_native import open_asset
+with tempfile.TemporaryDirectory() as folder:
+    cache=Path(folder)/"cache";cache.mkdir()
+    alias=Path(folder)/"alias";alias.symlink_to(cache,target_is_directory=True)
+    root=cache/"qpeo-viewport-assets-test";root.mkdir()
+    (root/"x.glb").write_bytes(b"glTF")
+    with open_asset(alias,alias/root.name,"x.glb") as f:assert f.read()==b"glTF"
+    (root/"link.glb").symlink_to(root/"x.glb")
+    (root/"sub").symlink_to(root,target_is_directory=True)
+    (cache/"qpeo-viewport-assets-link").symlink_to(root,target_is_directory=True)
+    for base,name in [(root,"link.glb"),(root,"sub/x.glb"),(root,"../x.glb"),
+                      (cache/"qpeo-viewport-assets-link","x.glb"),(root,"/x.glb")]:
+        try:open_asset(cache,base,name).close()
+        except (ValueError,OSError):continue
+        raise AssertionError(name)
+    print("Cache alias allowed, linked snapshots and traversal rejected PASS")
