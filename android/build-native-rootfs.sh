@@ -9,7 +9,7 @@ debootstrap --arch=arm64 --variant=minbase bookworm "$work/rootfs" https://deb.d
 root="$work/rootfs"
 printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"; chmod 755 "$root/usr/sbin/policy-rc.d"
 chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
-chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends \
     python3 python3-venv python3-numpy procps python3-pil bash ca-certificates xvfb xauth xdotool ffmpeg libgl1-mesa-dri libgl1 mesa-utils python3-tk
 chroot "$root" apt-get clean
 # Preserve guest directories and links, never device nodes or host mount contents.

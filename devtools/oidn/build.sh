@@ -8,7 +8,7 @@ tar -xzf inputs/ispc*.tar.gz -C /tmp/ispc --strip-components=1
 tar -xzf inputs/oidn*.tar.gz -C /tmp/oidn --strip-components=1
 export PATH=/tmp/ispc/bin:$PATH
 ispc --version
-cmake -S /tmp/oidn -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/qpeo/oidn -DOIDN_INSTALL_DEPENDENCIES=OFF -DOIDN_DEVICE_CPU=ON -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_HIP=OFF -DOIDN_FILTER_RTLIGHTMAP=ON
+cmake -S /tmp/oidn -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/qpeo/oidn -DOIDN_DEVICE_CPU=ON -DOIDN_FILTER_RT=ON -DOIDN_FILTER_RTLIGHTMAP=ON -DOIDN_APPS=ON
 cmake --build /tmp/b -j 3
 cmake --install /tmp/b
 cd /opt/qpeo/oidn
@@ -52,5 +52,11 @@ find . -type f -exec sha256sum {} + > /tmp/installed.sha256
 cp -L /usr/lib/aarch64-linux-gnu/libtbb.so.12 /tmp/pack/oidn/lib/
 cp /usr/share/doc/libtbb12/copyright /tmp/pack/oidn/licenses/oneTBB.txt
 cp -r share/doc/OpenImageDenoise/. /tmp/pack/oidn/licenses/
+# Retain the exact upstream distribution, including backends without
+# compatible drivers/toolchains on this host. Never load source as a plugin.
+mkdir -p /tmp/pack/oidn/source
+cp /work/inputs/oidn-2.4.1.src.tar.gz /tmp/pack/oidn/source/
+(cd /tmp/pack/oidn && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../files.sha256)
+mv /tmp/pack/files.sha256 /tmp/pack/oidn/files.sha256
 tar czf /work/oidn-arm64.tar.gz -C /tmp/pack oidn
 sha256sum /work/oidn-arm64.tar.gz

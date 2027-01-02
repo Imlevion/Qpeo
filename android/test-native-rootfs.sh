@@ -37,6 +37,7 @@ cp "$repo/devtools/test_pulse.py" "$work/rootfs/opt/qpeo/"
 "$work/run.sh" /usr/bin/python3 -c 'import numpy as n; assert int(n.array([1,2,3]).sum())==6; print("Native NumPy shared-library execution: PASS")'
 "$work/run.sh" /usr/bin/blender --version
 if [[ -x "$work/rootfs/opt/qpeo/oidn/bin/oidnDenoise" ]]; then
+    (cd "$work/rootfs/opt/qpeo/oidn" && sha256sum -c --quiet files.sha256)
     export QPEO_EXPECT_OIDN=1
     "$work/run.sh" /opt/qpeo/oidn/bin/oidnDenoise --list_devices
     cp "$repo/devtools/oidn/scene.py" "$work/rootfs/opt/qpeo/check.py"

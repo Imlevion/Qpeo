@@ -82,3 +82,19 @@ with tempfile.TemporaryDirectory() as folder:
         except (ValueError,OSError):continue
         raise AssertionError(name)
     print("Cache alias allowed, linked snapshots and traversal rejected PASS")
+
+with tempfile.TemporaryDirectory() as folder:
+    root=Path(folder);(root/"assets").mkdir()
+    for i in range(130):(root/f"entry{i}.png").write_bytes(b"data")
+    for path in ("assets/sidecar.custom","assets/no_extension","assets/private.key","assets/.env"):
+        (root/path).write_bytes(b"example")
+    resolver=AssetResolver(root)
+    assert resolver.inventory(native=True)["limited"]
+    temp,paths=resolver.snapshot(["assets/sidecar.custom","assets/no_extension"],native=True)
+    with temp:
+        for path in paths:assert (Path(temp.name)/path).read_bytes()==b"example"
+    for path in ("assets/private.key","assets/.env"):
+        try:resolver.snapshot([path],native=True)
+        except ValueError:continue
+        raise AssertionError(path)
+    print("Native custom sidecars beyond first inventory page PASS")

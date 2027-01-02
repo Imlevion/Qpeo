@@ -29,7 +29,7 @@ def native_data_path(p):
         for part in p.split("/"))
 
 def valid_asset(p,native=False):
-    return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and (Path(p).suffix.lower() in ASSET_EXTS or (native and native_data_path(p) and (p.startswith("artifacts/") or Path(p).suffix.lower() in NATIVE_FORMATS)))
+    return isinstance(p,str) and len(p)<=240 and all(safe_part(a) for a in p.split("/")) and (Path(p).suffix.lower() in ASSET_EXTS or (native and native_data_path(p) and (p.startswith(("assets/","artifacts/")) or Path(p).suffix.lower() in NATIVE_FORMATS)))
 
 class AssetSnapshotError(ValueError):
     """Local staging failed before any user command started."""
@@ -41,7 +41,7 @@ class AssetSnapshotError(ValueError):
 class AssetResolver:
     def __init__(self,root,bridge=None,cache=None,vault=None):
         self.root=Path(root).resolve();self.bridge=bridge;self.cache=Path(cache or tempfile.gettempdir()).resolve();self.vault=vault
-    def _inventory(self,limit=MAX_ASSET,native=False):
+    def _inventory(self,limit=MAX_ASSET,native=False,requested=None):
         rows=[];count=0;truncated=False
         stack=[("",0)]
         while stack:
@@ -67,11 +67,12 @@ class AssetResolver:
                 if len(p)>240:continue
                 if item["dir"]:stack.append((p,depth+1));continue
                 size=item["size"]
-                if valid_asset(p,native) and ((native and Path(p).suffix.lower()==".gltf") or p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
+                if requested is not None and p not in requested:continue
+                if valid_asset(p,native) and ((native and (p.startswith("assets/") or Path(p).suffix.lower()==".gltf")) or p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
         return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
-    def inventory(self,native=False):
+    def inventory(self,native=False,requested=None):
         limit=NATIVE_ASSET if native else MAX_ASSET
-        info=self._inventory(limit,native)
+        info=self._inventory(limit,native,requested)
         rows={r["path"]:r for r in info["assets"]}
         if self.vault:
             for r in self.vault.list():
@@ -86,7 +87,7 @@ class AssetResolver:
         total_limit=NATIVE_TOTAL if native else MAX_TOTAL
         if not isinstance(paths,list) or len(paths)>MAX_COUNT or any(not valid_asset(p,native) for p in paths) or len(set(paths))!=len(paths):raise ValueError("Choose eligible local project asset paths.")
         if not paths:return None,[]
-        allowed={r["path"]:r["bytes"] for r in self.inventory(native)["assets"]}
+        allowed={r["path"]:r["bytes"] for r in self.inventory(native,set(paths) if native else None)["assets"]}
         for p in paths:
             if p not in allowed:raise ValueError(f"Asset absent from inventory (limit {file_limit//1048576} MiB/file): {p}")
         size=sum(allowed[p] for p in paths)

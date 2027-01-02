@@ -19,7 +19,7 @@ The companion writes stdout and stderr directly to its log, requests line buffer
 
 ## ARM64 and rendering
 
-Prefer Debian binary packages. On existing installations, install only missing dependencies, for example `apt-get update && apt-get install -y --no-install-recommends python3-numpy procps`, and use /usr/bin/python3 for system packages. The rootfs builder includes them for future images. The pinned distributed archive is unchanged. For a WASM-generated WAV, declare sfx.wav as an output, then use artifacts/sfx.wav in a dependent native job.
+Prefer Debian binary packages. On existing installations, install only missing dependencies, for example `apt-get update && apt-get install -y --install-recommends python3-numpy procps`, and use /usr/bin/python3 for system packages. The rootfs builder includes them for future images. The pinned distributed archive is unchanged. For a WASM-generated WAV, declare sfx.wav as an output, then use artifacts/sfx.wav in a dependent native job.
 
 The [ARM64 Debian test](https://github.com/Imlevion/Qpeo/actions/runs/53127073524/job/164515371841) reported Blender 3.4.1 without Cycles OIDN. Recheck the installed build on each device. Prefer native OIDN when supported. If unavailable, test indirect clamping and area or point lighting, Despeckle before restrained Glare, then compare temporal hqdn3d or nlmeans against the original for motion trails. The candidate workflow stages a tested ARM64 OIDN CPU command for builds missing embedded OIDN. No implicit scene changes. See [the native effects library](native-effects.md) for rendering and feature checks.
 

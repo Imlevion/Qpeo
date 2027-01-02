@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc14 — native asset compatibility
+
+- Update both apps in place (Qpeo 29013 and Runtime 9). Preserve the installed Debian workspace.
+- Resolve cache aliases before native import and distinguish staging errors from lost connections. Support the Debian Blender 3.4 glTF importer with newer NumPy.
+- Preserve custom file types under assets/ and artifacts/ for native jobs. Accept explicitly requested assets beyond the initial inventory page.
+- Bundle the full installed ARM64 OIDN CPU distribution, RTLightmap and upstream source. Verify every packaged file. GPU-specific source is included without promising unavailable drivers.
+
 ## 0.29.0-rc13 — workspace continuity and native output (2027-01-02)
 
 - Update both packages in place (Qpeo 29012, Runtime 8). Keep the existing Linux installation.

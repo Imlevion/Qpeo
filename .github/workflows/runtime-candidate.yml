@@ -1,21 +1,21 @@
 name: Gated runtime candidate signing input
 on:
   push:
-    branches: [runtime-candidate, release/rc13]
+    branches: [runtime-candidate, release/rc14]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   validation:
-    if: github.ref == 'refs/heads/release/rc13'
+    if: github.ref == 'refs/heads/release/rc14'
     uses: ./.github/workflows/native-platform-test.yml
   gate:
     needs: validation
     if: >-
       always() && !cancelled() &&
       (needs.validation.result == 'success' ||
-       (github.ref != 'refs/heads/release/rc13' && needs.validation.result == 'skipped'))
+       (github.ref != 'refs/heads/release/rc14' && needs.validation.result == 'skipped'))
     runs-on: ubuntu-24.04
     outputs:
       validated_run: ${{ steps.check.outputs.run }}
@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/release/rc13 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/release/rc14 ]]; then
             echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -137,9 +137,13 @@ jobs:
           unzip -l "$app" | grep 'assets/viewport-libs/three/build/three.module.js'
           for lib in libqpeoproot.so libqpeoproot-loader.so libqpeovirgl.so; do unzip -l "$runtime" | grep "lib/arm64-v8a/$lib"; done
           unzip -l "$runtime" | grep 'assets/qpeo-rootfs.sha256'
-          for item in oidn/bin/oidnDenoise qpeo_denoise.py qpeo_sfx.py qpeo_vfx.py sfx/sources.json; do
+          for item in blender_compat/bin/blender blender_compat/startup/qpeo_gltf_compat.py oidn/files.sha256 oidn/bin/oidnBenchmark oidn/bin/oidnTest oidn/bin/oidnDenoise qpeo_denoise.py qpeo_sfx.py qpeo_vfx.py sfx/sources.json; do
             unzip -Z1 "$runtime" | grep -Fx "assets/tools/$item"
           done
+          mkdir -p "$RUNNER_TEMP/package-check"
+          unzip -q "$runtime" 'assets/tools/oidn/*' -d "$RUNNER_TEMP/package-check"
+          cmp android/runtime-host/src/main/assets/tools/oidn/files.sha256 "$RUNNER_TEMP/package-check/assets/tools/oidn/files.sha256"
+          (cd "$RUNNER_TEMP/package-check/assets/tools/oidn" && sha256sum -c --quiet files.sha256)
           test "$(unzip -Z1 "$runtime" | grep -c '^assets/tools/sfx/.*[.]ogg$')" = 8
           "$tools/aapt" dump badging "$app" > signing-input/app-info.txt
           "$tools/aapt" dump badging "$runtime" > signing-input/runtime-info.txt
