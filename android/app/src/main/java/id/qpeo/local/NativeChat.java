@@ -16,7 +16,7 @@ public final class NativeChat extends AccessibilityService {
     static NativeChat live;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private String pkg,tag,draft;
+    private String pkg,tag,draft,origin,approved;
     private boolean busy;
     private int left,window;
     private AlertDialog approval;
@@ -32,7 +32,7 @@ public final class NativeChat extends AccessibilityService {
     public void onDestroy(){clear();if(live==this)live=null;worker.shutdown();super.onDestroy();}
     public void onInterrupt(){clear();}
     private void clear(){
-        tag=null;draft=null;busy=false;
+        tag=null;draft=null;origin=null;approved=null;busy=false;
         ui.removeCallbacks(lease);ui.removeCallbacks(retry);
         if(approval!=null){approval.dismiss();approval=null;}
     }
@@ -54,7 +54,7 @@ public final class NativeChat extends AccessibilityService {
     }
     private String parse(CharSequence text){
         if(text==null||text.length()>16200)return null;
-        String s=text.toString().trim(),prefix="QP"+tag+" ";
+        String s=text.toString().trim(),prefix="QP"+(draft==null?tag:origin)+" ";
         if(!s.startsWith(prefix)||!s.endsWith(" ENDQP"))return null;
         String body=s.substring(prefix.length(),s.length()-6).trim();
         return body.startsWith("{")&&body.endsWith("}")?body:null;
@@ -83,13 +83,16 @@ public final class NativeChat extends AccessibilityService {
             return;
         }
         if(window!=root.getWindowId())return;
+        // A provider may reuse the same window for different conversations.
+        left=1000;
+        if(!approved.equals(find(root,0)))return;
         AccessibilityNodeInfo f=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if(f==null||!f.refresh()||!matches(f.getPackageName())||!f.isVisibleToUser()||
             !f.isEditable()||f.isPassword()||!f.isFocused()||!f.isEnabled()||f.getWindowId()!=window)return;
         if(!f.isShowingHintText()&&f.getText()!=null&&f.getText().length()>0)return;
         Bundle b=new Bundle();
         b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,draft);
-        if(f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b))draft=null;
+        if(f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)){draft=null;approved=null;origin=null;}
     }
     private void review(String raw){
         final String key=tag;
@@ -116,8 +119,8 @@ public final class NativeChat extends AccessibilityService {
             String next=data.getString("tag"),result=data.getString("draft");
             ui.post(()->{
                 if(!key.equals(tag))return;
-                tag=next;draft=result;busy=false;
-                note("Qpeo • Ketuk kolom kosong di chat yang sama. Periksa draf sebelum kirim.");
+                origin=key;approved=raw;tag=next;draft=result;busy=false;
+                note("Qpeo • Pastikan perintah terlihat. Ketuk kolom kosong dan tinjau draf.");
                 ui.postDelayed(retry,350);
             });
         }catch(Exception ex){

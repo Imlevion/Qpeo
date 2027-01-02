@@ -30,31 +30,62 @@ class Chat:
                 "Finish in normal text. " + ("Read only. " if not self.project.write_enabled else "") +
                 (task or "Ask for my task first."))
 
+    def dispatch(self, op):
+        response=self.server.message({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                     "params":{"name":"qpeo","arguments":{"ops":[op],"budget_bytes":1600}}})
+        return response["result"]["content"][0]["text"]
+
+    def wait_local(self, panel, result):
+        try:
+            info=json.loads(result)
+        except ValueError:
+            return result
+        if not isinstance(info,dict) or info.get("status")!="pending":
+            return result
+        job=info.get("job")
+        local=self.project.runtime_bridge.local
+        if not isinstance(job,str):
+            return result
+        # Wait on the local worker signal, without holding the project lock.
+        # No additional model turns while a render is in progress.
+        with local.changed:
+            if job not in local.jobs:
+                return result
+            while local.jobs.get(job,{}).get("status")=="pending":
+                if not self.active(panel):
+                    raise ValueError("Stopped")
+                local.changed.wait(timeout=1)
+        with panel.lock:
+            if not self.active(panel):
+                raise ValueError("Stopped")
+            return self.dispatch({"tool":"runtime_poll","args":{"job":job,"image":False,"wait_ms":0}})
+
     def call(self, panel, tag, raw):
         with panel.lock:
             if not self.active(panel) or self.busy or tag != self.tag:
                 raise ValueError("Inactive or duplicate")
             self.busy = True
             self.tag = secrets.token_hex(6)
-            try:
-                op = json.loads(raw)
-                if (not isinstance(op,dict) or set(op)!={"tool","args"} or op["tool"] not in TOOLS
-                        or not isinstance(op["args"],dict) or len(raw)>16000):
+        try:
+            op=json.loads(raw)
+            if (not isinstance(op,dict) or set(op)!={"tool","args"} or op["tool"] not in TOOLS
+                    or not isinstance(op["args"],dict) or len(raw)>16000):
+                raise ValueError()
+            if op["tool"] in ("runtime_run","runtime_poll"):
+                op["args"]["wait_ms"]=0
+            with panel.lock:
+                if not self.active(panel) or self.project.runtime_bridge.cloud.enabled:
                     raise ValueError()
-                if self.project.runtime_bridge.cloud.enabled:
-                    raise ValueError()
-                if op["tool"]=="runtime_poll":
-                    op["args"]["wait_ms"]=0
-                packet={"ops":[op],"budget_bytes":1600}
-                response=self.server.message({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                           "params":{"name":"qpeo","arguments":packet}})
-                result=response["result"]["content"][0]["text"]
-                if len(result)>1800:
-                    result=result[:1750]+" … truncated"
-            except Exception:
-                result="Invalid or failed operation. Check state before retrying."
-            finally:
+                result=self.dispatch(op)
+            if op["tool"] in ("runtime_run","runtime_poll"):
+                result=self.wait_local(panel,result)
+            if len(result)>1800:
+                result=result[:1750]+" … truncated"
+        except Exception:
+            result="Invalid or failed operation. Check state before retrying."
+        finally:
+            with panel.lock:
                 self.busy=False
-            if not self.active(panel):
-                raise ValueError("Stopped")
-            return json.dumps({"tag":self.tag,"draft":"Next QP"+self.tag+" | result: "+result},ensure_ascii=False)
+                if not self.active(panel):
+                    raise ValueError("Stopped")
+        return json.dumps({"tag":self.tag,"draft":"Next QP"+self.tag+" | result: "+result},ensure_ascii=False)

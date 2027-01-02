@@ -1002,6 +1002,7 @@ def project_handoff(draft_task=None):
         if not w.get("access") and not (draft_task is not None and d["phase"]=="prepared" and w):raise RuntimeError("Activate a project first")
         if d.get("native_chat") and w.get("access"):
             chat=_panel.chat
+            if chat.busy:raise RuntimeError("Job running")
             return json.dumps({"provider":chat.provider,"tag":chat.tag,"prompt":chat.prompt(_panel.task)})
         name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
         prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Start with Qpeo tree {} for workspace ID + assets. Work silently. Only final paths or blocker, no code/logs."

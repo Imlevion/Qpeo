@@ -42,9 +42,7 @@ with tempfile.TemporaryDirectory() as d:
     call("discard")
     (folder/"index.html").write_text("<h1>saved</h1>")
     call("prepare", mode="existing", path=str(folder))
-    import hashlib
     panel=app._panel
-    if not panel.project:call("prepare",mode="existing",path=str(folder))
     panel.hub.start=lambda: (_ for _ in ()).throw(AssertionError("relay started"))
     d=call("native_chat",task="test",confirm=True,workspace=panel.project.workspace_id)
     assert d["native_chat"] and d["workspace"]["access"]
@@ -68,6 +66,32 @@ with tempfile.TemporaryDirectory() as d:
     out=run("write",path="sample.txt",text="a\nb")
     assert not (folder/"sample.txt").exists(),out
     assert "sample.txt" in run("tree"),out
+    import threading
+    chat=panel.chat
+    local=panel.project.runtime_bridge.local
+    hits=[]
+    started=threading.Event()
+    def fake_worker(op):
+        hits.append(op["tool"])
+        if op["tool"]=="runtime_run":
+            local.jobs["fixture"]={"status":"pending"}
+            started.set()
+            return '{"job":"fixture","status":"pending"}'
+        return '{"status":"done"}'
+    chat.dispatch=fake_worker
+    replies=[]
+    t=threading.Thread(target=lambda:replies.append(run("runtime_run",script="test")))
+    t.start()
+    assert started.wait(2)
+    assert panel.lock.acquire(timeout=1)
+    panel.lock.release()
+    with local.changed:
+        local.jobs["fixture"]["status"]="done"
+        local.changed.notify_all()
+    t.join(3)
+    assert len(replies)==1 and "done" in replies[0]
+    assert hits==["runtime_run","runtime_poll"]
+    del local.jobs["fixture"]
     call("stop")
     panel.thread.join(3)
     assert panel.phase=="review" and not app.chat_live(tag)

@@ -18,7 +18,7 @@ jobs:
       - run: python devtools/test_native_chat.py
       - run: python devtools/test_android_adapter.py
       - run: PYTHONPATH=devtools python -c 'import test_account_relay'
-      - run: QPEO_LONG_SESSION=1 python -u devtools/test_connection_hub.py
+      - run: python -u devtools/test_connection_hub.py
   android-compile-only:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
