@@ -937,7 +937,7 @@ def project_handoff(draft_task=None):
         d=_panel.status();w=d.get("workspace",{})
         if not w.get("access") and not (draft_task is not None and d["phase"]=="prepared" and w):raise RuntimeError("Activate a project first")
         name=d["folder"] if str(_panel.folder) in _links else _panel.folder.name
-        prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Use the connector; verify this workspace."
+        prompt="Qpeo "+json.dumps(name,ensure_ascii=False)+" ["+w["id"]+"]. Start with Qpeo tree {} for workspace ID + assets. Work silently. Only final paths or blocker, no code/logs."
         if w["readonly"]:prompt+=" Read only."
         if getattr(_panel,"previous_provider",None):
             from qpeo_hub import PROVIDERS

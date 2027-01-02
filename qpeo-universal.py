@@ -1547,10 +1547,9 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('Batch 1-4 source ops, runtime_run last. Others solo. '
-                      'Native/GPU or Three.js/WebGL2. '
-                      'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on imports artifacts/ into native; wait_ms<=3000. Reuse assets. New outputs: project paths. '
-                      'runtime_poll job wait_ms=8000 max/default. offset logs. blender_preview angles:true.')
+                desc=('Start tree {} for files+assets. Batch tree/search/viewport_assets/runtime_artifacts. '
+                      'Source ops then runtime_run last; others solo. Native 0 or 10-86400s, WASM/JS 10-300. '
+                      'Pass assets by path. runtime_poll job waits 8s; offset=0 logs. No narration, code or logs in chat.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
                 props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
                 props['frame']={'type':'integer'};props['angles']={'type':'boolean'}
@@ -1579,6 +1578,8 @@ class RemoteTrialServer(Server):
                     ops=packet.get('ops')
                     if not isinstance(ops,list) or not 1<=len(ops)<=4 or any(not isinstance(o,dict) or set(o)!={'tool','args'} or not isinstance(o['args'],dict) or not isinstance(o['tool'],str) for o in ops):fail('Invalid operations')
                     name,args=ops[-1]['tool'],ops[-1]['args']
+                    discovery=mobile.discover(self.trial,packet)
+                    if discovery is not None:return respond(discovery)
                     if name=="env_snapshot" and len(ops)==1:
                         bridge=self.trial.runtime_bridge
                         if not bridge.local.native_enabled:return respond(self.trial.owner_action("native_runtime"))

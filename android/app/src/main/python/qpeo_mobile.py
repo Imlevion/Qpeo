@@ -36,7 +36,10 @@ def guard(project,packet,invoke):
                     meta["script_error"]=True
                     errors=[line.strip() for line in output.splitlines() if re.match(r"^[A-Za-z]+Error:",line)]
                     if errors:meta["output"]=errors[-1][:300]
-                if len(meta.get("output",""))>480:
+                if meta.get("status")=="done" and meta.get("exit_code")==0 and not meta.get("script_error") and not result.get("isError") and len(output)>240:
+                    meta["output"]=output[-180:]
+                    meta["summary"]="tail; offset=0 for log"
+                elif len(meta.get("output",""))>480:
                     meta["output"]=output[:140]+" … "+output[-300:]
                     meta["summary"]="offset=0 for log"
         result=dict(result,content=[dict(b) for b in result["content"]])
@@ -74,6 +77,126 @@ def source(r):
         if row.get('tool')=='edit':
             for k in ('before_sha256','saved_vs_full_write_bytes','changed'):row['result'].pop(k,None)
     return r
+
+def discover(project,packet):
+    """Combine only metadata reads. Never run a command or retry a mutation."""
+    ops=packet["ops"]
+    kinds={op["tool"] for op in ops}
+    if not kinds <= {"tree","search","runtime_artifacts","viewport_assets"}:return None
+    bridge=project.runtime_bridge
+    local=bridge.local
+    if not getattr(local,"assets",None) or kinds=={"runtime_artifacts"}:return None
+    budget=packet.get("budget_bytes",2400)
+    if type(budget)!=int or not 1200<=budget<=6000:raise ValueError("Invalid discovery budget")
+    for op in ops:
+        if op["tool"] in ("runtime_artifacts","viewport_assets") and op["args"]:
+            raise ValueError("Inventory takes no arguments")
+    required=bridge.owner_requirement("viewport_assets",{})
+    if required:
+        if kinds & {"runtime_artifacts","viewport_assets"}:return project.owner_action(required)
+        result=source(project.run(packet))
+        result["assets_require"]=required
+        return text(result,bool(result.get("reason") or result.get("error")))
+    from qpeo_assets import NATIVE_ASSET,MAX_ASSET
+    extra={"dirs":[],"unavailable":[]}
+    try:
+        info=local.assets.inventory(native=local.native_enabled,discovery=extra)
+    except Exception:
+        return text({"error":"folder_inventory","next":"Check Qpeo folder access. Do not assume empty."},True)
+    def check():
+        if project.session.armed_until<=time.monotonic() or bridge.owner_requirement("viewport_assets",{}):
+            raise ValueError("Workspace access changed")
+    check()
+    available={r["path"] for r in info["assets"]}
+    unavailable=[r for r in extra["unavailable"] if r["path"] not in available]
+    paths=available | set(extra["dirs"]) | {r["path"] for r in unavailable}
+    def size(obj):return len(text(obj)["content"][0]["text"].encode())
+    def trim(obj,keys,limit):
+        for key in keys:
+            if size(obj)<=limit:break
+            if not obj.get(key):continue
+            obj["limited"]=True
+            values=obj[key]
+            lo,hi=0,len(values)
+            while lo<hi:
+                mid=(lo+hi+1)//2
+                obj[key]=values[:mid]
+                if size(obj)<=limit:lo=mid
+                else:hi=mid-1
+            obj[key]=values[:lo]
+    reply={"workspace":getattr(project,"workspace_id",""),"native":local.native_enabled,"results":[]}
+    if info["limited"]:reply["limited"]=True
+    if unavailable:
+        reply["file_limit_mib"]=(NATIVE_ASSET if local.native_enabled else MAX_ASSET)//1048576
+        reply["unavailable"]=unavailable
+        trim(reply,["unavailable"],max(220,budget//4))
+    source_paths=None
+    for i,op in enumerate(ops):
+        name,args=op["tool"],op["args"]
+        share=max(100,(budget-size(reply))//(len(ops)-i)-55)
+        if name=="tree":
+            if set(args)-{"path","depth","limit","offset"}:raise ValueError("Invalid tree options")
+            depth,limit,start=args.get("depth",2),args.get("limit",50),args.get("offset",0)
+            if any(type(v)!=int or not a<=v<=b for v,a,b in [(depth,0,5),(limit,1,160),(start,0,1000000)]):
+                raise ValueError("Invalid tree range")
+            path=args.get("path",".")
+            if not isinstance(path,str) or path.startswith("/"):raise ValueError("Use project-relative paths")
+            prefix="" if path in (".","./","") else path.rstrip("/")+"/"
+            if source_paths is None:
+                source_paths={project.e.label(p)+("/" if d else "") for p,d,_ in project.e.walk(project.e.root,20)}
+            all_paths=paths | source_paths
+            if prefix and prefix not in all_paths and prefix[:-1] not in all_paths:
+                raise ValueError("Unknown project path")
+            found=sorted(p for p in all_paths if (p==prefix[:-1] or
+                (p!=prefix and p.startswith(prefix) and p[len(prefix):].rstrip("/").count("/")<=depth)))
+            row={"paths":found[start:start+limit],"more":False}
+            trim(row,["paths"],share-30)
+            end=start+len(row["paths"])
+            if end<len(found):
+                if end==start:raise ValueError("Increase budget_bytes or request tree alone")
+                row.update(more=True,next_offset=end)
+        elif name=="search":
+            prefix=args.get("path",".")
+            if not isinstance(prefix,str):raise ValueError("Invalid search path")
+            # Binary-only directories have no counterpart in the text snapshot.
+            if prefix.rstrip("/")+"/" in paths and not (project.e.root/prefix).exists():
+                if set(args)-{"path","query","limit","ignore_case"} or type(args.get("ignore_case",False))!=bool:
+                    raise ValueError("Invalid search options")
+                if not isinstance(args.get("query"),str) or not 1<=len(args["query"])<=400:
+                    raise ValueError("Invalid search query")
+                if type(args.get("limit",15))!=int or not 1<=args.get("limit",15)<=50:
+                    raise ValueError("Invalid search limit")
+                row={"hits":[],"files":0}
+            else:
+                out=source(project.run({"ops":[op],"budget_bytes":max(1200,share)}))
+                if out.get("reason") or out.get("error"):return text(out,True)
+                row=out["results"][0]["result"]
+            query=args["query"].casefold()
+            matches=sorted(p for p in paths if query in p.casefold() and
+                (prefix in (".","./","") or p.startswith(prefix.rstrip("/")+"/")))
+            if matches and "viewport_assets" not in kinds:
+                row["paths"]=matches[:args.get("limit",15)]
+                if len(matches)>len(row["paths"]):row["limited"]=True
+            trim(row,["hits","paths"],share)
+        elif name=="viewport_assets":
+            row=dict(info)
+            trim(row,["assets"],share)
+        else:
+            required=bridge.owner_requirement(name,{})
+            if required:return project.owner_action(required)
+            result=bridge.operation(name,{})
+            if result.get("isError"):return result
+            row=json.loads(result["content"][0]["text"])
+            trim(row,["artifacts"],share)
+        reply["results"].append({"tool":name,"result":row})
+    check()
+    project.refresh()
+    if len(ops)==1 and "viewport_assets" in kinds:
+        row=reply.pop("results")[0]["result"]
+        row["limited"]=bool(row.get("limited") or reply.pop("limited",False))
+        reply.update(row)
+    if size(reply)>budget:return text({"error":"discovery_budget","next":"Use tree with a narrower path or larger budget."},True)
+    return text(reply)
 
 def book(project,args,lookup=False):
     path=project.e.state/'playbooks.json'

@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as d:
     assert brief["script_error"] and brief["exit_code"]==0 and brief["output"].startswith("AttributeError")
     assert "cpu_pct" not in brief and full["cpu_pct"]==84.1 and full["output"]==trace
     print("Blender trace bytes",size(full),"->",size(brief))
+    noisy="noisy line\\n"*100+"saved"
+    local.jobs[jid]=dict(status="done",result=local._text(dict(job=jid,status="done",exit_code=0,output=noisy)),cancel=threading.Event())
+    assert len(meta(call("runtime_poll",job=jid))["output"])<=180
+    assert meta(call("runtime_poll",job=jid,offset=0))["output"]==noisy
     local.jobs[jid]=original
     from unittest.mock import patch
     pending=local._text(dict(job=jid,status="pending",tail="noisy "*500,frame_progress="2/150"))
@@ -80,6 +84,66 @@ with tempfile.TemporaryDirectory() as d:
     assert not done["isError"] and meta(done)["staged"]["stage_only"] and meta(done)["exit_code"]==0,done
     assert call("playbook",playbook="check")["isError"] is False
     assert call("runtime_run",playbook="check")["isError"]
+    from qpeo_assets import AssetResolver
+    class Folder:
+        def list(self,path):
+            dirs={"model":["model.glb"],"animation":["a.fbx","b.fbx","c.fbx"]}
+            if not path:return json.dumps([dict(name=n,dir=True) for n in dirs])
+            return json.dumps([dict(name=n,dir=False,size=22*1024**2) for n in dirs[path]])
+    # Model a SAF folder with no eligible text files in the staging copy.
+    empty=base/"asset-only";empty.mkdir()
+    previous=p
+    p=q.RemoteProject(q.Engine(src,base/"other",False),[],empty,True)
+    p.compact_mobile=p.preview_capable=True
+    p.workspace_id="test-workspace"
+    p.owner_action=previous.owner_action
+    p.runtime_bridge=bridge
+    local.project=p
+    server=q.RemoteTrialServer(p);server.initialized=True
+    local.assets=local.viewport.assets=AssetResolver(src,Folder())
+    local.native_enabled=True
+    request={"ops":[dict(tool=k,args=a) for k,a in [
+        ("runtime_artifacts",{}),("viewport_assets",{}),("search",{"query":"model"})]],"budget_bytes":6000}
+    mixed=rpc("tools/call",dict(name="qpeo",arguments=request))
+    assert not mixed["isError"],mixed
+    rows=meta(mixed)["results"]
+    assert len(rows)==3 and len(rows[1]["result"]["assets"])==4
+    print("Mixed discovery bytes",size(mixed))
+    tree=meta(call("tree"))
+    assert tree["workspace"]==p.workspace_id and "model/model.glb" in tree["results"][0]["result"]["paths"],tree
+    assert len(meta(call("tree",path="animation"))["results"][0]["result"]["paths"])==3
+    assert "model/model.glb" in meta(call("search",query="model"))["results"][0]["result"]["paths"]
+    assert "model/model.glb" in meta(call("search",path="model",query="glb"))["results"][0]["result"]["paths"]
+    assert batch(("viewport_assets",{}),("write",dict(path="bad.py",text="pass")))["isError"]
+    assert not (p.e.root/"bad.py").exists()
+    local.native_enabled=False
+    limited=meta(call("tree"))
+    assert limited["file_limit_mib"]==16 and limited["unavailable"][0]["reason"]=="over_file_limit"
+    bridge.enable(False)
+    assert meta(call("tree"))["assets_require"]=="local_runtime"
+    assert meta(batch(("viewport_assets",{}),("search",dict(query="model"))))["owner_action"]=="local_runtime"
+    bridge.enable(True)
+    class EdgeFolder:
+        def list(self,path):
+            if path:return "[]"
+            return json.dumps([dict(name="empty",dir=True),dict(name="secret.glb",dir=False,size=1),
+                dict(name="big.glb",dir=False,size=129*1024**2)]+
+                [dict(name="item%03d.glb"%i,dir=False,size=128) for i in range(160)])
+    local.assets=local.viewport.assets=AssetResolver(src,EdgeFolder())
+    local.native_enabled=True
+    page=meta(call("tree",limit=3))
+    assert "secret.glb" not in str(page) and "empty/" in str(page)
+    assert page["file_limit_mib"]==128 and page["unavailable"][0]["path"]=="big.glb"
+    assert page["results"][0]["result"]["next_offset"]==3
+    assert len(call("viewport_assets")["content"][0]["text"].encode())<=2400
+    assert call("tree",path="../")["isError"]
+    p.session.stop()
+    assert call("tree")["isError"]
+    p=previous
+    local.project=p
+    local.native_enabled=False
+    server=q.RemoteTrialServer(p);server.initialized=True
+    local.assets=local.viewport.assets=None
     p.session.stop()
     assert call("playbook",playbook="bad",script="pass")["isError"]
     print("Mobile MCP budgets, loop warnings, undo, approval, playbook, batch: PASS")

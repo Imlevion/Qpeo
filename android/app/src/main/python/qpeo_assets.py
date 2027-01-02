@@ -41,12 +41,13 @@ class AssetSnapshotError(ValueError):
 class AssetResolver:
     def __init__(self,root,bridge=None,cache=None,vault=None):
         self.root=Path(root).resolve();self.bridge=bridge;self.cache=Path(cache or tempfile.gettempdir()).resolve();self.vault=vault
-    def _inventory(self,limit=MAX_ASSET,native=False,requested=None):
+    def _inventory(self,limit=MAX_ASSET,native=False,requested=None,discovery=None):
         rows=[];count=0;truncated=False
         stack=[("",0)]
         while stack:
             prefix,depth=stack.pop()
-            if depth>20:continue
+            if depth>20:
+                truncated=True;continue
             if self.bridge is not None:
                 entries=json.loads(str(self.bridge.list(prefix)))
             else:
@@ -60,19 +61,26 @@ class AssetResolver:
                         entries.append({"name":e.name,"dir":stat.S_ISDIR(st.st_mode),"size":st.st_size})
             for item in entries:
                 count+=1
-                if count>10000 or len(rows)>=MAX_COUNT:truncated=True;return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
+                if count>10000 or (discovery is None and len(rows)>=MAX_COUNT):truncated=True;return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
                 name=item["name"]
                 if not isinstance(name,str) or not safe_part(name):continue
                 p=prefix+"/"+name if prefix else name
                 if len(p)>240:continue
-                if item["dir"]:stack.append((p,depth+1));continue
+                if item["dir"]:
+                    if discovery is not None and native_data_path(p):discovery["dirs"].append(p+"/")
+                    stack.append((p,depth+1));continue
                 size=item["size"]
                 if requested is not None and p not in requested:continue
-                if valid_asset(p,native) and ((native and (p.startswith("assets/") or Path(p).suffix.lower()==".gltf")) or p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}) and type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
+                if discovery is not None and not native_data_path(p):continue
+                if valid_asset(p,native) and ((native and (p.startswith("assets/") or Path(p).suffix.lower()==".gltf")) or p.startswith("artifacts/") or Path(p).suffix.lower() not in {".txt",".json",".html",".md",".gltf",".svg"}):
+                    if type(size) is int and 0<size<=limit:rows.append({"path":p,"bytes":size})
+                    elif discovery is not None:
+                        reason="size_unknown_or_empty" if type(size) is not int or size<=0 else "over_file_limit"
+                        discovery["unavailable"].append({"path":p,"reason":reason})
         return {"assets":sorted(rows,key=lambda r:r["path"]),"limited":truncated}
-    def inventory(self,native=False,requested=None):
+    def inventory(self,native=False,requested=None,discovery=None):
         limit=NATIVE_ASSET if native else MAX_ASSET
-        info=self._inventory(limit,native,requested)
+        info=self._inventory(limit,native,requested,discovery)
         rows={r["path"]:r for r in info["assets"]}
         if self.vault:
             for r in self.vault.list():
