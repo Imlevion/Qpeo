@@ -1547,10 +1547,10 @@ class RemoteTrialServer(Server):
             if getattr(self.trial,'compact_mobile',False):
                 # Schema keeps the same callable operations, without repeating the
                 # full runtime manual in every model's tool context.
-                desc=('env_snapshot alone. Batch 1-4 source ops; runtime_run last. Rest solo. '
+                desc=('Batch 1-4 source ops, runtime_run last. Others solo. '
                       'Native/GPU or Three.js/WebGL2. '
                       'runtime_run script/script_path: seconds default 120, native 0 or 10-86400, WASM/JS 10-300; depends_on imports artifacts/ into native; wait_ms<=3000. Reuse assets. New outputs: project paths. '
-                      'runtime_poll job wait_ms<=8000; offset logs. Inspect blender_preview angles:true.')
+                      'runtime_poll job wait_ms=8000 max/default. offset logs. blender_preview angles:true.')
                 names.extend(['playbook','blender_preview','env_snapshot'])
                 props.update(refresh={'type':'boolean'},depends_on=st(),workload={'type':'string','enum':['auto','heavy','light']},frame_total={'type':'integer'})
                 props['frame']={'type':'integer'};props['angles']={'type':'boolean'}
@@ -1605,7 +1605,10 @@ class RemoteTrialServer(Server):
                         if required:
                             self.trial.refresh()
                             return respond(self.trial.owner_action(required))
-                    result=self.trial.runtime_bridge.operation(op['tool'],op['args'])
+                    args=op['args']
+                    if mobile_mode and op['tool']=='runtime_poll' and isinstance(args,dict):
+                        args={"wait_ms":8000,**args}
+                    result=self.trial.runtime_bridge.operation(op['tool'],args)
                     self.trial.refresh()
                     return respond(result)
                 if getattr(self.trial,'preview_capable',False) and isinstance(packet,dict) and any(isinstance(op,dict) and op.get('tool')=='preview' for op in (packet.get('ops') or [])):

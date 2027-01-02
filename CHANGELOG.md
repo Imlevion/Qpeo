@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0-rc16 — compact mobile results and Runtime diagnostics
+
+- Wait up to 1.2 seconds for short local jobs, then return the job ID. Mobile polls default to an event-driven 8-second wait. Explicit wait values still work.
+- Keep telemetry and logs local by default. Use runtime_poll with offset=0 for details. Flag Blender script failures even when the shell exits with zero.
+- Report local Runtime HTTP rejection separately from MCP transport failure. Retry busy reads only, without repeating job starts or writes.
+- Update both APKs in place (Qpeo 29015, Runtime 11) after saving work and finishing active jobs.
+
 ## 0.29.0-rc15 — MCP continuity and project outputs
 
 - Keep active mobile sessions through repeated connector initialization. Slow uploads no longer hold the workspace lock. Recheck the grant and workspace after reading. Report local adapter failures without dropping HTTP or replaying operations.

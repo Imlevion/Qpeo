@@ -685,7 +685,8 @@ def serve(root,port=38741,token=None,stop_on_stdin=False):
                         oldest=next(iter(seen))
                         if now-seen[oldest]<=120:break
                         seen.pop(oldest)
-                    if nonce in seen or len(seen)>=65536:self.send_error(403);return
+                    if nonce in seen:self.send_error(403);return
+                    if len(seen)>=65536:self.send_error(429);return
                     seen[nonce]=now
                 data=json.loads(raw);reply=runner.call(data)
             except Exception as e:

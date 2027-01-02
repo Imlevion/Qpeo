@@ -29,10 +29,25 @@ def open_asset(cache,asset_root,name):
     finally:os.close(directory)
     return os.fdopen(fd,"rb")
 
+class CompanionRejected(ValueError):
+    def __init__(self,status):
+        self.status=status
+        self.code={403:"runtime_auth",429:"runtime_busy"}.get(status,"runtime_http")
+        self.hint={403:"Check Qpeo Runtime pairing on this phone. Do not rerun automatically.",
+                   429:"Local Runtime is busy. Check existing jobs before resubmitting."}.get(status,"Check Qpeo Runtime on this phone.")
+        super().__init__(f"Local Runtime HTTP {status}. {self.hint}")
+
 class NativeBridge:
     def __init__(self,config,cache=None):
         self.config=config;self.cache=cache;self.outputs={};self.lock=threading.RLock()
     def send(self,op,**args):
+        for attempt in range(4):
+            try:return self._send(op,**args)
+            except CompanionRejected as exc:
+                # Only retry a busy read. Never replay a start, write or cancel.
+                if exc.status!=429 or op not in ("poll","read","capabilities") or attempt==3:raise
+                time.sleep(.25*2**attempt)
+    def _send(self,op,**args):
         key=valid_pairing(self.config())
         connection=http.client.HTTPConnection("127.0.0.1",PORT,timeout=35)
         try:
@@ -42,7 +57,7 @@ class NativeBridge:
             mac=hmac.new(key.encode(),signed,hashlib.sha256).hexdigest()
             connection.request("POST","/v1",body,{"X-Qpeo-Nonce":nonce,"X-Qpeo-Time":timestamp,"X-Qpeo-Proof":mac,"Content-Type":"application/json"})
             response=connection.getresponse()
-            if response.status!=200:raise ValueError("Companion pairing failed.")
+            if response.status!=200:raise CompanionRejected(response.status)
             raw=response.read(100001)
             if len(raw)>100000:raise ValueError("Companion response too large.")
             proof=hmac.new(key.encode(),(nonce+".response.").encode()+raw,hashlib.sha256).hexdigest()

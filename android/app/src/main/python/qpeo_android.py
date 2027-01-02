@@ -461,7 +461,7 @@ def make_panel(runtime):
             self.project.duplicate=any(k!=self.identity_key and Path(v["label"]).name.strip().casefold()==Path(label).name.strip().casefold() for k,v in ids.items())
             ids[self.identity_key]=self.identity_row
             atomic_json(registry,ids)
-            self.project.instructions=f"[{wid}] Prefer native/GPU for visuals, games, VFX or Three.js/WebGL2 for interactive 3D. Avoid plain HTML/CSS and slow CPU. Batch probes/writes. Check 3D angles. Reuse original paths. Only output new work in existing project folders."
+            self.project.instructions=f"[{wid}] Native/GPU or Three.js/WebGL2 over DOM. Check 3D angles. Reuse paths. Batch writes+run, chain jobs. No sleep loops. Report blockers or final paths only. Never paste logs/code unless asked."
             project=self.project
             project.visual_request=None
             def notify(kind):

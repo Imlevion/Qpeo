@@ -36,6 +36,25 @@ with tempfile.TemporaryDirectory() as d:
     assert len(catalog["tools"])==1 and size(catalog)<3200
     assert size(poll)<500 and "ERROR" in meta(poll)["output"] and size(read)<330
     assert meta(call("runtime_poll",job=jid,offset=0,output_chars=12000))["output"]==out
+    original=local.jobs[jid]
+    trace="Traceback (most recent call last):\nAttributeError: 'NoneType' object has no attribute 'scene'\n"*4+"Error: script failed, file: test.py"
+    local.jobs[jid]=dict(status="done",result=local._text(dict(job=jid,status="done",exit_code=0,output=trace,log_bytes=len(trace),cpu_pct=84.1)),cancel=threading.Event())
+    brief=meta(call("runtime_poll",job=jid))
+    full=meta(call("runtime_poll",job=jid,offset=0))
+    assert brief["script_error"] and brief["exit_code"]==0 and brief["output"].startswith("AttributeError")
+    assert "cpu_pct" not in brief and full["cpu_pct"]==84.1 and full["output"]==trace
+    print("Blender trace bytes",size(full),"->",size(brief))
+    local.jobs[jid]=original
+    from unittest.mock import patch
+    pending=local._text(dict(job=jid,status="pending",tail="noisy "*500,frame_progress="2/150"))
+    with patch.object(local,"operation",return_value=pending) as mocked:
+        for _ in range(4):
+            r=meta(call("runtime_poll",job=jid))
+            assert "warning" not in r and "tail" not in r and r["frame_progress"]=="2/150"
+            assert mocked.call_args.args[1]["wait_ms"]==8000
+        call("runtime_poll",job=jid,wait_ms=100)
+        assert mocked.call_args.args[1]["wait_ms"]==100
+    assert meta(call("runtime_run",script="print(1)"))["exit_code"]==0
     for i in range(3):last=call("tree")
     assert meta(last)["warning"]=="repeat"
     failures=[call("read",path=str(i)+".py") for i in range(3)]

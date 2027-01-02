@@ -1,6 +1,7 @@
 """Local-first runtime manager. Local scripts execute in a WebView Worker, not the app UID."""
 import base64,hashlib,json,re,secrets,threading,time
 from pathlib import Path
+from qpeo_native import CompanionRejected
 from qpeo_joblog import capture,page,path_for
 from qpeo_drafts import atomic_json
 from qpeo_external import ExternalRuntime,valid_render_path,MAX_JOBS,MAX_SCRIPT
@@ -416,6 +417,10 @@ class LocalRuntime(ExternalRuntime):
                     # Publish the result atomically with committed artifacts; late cancellation cannot undo it.
                     self._journal({"workspace":self.workspace,"job":jid,"state":"done","result":result})
                     job["result"]=result;job["status"]="done";committed=True
+        except CompanionRejected as exc:
+            result=self._text(dict(job=jid,status="error",completed_at=time.time(),
+                error_code=exc.code,http_status=exc.status,layer="local_runtime",
+                error=str(exc),mcp_connected=True,retry_automatically=False))
         except AssetSnapshotError as exc:
             result=self._text(dict(exc.report(),job=jid,completed_at=time.time()),False)
         except Exception as exc:

@@ -28,7 +28,16 @@ with tempfile.TemporaryDirectory() as tmp:
         native=NativeBridge(lambda:key,alias);caps=native.capabilities();assert caps["execution"]
         if os.environ.get("QPEO_COMPANION_COMMAND"):
             assert caps["installed"]["blender"] and caps["installed"]["godot3-server"],caps
-        refused(lambda:NativeBridge(lambda:"A"*43,cache).capabilities())
+        from qpeo_native import CompanionRejected
+        try:NativeBridge(lambda:"A"*43,cache).capabilities()
+        except CompanionRejected as exc:assert exc.status==403 and exc.code=="runtime_auth"
+        else:raise AssertionError("Invalid key accepted")
+        from unittest.mock import patch
+        with patch.object(native,"_send",side_effect=[CompanionRejected(429),{"pending":True}]) as busy:
+            assert native.send("poll")["pending"] and busy.call_count==2
+        with patch.object(native,"_send",side_effect=CompanionRejected(429)) as busy:
+            refused(lambda:native.send("start"))
+            assert busy.call_count==1
         # A valid authenticated request must not be accepted twice, even
         # with the larger bounded replay cache used for streaming assets.
         nonce=secrets.token_hex(16);stamp=str(int(time.time()));body=b'{"op":"capabilities"}'
@@ -152,6 +161,13 @@ with tempfile.TemporaryDirectory() as tmp:
             from PIL import Image
             project.compact_mobile=True
             project.preview_capable=True
+            with patch.object(native,"_send",side_effect=CompanionRejected(403)) as denied:
+                rejected=remote_text("runtime_run",engine="native",script="exit 42")
+                if rejected["status"]=="pending":rejected=remote_text("runtime_poll",job=rejected["job"])
+                assert rejected["status"]=="error" and rejected["error_code"]=="runtime_auth" and rejected["http_status"]==403,rejected
+                assert rejected["mcp_connected"] and not rejected["retry_automatically"]
+                assert denied.call_count==1
+            print("Runtime rejection returned through MCP without relaunch PASS")
             if os.environ.get("QPEO_COMPANION_COMMAND"):
                 detection=wait(call("runtime_run",engine="native",script="command -v blender; ls -l $QPEO_TOOLS/blender_compat/bin; blender --version | head -1"))
                 print("Guest Blender launcher",detection["output"],flush=True)

@@ -17,8 +17,34 @@ def guard(project,packet,invoke):
     try:meta=json.loads(raw)
     except ValueError:meta={}
     if not isinstance(meta,dict):meta={}
-    ops=packet.get("ops") or []
-    if isinstance(ops,list) and len(ops)==1 and isinstance(ops[0],dict) and ops[0].get("tool")=="runtime_poll" and meta.get("status")=="pending" and not result.get("isError"):
+    arguments=packet.get("arguments",packet)
+    ops=arguments.get("ops",[]) if isinstance(arguments,dict) else []
+    op=ops[-1] if isinstance(ops,list) and ops and isinstance(ops[-1],dict) else {}
+    args=op.get("args",{})
+    if op.get("tool") in ("runtime_run","runtime_poll","blender_preview") and isinstance(args,dict) and meta.get("job"):
+        if meta.get("status")=="pending":
+            meta["next"]="runtime_poll wait_ms=8000"
+            meta.pop("tail",None)
+        if not ("offset" in args or "output_chars" in args):
+            # Keep detailed telemetry and full logs in the local receipt.
+            for field in ("output_bytes","output_tokens_est","peak_rss_bytes","cpu_pct","log_bytes",
+                          "min_ram_mb","peak_thermal_status","ram_available_mb","thermal_status","parallel_slots"):
+                meta.pop(field,None)
+            output=meta.get("output","")
+            if isinstance(output,str):
+                if "Error: script failed" in output and "Traceback" in output:
+                    meta["script_error"]=True
+                    errors=[line.strip() for line in output.splitlines() if re.match(r"^[A-Za-z]+Error:",line)]
+                    if errors:meta["output"]=errors[-1][:300]
+                if len(meta.get("output",""))>480:
+                    meta["output"]=output[:140]+" … "+output[-300:]
+                    meta["summary"]="offset=0 for log"
+        result=dict(result,content=[dict(b) for b in result["content"]])
+        result["content"][0]["text"]=text(meta)["content"][0]["text"]
+        response=dict(response,result=result)
+    if meta.get("retry_automatically") is False:
+        return response
+    if op.get("tool")=="runtime_poll" and meta.get("status")=="pending" and not result.get("isError"):
         return response
     failure=meta.get('error') or meta.get('reason') or meta.get('output') or raw
     error=hashlib.sha256(str(failure).encode()).digest() if result.get('isError') else None
@@ -79,7 +105,7 @@ def book(project,args,lookup=False):
 def run(project,args,prefix):
     bridge=project.runtime_bridge
     args=dict(args)
-    wait=args.pop('wait_ms',0)
+    wait=args.pop('wait_ms',1200 if bridge.active is bridge.local else 0)
     if type(wait)!=int or not 0<=wait<=3000:raise ValueError("wait_ms must be 0..3000")
     if 'playbook' in args:
         if bridge.active is not bridge.local:raise ValueError("Playbooks only run locally")
@@ -104,7 +130,11 @@ def run(project,args,prefix):
         if project.session.armed_until<=time.monotonic():raise ValueError("Project stopped")
         result=bridge.operation('runtime_run',args)
         if wait:
-            jid=json.loads(result['content'][0]['text'])['job']
+            started=json.loads(result['content'][0]['text'])
+            if started.get("status")!="pending" or not started.get("job"):return finish(result)
+            jid=started["job"]
+            if bridge.active is bridge.local:
+                return finish(bridge.operation("runtime_poll",{"job":jid,"wait_ms":wait}))
             deadline=time.monotonic()+wait/1000
             while time.monotonic()<deadline:
                 if project.session.armed_until<=time.monotonic():raise ValueError("Project stopped")
