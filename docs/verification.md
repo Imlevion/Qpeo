@@ -2,6 +2,19 @@
 
 Keep automated integration results, device observations, and roadmap claims separate.
 
+## 0.29.0-rc18 · 2 January 2027
+
+[Source 605150c](https://github.com/Imlevion/Qpeo/commit/605150cb6319ae2cc5eba67f9ee430ab7a9c1fdb) passed [native integration and packaging](https://github.com/Imlevion/Qpeo/actions/runs/53292595989) and [viewport checks](https://github.com/Imlevion/Qpeo/actions/runs/53292595991) including X11, Android API 30 and 35 emulators. The runtime status and capabilities fixture returned 642 bytes in one call.
+
+The [MCP branch tests](https://github.com/Imlevion/Qpeo/actions/runs/53291686622) reused an authenticated loopback session at 203 and 215 seconds. Simulated relay recovery preserved the grant. Pairing tests covered decisions, expiry, replay and provider mismatch. Live provider disconnects and notification interaction on a physical device remain unverified.
+
+[Publication checks](https://github.com/Imlevion/Qpeo/actions/runs/53293609974) verify v2/v3 signatures, certificate continuity and anonymous downloads against the signed originals.
+
+| APK | Version code | SHA-256 |
+|---|---:|---|
+| Qpeo | 29017 | `06f3f697bc5a7eb160f33a4e9789fe38ece7f4e81d44f52c9f945c0c53e6b465` |
+| Runtime | 13 | `1662a20364bfecd255d5a0e788b1218cf0fdb67cd0627ec30cf1dcbb48f8bb9b` |
+
 ## 0.29.0-rc17 · 2 January 2027
 
 [Release source](https://github.com/Imlevion/Qpeo/commit/46c47b76493da77d73b8fb249208a5cb8b480e78) passed [native integration and packaging](https://github.com/Imlevion/Qpeo/actions/runs/53286092423), including X11 input and live pixels, the ARM64 root filesystem and VirGL rendering. [Android viewport checks](https://github.com/Imlevion/Qpeo/actions/runs/53286092387) exercised WebView on API 30 and API 35 emulators.
